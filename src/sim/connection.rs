@@ -151,6 +151,9 @@ impl Connection {
             self.send(&reply).await?;
             return Ok(Next::Continue);
         }
+        if let Some(form) = uncaptured(command) {
+            self.inner.state.lock().await.uncharacterised(form);
+        }
         let reply = match command {
             Command::Quit(Argument::Absent) => {
                 self.drain(pushes).await?;
@@ -492,16 +495,95 @@ fn acknowledge(state: &mut State, sequence: Sequence) {
     state.acknowledged_function = state.acknowledged_function.max(Some(sequence));
 }
 
+/// Whether `text` is a plain decimal number: ASCII digits only, the first
+/// of them not zero, so no sign and no leading zero.
+fn is_plain_decimal(text: &str) -> bool {
+    text.starts_with(|character: char| matches!(character, '1'..='9'))
+        && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Whether `text` is a plain XML name: letters, digits, `_`, `-` and `.`,
+/// starting with a letter or `_`.
+fn is_plain_name(text: &str) -> bool {
+    text.starts_with(|character: char| character.is_alphabetic() || character == '_')
+        && text
+            .chars()
+            .all(|character| character.is_alphanumeric() || matches!(character, '_' | '-' | '.'))
+}
+
+/// Whether a capture shows `XMLTEXT path`: `vmix/<element>`, or
+/// `vmix/inputs/input[<n>]/@<attribute>` with a plain decimal `n`.
+fn is_captured_xmltext_path(path: &str) -> bool {
+    let Some(path) = path.strip_prefix("vmix/") else {
+        return false;
+    };
+    match path.strip_prefix("inputs/input[") {
+        Some(selector) => selector
+            .split_once("]/@")
+            .is_some_and(|(index, attribute)| is_plain_decimal(index) && is_plain_name(attribute)),
+        None => is_plain_name(path),
+    }
+}
+
+/// The description of `command`, when no capture shows its form, so that
+/// the simulator's reply to it is a guess; `None` for a captured form. The
+/// description names the form, never its values.
+///
+/// Every command other than FUNCTION is decided here, and a FUNCTION by the
+/// function it names. An `XMLTEXT` of an element with child elements is
+/// decided with its document, in [`xmltext`].
+fn uncaptured(command: Command<'_>) -> Option<&'static str> {
+    let with_arguments =
+        |argument: Argument<'_>, description| (argument != Argument::Absent).then_some(description);
+    match command {
+        Command::Function(_) => None,
+        Command::Xml(argument) => with_arguments(argument, "XML with arguments"),
+        Command::Tally(argument) => with_arguments(argument, "TALLY with arguments"),
+        Command::Version(argument) => with_arguments(argument, "VERSION with arguments"),
+        Command::Quit(argument) => with_arguments(argument, "QUIT with arguments"),
+        Command::XmlText(Argument::Spaced(path)) if is_captured_xmltext_path(path) => None,
+        Command::XmlText(_) => Some(
+            "XMLTEXT of a path other than vmix/<element> or vmix/inputs/input[<n>]/@<attribute>",
+        ),
+        Command::Activator(Argument::Spaced("Input" | "InputPreview")) => None,
+        Command::Activator(Argument::Spaced(name))
+            if name.strip_prefix("Overlay").is_some_and(is_plain_decimal) =>
+        {
+            None
+        }
+        Command::Activator(_) => {
+            Some("ACTS of an activator other than Input, InputPreview or Overlay<n>")
+        }
+        Command::Subscribe(Argument::Spaced("TALLY" | "ACTS")) => None,
+        Command::Subscribe(_) => Some("SUBSCRIBE of a topic other than TALLY or ACTS"),
+        Command::Unsubscribe(Argument::Spaced("TALLY" | "ACTS")) => None,
+        Command::Unsubscribe(_) => Some("UNSUBSCRIBE of a topic other than TALLY or ACTS"),
+        Command::Unknown("") => Some("an empty line"),
+        Command::Unknown(line) if line.starts_with(char::is_whitespace) => {
+            Some("a line that starts with whitespace")
+        }
+        Command::Unknown(_) => None,
+    }
+}
+
 /// The reply to `XMLTEXT path`: the decoded value, or vMix's rejection when
-/// the document has no such entry. No capture read a value containing an XML
-/// entity; such a value is decoded, as XML defines it, and recorded as
-/// uncharacterised.
+/// the document has no such entry.
+///
+/// No capture read a value containing an XML entity; such a value is
+/// decoded, as XML defines it, and recorded as uncharacterised. Nor does
+/// any read an element with child elements: its reply is its text content
+/// without markup, which is what XPath calls its string-value, and it is
+/// recorded as uncharacterised. That vMix answers so is an inference, not a
+/// capture. The reply never carries markup.
 fn xmltext(state: &mut State, path: &str) -> String {
-    let Some(raw) = xml::xmltext(state.observed_xml(), path) else {
+    let Some(read) = xml::xmltext(state.observed_xml(), path) else {
         return "XMLTEXT ER XML Entry Not Found\r\n".to_owned();
     };
-    let value = xml::unescape(&raw);
-    if value != raw {
+    let value = xml::unescape(&read.text);
+    if read.nested {
+        state.uncharacterised("XMLTEXT of an element with child elements");
+    }
+    if value != read.text {
         state.uncharacterised("XMLTEXT of a value with an XML entity");
     }
     format!("XMLTEXT OK {value}\r\n")
