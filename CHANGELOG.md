@@ -27,5 +27,6 @@ All notable changes to this crate are documented here. The format follows
 - Continuous vMix pushes can no longer keep queued commands or gate preparation from making progress.
 - `State::parse_unique` rejects child elements inside text-only state fields so adjacent text cannot be joined into a different switcher value.
 - `State::parse_unique` rejects duplicate input numbers and keys, overlay, transition and mix numbers, and output type and number pairs. Input titles may repeat.
+- A queued read whose caller has stopped waiting is no longer written to vMix, so abandoned `xml` calls and timed-out `wait_for_state` reads no longer run ahead of live commands. An `unsubscribe` is still always written.
 
 [Unreleased]: https://github.com/GrantSparks/grafton-vmix/commits/main
