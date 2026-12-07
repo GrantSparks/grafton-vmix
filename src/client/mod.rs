@@ -765,8 +765,11 @@ impl Shared {
             .retain(|remembered| remembered.subscription != subscription);
         let current = session.current.as_ref()?;
         let (reply, answer) = oneshot::channel();
-        let command = Command::Unsubscribe(subscription);
-        queue(&current.jobs, Job::Query { command, reply });
+        let job = Job::Unsubscribe {
+            subscription,
+            reply,
+        };
+        queue(&current.jobs, job);
         Some(answer)
     }
 
@@ -1102,8 +1105,10 @@ impl Client {
     /// skipped while that connection remains open.
     ///
     /// This is useful after a function whose acknowledgment precedes its
-    /// effect. Only state reads are issued. An in-flight read may finish
-    /// after the wait expires so the client can keep using the connection.
+    /// effect. Only state reads are issued. A read that has been written may
+    /// finish after the wait expires so the client can keep using the
+    /// connection. A read that has not been written when the wait ends is
+    /// never written.
     ///
     /// # Errors
     /// Fails if the client starts disconnected, the original connection
