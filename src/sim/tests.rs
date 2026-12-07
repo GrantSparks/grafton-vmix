@@ -969,7 +969,7 @@ async fn an_uncaptured_form_keeps_its_reply_and_is_recorded_once() {
 /// answered with its text content, as vMix is inferred to answer.
 #[tokio::test]
 async fn xmltext_of_an_element_with_child_elements_answers_its_text_without_markup() {
-    let document = "<vmix><version>29.0.0.47</version><audio><master volume=\"100\">a&amp;b<!-- c --></master>x<bus>y</bus><empty /></audio><inputs><input number=\"1\" title=\"T\" /></inputs><active>1</active><preview>2</preview></vmix>\r\n";
+    let document = "<vmix><version>29.0.0.47</version><audio><master volume=\"100\">a&amp;b<!-- c --></master>x<bus>y</bus><empty /></audio><inputs><input number=\"1\" title=\"T\" /><input number=\"2\" title=\"U\" /></inputs><active>1</active><preview>2</preview></vmix>\r\n";
     let sim = manual(document).await;
     let mut stream = connect(&sim).await;
     assert_eq!(
