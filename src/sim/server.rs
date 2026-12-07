@@ -767,8 +767,13 @@ impl SimServer {
     /// one. No effect is recorded, nothing is pushed, and nothing is listed
     /// as uncharacterised. Queued effects and scheduled actions stay pending
     /// and apply to the new document; the rest of the switcher's state, such
-    /// as a running transition or a configured stinger, is kept. Queries
-    /// report the new document at once, whatever the
+    /// as a running transition or a configured stinger, is kept. A queued
+    /// effect names its input by number. One that names an input the new
+    /// document does not list changes nothing when it falls due and is then
+    /// listed by [`SimServer::uncharacterised`], so the document never names
+    /// an input it does not list, and a queued cut or Preview selection of
+    /// the input the new document has on that bus changes and pushes
+    /// nothing. Queries report the new document at once, whatever the
     /// [`ObservationDelay`]; effects still held keep their pushes.
     ///
     /// # Errors

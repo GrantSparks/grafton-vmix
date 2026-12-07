@@ -556,7 +556,10 @@ impl State {
     /// Serve `xml`, already validated and normalised, from now on, as a test
     /// control: nothing is recorded or pushed, queued effects and scheduled
     /// actions stay pending and apply to it, and the rest of the switcher's
-    /// state is kept. Clients observe it at once, whatever the observation
+    /// state is kept. A queued effect names its inputs by the numbers the
+    /// document it was planned for gave them: one that names an input `xml`
+    /// does not list changes nothing when it falls due, as [`State::perform`]
+    /// has it. Clients observe `xml` at once, whatever the observation
     /// delay.
     pub(super) fn replace_document(&mut self, xml: String) {
         self.xml = xml;
@@ -615,8 +618,9 @@ impl State {
     }
 
     /// Record `change` as uncharacterised, because the document lacks the
-    /// element or attribute that would record it, and change nothing: what
-    /// [`State::perform`] returns for such a change.
+    /// element or attribute that would record it or does not list the input
+    /// it names, and change nothing: what [`State::perform`] returns for
+    /// such a change.
     fn unrecorded<T>(&mut self, change: &str) -> Option<T> {
         self.uncharacterised(format!("{change} that the document cannot record"));
         None
@@ -743,14 +747,25 @@ impl State {
     }
 
     /// Change the switcher as `action` asks, and return what changed and
-    /// what it pushes; `None` when it does nothing. An action whose element
-    /// or attribute the document lacks changes nothing and is recorded as
-    /// uncharacterised. `before` holds the buses before it.
+    /// what it pushes; `None` when it does nothing. An action the document
+    /// cannot record changes nothing and is recorded as uncharacterised: one
+    /// whose element or attribute it lacks, or one that would put an input
+    /// it does not list on a bus, an overlay or an output, as a change
+    /// still queued when [`State::replace_document`] serves another
+    /// document can. `before` holds the buses before it.
     fn perform(&mut self, action: Action, before: Buses) -> Option<(EffectKind, Pushes)> {
         let performed = match action {
             Action::Preview { input } | Action::TransitionPreview { input } => {
+                // A take that finds its input on its bus moves nothing and
+                // pushes no off and on of one input. No request plans one,
+                // but the bus can move before a planned take applies:
+                // `replace_document` serves another document, or a take of
+                // the same input that was planned alongside it, while a
+                // reply was still being written, applies first.
+                if before.preview == Some(input) {
+                    return None;
+                }
                 let old = before.preview.unwrap_or(0);
-                debug_assert_ne!(old, input, "an InputPreview off/on pair for one input");
                 if !xml::set_preview(&mut self.xml, input) {
                     return self.unrecorded("a Preview change");
                 }
@@ -764,12 +779,17 @@ impl State {
                 if generation != self.cut_generation {
                     return None;
                 }
+                // The cut superseded any transition when it was queued, so
+                // that transition is over whether or not the cut moves
+                // Program.
+                self.transitioning = None;
+                if before.program == Some(input) {
+                    return None;
+                }
                 let old = before.program.unwrap_or(0);
-                debug_assert_ne!(old, input, "an Input off/on pair for one input");
                 if !xml::set_program(&mut self.xml, input) {
                     return self.unrecorded("a Program change");
                 }
-                self.transitioning = None;
                 let pushes = Pushes::events([
                     format!("ACTS OK Input {old} 0"),
                     format!("ACTS OK Input {input} 1"),
@@ -777,6 +797,9 @@ impl State {
                 (EffectKind::Cut { input }, pushes)
             }
             Action::TransitionStarted { input } => {
+                if xml::input(&self.xml, input).is_none() {
+                    return self.unrecorded("a started transition");
+                }
                 self.transitioning = Some(input);
                 (EffectKind::TransitionStarted { input }, Pushes::events([]))
             }
@@ -789,10 +812,12 @@ impl State {
                     return None;
                 }
                 debug_assert_ne!(original, input, "an Input off/on pair for one input");
+                // The transition ends whether or not the document can
+                // record its completion.
+                self.transitioning = None;
                 if !xml::set_buses(&mut self.xml, input, original) {
                     return self.unrecorded("a completed transition");
                 }
-                self.transitioning = None;
                 let pushes = Pushes::events([
                     format!("ACTS OK Input {original} 0"),
                     format!("ACTS OK Input {input} 1"),
@@ -1619,6 +1644,85 @@ mod tests {
             ]
             .map(|change| format!("{change} that the document cannot record"))
         );
+    }
+
+    #[test]
+    fn a_queued_change_meets_the_document_served_when_it_falls_due() {
+        // Queued for a document of three inputs and due after one of two
+        // replaces it: Program 1, Preview 2, the six outputs.
+        let two = with_outputs().replace(
+            "<input key=\"c\" number=\"3\" type=\"Virtual\" title=\"B view\" shortTitle=\"B\">B view</input>",
+            "",
+        );
+        assert_eq!(xml::inputs(&two).len(), 2);
+        let queued = [
+            // Input 2 is on Preview: the take moves nothing.
+            Action::Preview { input: 2 },
+            // The document does not list input 3.
+            Action::Preview { input: 3 },
+            Action::TransitionStarted { input: 3 },
+            Action::Output {
+                kind: "output",
+                number: 2,
+                shown: Shown::Input(3),
+            },
+            Action::GtStinger {
+                source: 3,
+                phase: GtStingerPhase::Started,
+                tally_pushes: 0,
+            },
+        ];
+        let mut state = State::new(with_outputs());
+        let steps = queued.into_iter().map(|action| (ms(5), action)).collect();
+        state.queue_steps(steps, &EffectOrigin::Console, None);
+        state.replace_document(two.clone());
+        state.step_to(ms(10));
+        assert_eq!(state.xml, two);
+        assert!(state.applied.is_empty());
+        assert_eq!(state.transitioning, None);
+        assert!(state.gt_stinger.is_none());
+        assert_eq!(state.tally(), "12");
+        let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+        assert_eq!(
+            recorded,
+            [
+                "a GT stinger's start",
+                "a Preview change",
+                "a started transition",
+                "an output change",
+            ]
+            .map(|change| format!("{change} that the document cannot record"))
+        );
+
+        // The same output change applies once the document lists input 3.
+        let mut state = State::new(with_outputs());
+        console(
+            &mut state,
+            Action::Output {
+                kind: "output",
+                number: 2,
+                shown: Shown::Input(3),
+            },
+        );
+        assert_eq!(xml::output_inputs(&state.xml), [3]);
+        assert!(state.uncharacterised_requests.is_empty());
+    }
+
+    #[test]
+    fn the_second_of_two_planned_previews_of_one_input_moves_nothing() {
+        // Both were planned with input 2 on Preview, as two connections'
+        // `PreviewInput` can be on a manual clock while the first reply is
+        // still being written.
+        let mut state = State::new(XML.to_owned());
+        let previews = vec![
+            (ms(5), Action::Preview { input: 1 }),
+            (ms(5), Action::Preview { input: 1 }),
+        ];
+        state.queue_steps(previews, &EffectOrigin::Console, None);
+        state.step_to(ms(10));
+        assert_eq!(xml::preview(&state.xml), Some(1));
+        assert_eq!(state.applied.len(), 1);
+        assert!(state.uncharacterised_requests.is_empty());
     }
 
     #[test]

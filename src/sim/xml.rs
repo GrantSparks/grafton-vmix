@@ -561,25 +561,36 @@ pub(super) fn has_buses(xml: &str) -> bool {
         .is_some_and(|scan| scan.find(&["active"]).is_some() && scan.find(&["preview"]).is_some())
 }
 
-/// Put `input` on Program. A document without `<active>` is left
-/// unchanged, and the result is false.
-pub(super) fn set_program(xml: &mut String, input: u32) -> bool {
-    put_element(xml, "active", &input.to_string())
+/// The edit that puts `input` on the bus the root's element `name` holds,
+/// `active` or `preview`: `None` for a document without the element, or one
+/// that does not list `input`. [`put_overlay`] and [`put_output`] refuse an
+/// unlisted input the same way, so that none of them writes a reference
+/// [`unlisted_reference`] would report.
+fn on_bus(scan: &Scan<'_>, name: &str, input: u32) -> Option<Edit> {
+    scan.input(input)?;
+    Some(fill(scan, scan.find(&[name])?, &input.to_string()))
 }
 
-/// Put `input` on Preview. A document without `<preview>` is left
-/// unchanged, and the result is false.
+/// Put `input` on Program. A document without `<active>`, or one that does
+/// not list `input`, is left unchanged, and the result is false.
+pub(super) fn set_program(xml: &mut String, input: u32) -> bool {
+    edit(xml, |scan| Some(vec![on_bus(scan, "active", input)?]))
+}
+
+/// Put `input` on Preview. A document without `<preview>`, or one that does
+/// not list `input`, is left unchanged, and the result is false.
 pub(super) fn set_preview(xml: &mut String, input: u32) -> bool {
-    put_element(xml, "preview", &input.to_string())
+    edit(xml, |scan| Some(vec![on_bus(scan, "preview", input)?]))
 }
 
 /// Put `program` on Program and `preview` on Preview. A document without
-/// either element is left unchanged, and the result is false.
+/// either element, or one that does not list both inputs, is left
+/// unchanged, and the result is false.
 pub(super) fn set_buses(xml: &mut String, program: u32, preview: u32) -> bool {
     edit(xml, |scan| {
         Some(vec![
-            fill(scan, scan.find(&["active"])?, &program.to_string()),
-            fill(scan, scan.find(&["preview"])?, &preview.to_string()),
+            on_bus(scan, "active", program)?,
+            on_bus(scan, "preview", preview)?,
         ])
     })
 }
@@ -919,12 +930,16 @@ pub(super) fn overlay(xml: &str, channel: u32) -> Option<u32> {
 
 /// Put `input` on overlay `channel`, or clear the channel with `None`. An
 /// empty channel closes in its start tag, as vMix writes it. A document
-/// without the channel is left unchanged, and the result is false.
+/// without the channel, or one that does not list `input`, is left
+/// unchanged, and the result is false.
 pub(super) fn put_overlay(xml: &mut String, channel: u32, input: Option<u32>) -> bool {
     edit(xml, |scan| {
         let overlay = scan.overlay(channel)?;
         let edit = match input {
-            Some(input) => fill(scan, overlay, &input.to_string()),
+            Some(input) => {
+                scan.input(input)?;
+                fill(scan, overlay, &input.to_string())
+            }
             None => empty(scan, overlay),
         };
         Some(vec![edit])
@@ -1102,13 +1117,16 @@ pub(super) fn outputs(xml: &str) -> Option<String> {
 /// Make the row for output `number` of type `kind` show `shown`, as vMix
 /// writes it: the source, then the attribute that names its input or mix,
 /// and nothing of what the row showed before (`output2-sequence` in
-/// `output-sources-20261207`). A document without the row, or whose row is
-/// unlike the ones the captures change, is left unchanged, and the result is
-/// false.
+/// `output-sources-20261207`). A document without the row, whose row is
+/// unlike the ones the captures change, or that does not list the input
+/// `shown` names, is left unchanged, and the result is false.
 pub(super) fn put_output(xml: &mut String, kind: &str, number: u32, shown: Shown) -> bool {
     edit(xml, |scan| {
         let row = scan.output(kind, number)?;
         scan.shown(row)?;
+        if let Shown::Input(input) = shown {
+            scan.input(input)?;
+        }
         let source = scan.value_range(row, "source")?;
         // Whatever follows the source's closing quote is the attribute the
         // row no longer needs.
@@ -1166,7 +1184,9 @@ mod tests {
 
     #[test]
     fn an_overlay_channel_keeps_its_other_attributes() {
-        let mut xml = "<vmix><overlays><overlay number=\"1\" preview=\"True\">3</overlay>\
+        let mut xml = "<vmix><inputs><input key=\"b\" number=\"2\" title=\"B\" />\
+            <input key=\"c\" number=\"3\" title=\"C\" /></inputs>\
+            <overlays><overlay number=\"1\" preview=\"True\">3</overlay>\
             </overlays></vmix>"
             .to_owned();
         assert_eq!(overlay(&xml, 1), Some(3));
@@ -1472,7 +1492,12 @@ mod tests {
         // The rows `output2-sequence` of `output-sources-20261207` shows, in
         // its order, and the mixes of `output2-mix-0` and `output2-mix-2`.
         let baseline = "<output type=\"output\" number=\"2\" source=\"Output\" />";
-        let document = with_outputs();
+        // Inputs 1, 7 and 21, which the rows below name.
+        let document = with_outputs().replace(
+            "</inputs>",
+            "<input key=\"g\" number=\"7\" title=\"G\" />\
+             <input key=\"u\" number=\"21\" title=\"U\" /></inputs>",
+        );
         let mut xml = document.clone();
         for (shown, source) in [
             (Shown::Preview, "source=\"Preview\""),
@@ -1600,6 +1625,50 @@ mod tests {
             let xml = both.replace(old, new);
             assert_eq!(unlisted_reference(&xml).as_deref(), Some(named));
         }
+    }
+
+    #[test]
+    fn no_write_puts_an_unlisted_input_on_a_bus_an_overlay_or_an_output() {
+        // Inputs 1 and 2, Program 1 and Preview 2, and the six outputs.
+        let document = XML.replace("</inputs>", &format!("</inputs>{OUTPUTS}"));
+        assert_eq!(unlisted_reference(&document), None);
+        let writes: [(&str, Write); 8] = [
+            ("Program", |xml| set_program(xml, 9)),
+            ("Preview", |xml| set_preview(xml, 9)),
+            ("Program of both buses", |xml| set_buses(xml, 9, 1)),
+            ("Preview of both buses", |xml| set_buses(xml, 2, 9)),
+            ("input 0 on Preview", |xml| set_preview(xml, 0)),
+            ("input 0 on both buses", |xml| set_buses(xml, 2, 0)),
+            ("an overlay", |xml| put_overlay(xml, 1, Some(9))),
+            ("an output", |xml| {
+                put_output(xml, "output", 2, Shown::Input(9))
+            }),
+        ];
+        for (what, write) in writes {
+            let mut xml = document.clone();
+            assert!(!write(&mut xml), "{what}");
+            assert_eq!(xml, document, "{what}");
+        }
+
+        // The same writes of a listed input apply, and each leaves a
+        // document the gate accepts.
+        let mut xml = document.clone();
+        let writes: [Write; 6] = [
+            |xml| set_program(xml, 2),
+            |xml| set_preview(xml, 1),
+            |xml| set_buses(xml, 1, 2),
+            |xml| put_overlay(xml, 1, Some(2)),
+            |xml| put_output(xml, "output", 2, Shown::Input(2)),
+            // Clearing a channel names no input.
+            |xml| put_overlay(xml, 2, None),
+        ];
+        for write in writes {
+            assert!(write(&mut xml));
+            assert_eq!(unlisted_reference(&xml), None);
+        }
+        assert_eq!(output_inputs(&xml), [2]);
+        assert_eq!(overlay(&xml, 1), Some(2));
+        assert_eq!(overlay(&xml, 2), None);
     }
 
     #[test]

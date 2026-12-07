@@ -1581,6 +1581,105 @@ async fn a_replaced_document_is_observed_at_once_while_effects_are_held() {
     assert_eq!(request(&mut observer, "TALLY").await, "TALLY OK 201\r\n");
 }
 
+#[tokio::test]
+async fn a_queued_change_of_an_input_the_replaced_document_does_not_list_changes_nothing() {
+    // Three inputs, Program 1 and Preview 2; the replacement lists the
+    // first two.
+    let three = three_inputs(&format!("{}{}{}", ndi(1, "A"), ndi(2, "B"), ndi(3, "C")));
+    let two = three_inputs(&format!("{}{}", ndi(1, "A"), ndi(2, "B")));
+    for (command, record) in [
+        // A cut pending at 20 ms.
+        (
+            "FUNCTION CutDirect Input=3",
+            "a Program change that the document cannot record",
+        ),
+        // A fade under way, its completion pending at 500 ms.
+        (
+            "FUNCTION Fade Input=3&Duration=500",
+            "a completed transition that the document cannot record",
+        ),
+        // An overlay pending 1 ms after its acknowledgment.
+        (
+            "FUNCTION OverlayInput1In Input=3",
+            "an overlay change that the document cannot record",
+        ),
+    ] {
+        let sim = manual(&three).await;
+        let mut stream = connect(&sim).await;
+        assert_eq!(request(&mut stream, command).await, OK, "{command}");
+        sim.replace_document(two.as_str())
+            .await
+            .expect("a document of two inputs");
+        let effects = sim.applied_effects().await;
+        sim.advance(ms(1000)).await;
+        assert_eq!(sim.xml().await, two, "{command}");
+        assert_eq!(sim.applied_effects().await, effects, "{command}");
+        assert_eq!(sim.uncharacterised().await, [record], "{command}");
+
+        // The switcher is as the document has it, with no transition left
+        // running, and takes the next request.
+        let tally = request(&mut stream, "TALLY").await;
+        assert_eq!(tally, "TALLY OK 12\r\n", "{command}");
+        acknowledged(&sim, &mut stream, &["FUNCTION Fade Input=2&Duration=100"]).await;
+        let served = sim.xml().await;
+        assert_eq!(xml::program(&served), Some(2), "{command}");
+        assert_eq!(xml::preview(&served), Some(1), "{command}");
+        assert_eq!(sim.uncharacterised().await.len(), 1, "{command}");
+    }
+}
+
+#[tokio::test]
+async fn a_queued_change_applies_to_a_replaced_document_that_lists_its_input() {
+    // The replacement lists the same three inputs under other titles.
+    let three = three_inputs(&format!("{}{}{}", ndi(1, "A"), ndi(2, "B"), ndi(3, "C")));
+    let renamed = three_inputs(&format!("{}{}{}", ndi(1, "D"), ndi(2, "E"), ndi(3, "F")));
+    for (command, program, preview, overlay) in [
+        ("FUNCTION CutDirect Input=3", 3, 2, None),
+        ("FUNCTION Fade Input=3&Duration=500", 3, 1, None),
+        ("FUNCTION OverlayInput1In Input=3", 1, 2, Some(3)),
+    ] {
+        let sim = manual(&three).await;
+        let mut stream = connect(&sim).await;
+        assert_eq!(request(&mut stream, command).await, OK, "{command}");
+        sim.replace_document(renamed.as_str())
+            .await
+            .expect("a document of three inputs");
+        sim.advance(ms(1000)).await;
+        let served = sim.xml().await;
+        assert_eq!(xml::program(&served), Some(program), "{command}");
+        assert_eq!(xml::preview(&served), Some(preview), "{command}");
+        assert_eq!(xml::overlay(&served, 1), overlay, "{command}");
+        assert_eq!(title(&sim, 3).await, "F", "{command}");
+        assert!(sim.uncharacterised().await.is_empty(), "{command}");
+    }
+}
+
+#[tokio::test]
+async fn a_queued_cut_that_finds_its_input_on_program_moves_nothing() {
+    // A cut to input 2 is pending at 20 ms when the replacement puts
+    // input 2 on Program and input 1 on Preview.
+    let replacement = XML.replace(
+        "<preview>2</preview><active>1</active>",
+        "<preview>1</preview><active>2</active>",
+    );
+    assert_ne!(replacement, XML);
+    let sim = manual(XML).await;
+    let mut observer = connect(&sim).await;
+    assert_eq!(subscribe(&mut observer).await, "TALLY OK 12\r\n");
+    let mut host = connect(&sim).await;
+    assert_eq!(request(&mut host, "FUNCTION CutDirect Input=2").await, OK);
+    sim.replace_document(replacement.as_str())
+        .await
+        .expect("a vMix document");
+    let effects = sim.applied_effects().await;
+    sim.advance(ms(1000)).await;
+    assert_eq!(sim.xml().await, replacement);
+    assert_eq!(sim.applied_effects().await, effects);
+    assert!(sim.uncharacterised().await.is_empty());
+    // The cut pushed no off and on of input 2: the reply is the next line.
+    assert_eq!(request(&mut observer, "TALLY").await, "TALLY OK 21\r\n");
+}
+
 /// Send each of `commands`, which must be acknowledged, then let a second
 /// pass on the clock so that their effects apply. On a subscribed
 /// connection, the acknowledgment must be the next line: nothing is pushed

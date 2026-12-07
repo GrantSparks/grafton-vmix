@@ -239,12 +239,14 @@
 //!   output's does in every captured document, is one no capture changes;
 //! - an operator's preview, cut, transition, removal, overlay, volume change
 //!   or mute of an input the document does not list, or of an overlay channel
-//!   it does not list: it changes nothing, and no bus or overlay ever names an
-//!   unlisted input. [`SimBuilder::start`] and
+//!   it does not list: it changes nothing, and no bus, overlay or output
+//!   ever names an unlisted input. [`SimBuilder::start`] and
 //!   [`SimServer::replace_document`] refuse a document whose bus, overlay or
-//!   output names an unlisted input, a `SetOutput…` function shows only an
-//!   input the document lists, and the removals and additions below leave
-//!   an output the input it shows;
+//!   output names one, a `SetOutput…` function shows only an input the
+//!   document lists, the removals and additions below leave an output the
+//!   input it shows, and a change still queued when
+//!   [`SimServer::replace_document`] serves a document that does not list
+//!   its input changes nothing when it falls due;
 //! - `OverlayInput` requests on a channel the document lacks, with a suffix
 //!   other than `In`, `Out` or `Off`, on an empty channel (`Out`, `Off`), on
 //!   a busy channel (`In`), or toggling a channel showing another input;
@@ -324,7 +326,11 @@
 //!   input has no number, or `SavePreset` to a document without `<preset>`
 //!   or `<inputs>`: it changes nothing, records no effect, and is named as
 //!   `an input removal that the document cannot record`, `a saved preset
-//!   that the document cannot record`, and so on.
+//!   that the document cannot record`, and so on. So is a queued change
+//!   that falls due after [`SimServer::replace_document`] served a document
+//!   that does not list its input, such as `a Program change that the
+//!   document cannot record` for a `CutDirect` or `a completed transition
+//!   that the document cannot record` for a `Fade`.
 //!
 //! # Pushes
 //!
