@@ -157,7 +157,7 @@
 //! | `RemoveInput Input=<i>` | removes `<i>`, renumbering later inputs; Program, Preview, the overlay channels and every other held input number follow their inputs; Blank inputs keep two listed; an input on a bus is removed only as `disposable-catalog-20261123` shows, and no removal takes away or renumbers an input an output shows (see Uncharacterised requests) | 1 ms | `catalog-20261123`, `disposable-catalog-20261123` |
 //! | `SetText Input=<i>&SelectedName=<field>&Value=<text>` | sets a text field the input has | none | the `media-*` captures |
 //! | `SavePreset Value=<path>`, `OpenPreset Value=<path>` | saves the document; reopens a saved project | 1 ms | `project-20261123`, `project-colour-20261123`, the `media-*` captures |
-//! | `SetOutput2`, `SetOutput3`, `SetOutput4`, `SetOutputExternal2`, `SetOutputFullscreen`, `SetOutputFullscreen2` with `Value=<source>` | the output's row in `<outputs>` shows the source and nothing of the one before it: `Output`, `Preview`, `MultiView` or `Replay`; `Input`, with `Input=<i>`, the row carrying `inputNumber="<i's number>"`; `Mix`, with `Mix=<0-2>`, the row carrying `mix`. `Value` names its source in either ASCII case, and any other `Value`, an empty one included, shows `Preview`. `SetOutput2` to `SetOutput4` set the rows of type `output` numbered 2 to 4, `SetOutputExternal2` the row `SetOutput2` sets, and the fullscreen functions the rows of type `fullscreen` numbered 1 and 2. No push | none | `output-sources-20261207`: Preview and an input for each function, every other source for `SetOutput2` |
+//! | `SetOutput2`, `SetOutput3`, `SetOutput4`, `SetOutputExternal2`, `SetOutputFullscreen`, `SetOutputFullscreen2` with `Value=<source>` | the output's row in `<outputs>` shows the source and nothing of the one before it: `Output`, `Preview`, `MultiView` or `Replay`; `Input`, with `Input=<i>` naming an input that is not Virtual, the row carrying `inputNumber="<i's number>"`; `Mix`, with `Mix=<0-2>`, the row carrying `mix`. `Value` names its source in either ASCII case, and any other `Value`, an empty one included, shows `Preview`. `SetOutput2` to `SetOutput4` set the rows of type `output` numbered 2 to 4, `SetOutputExternal2` the row `SetOutput2` sets, and the fullscreen functions the rows of type `fullscreen` numbered 1 and 2. No push | none | `output-sources-20261207`: Preview and an input, an NDI camera, for each function, every other source for `SetOutput2` |
 //!
 //! Gains are written as vMix writes single-precision numbers, to seven
 //! significant digits: `6.25`, `0.4822529`, `1E-05`.
@@ -228,8 +228,12 @@
 //! - a `SetOutput…` function with a query that has no `Value`, with
 //!   `Value=Input` and no `Input`, with `Value=Mix` and no `Mix` or a `Mix`
 //!   other than the captured 0, 1 and 2, or with an `Input` or `Mix` its
-//!   `Value` does not read; and one for an output whose row is unlike the
-//!   rows `output-sources-20261207` shows changing, which carry `type`,
+//!   `Value` does not read; one whose `Input` names a Virtual input, since
+//!   `output-sources-20261207` routes one input, an NDI camera, and the
+//!   capture tool never names a Virtual input, which can move a camera
+//!   when it is selected, so no capture shows what an output does with
+//!   one; and one for an output whose row is unlike the rows
+//!   `output-sources-20261207` shows changing, which carry `type`,
 //!   `number` and `source`, in that order, and then only the `inputNumber`
 //!   or `mix` of their source: a row that also carries `ndi`, as the first
 //!   output's does in every captured document, is one no capture changes;

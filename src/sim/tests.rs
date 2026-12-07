@@ -2182,6 +2182,56 @@ async fn a_removal_that_removes_or_renumbers_an_input_an_output_shows_is_unchara
 }
 
 #[tokio::test]
+async fn an_output_request_for_a_virtual_input_changes_nothing() {
+    // Input 6 of the baseline is a Virtual input, a view of input 1.
+    let sim = manual(BASELINE_XML).await;
+    let mut stream = connect(&sim).await;
+    assert_eq!(
+        xml::input_attr(BASELINE_XML, 6, "type").as_deref(),
+        Some("Virtual")
+    );
+    let virtual_input = [
+        "FUNCTION SetOutput2 Value=Input&Input=6",
+        "FUNCTION SetOutput2 Value=Input&Input=226608ac%2D4e0b%2D4b18%2D8b1c%2D4a91e8004104",
+        "FUNCTION SetOutput2 Value=Input&Input=PTZ%20%2D%20NDI%20Camera1%20%28Chan%201%29",
+    ];
+    acknowledged(&sim, &mut stream, &virtual_input).await;
+    assert_eq!(sim.xml().await, BASELINE_XML);
+    assert!(sim.applied_effects().await.is_empty());
+    assert_eq!(
+        sim.uncharacterised().await,
+        ["SetOutput2 of a Virtual input"]
+    );
+
+    // The NDI camera it is a view of is shown, by number, key and title.
+    for input in [
+        "1",
+        "4d08c3c4%2Ddfd4%2D49db%2D9cf0%2D6712760c87f8",
+        "NDI%20Camera1%20%28Chan%201%29",
+    ] {
+        let show = format!("FUNCTION SetOutput2 Value=Input&Input={input}");
+        acknowledged(
+            &sim,
+            &mut stream,
+            &[&show, "FUNCTION SetOutput2 Value=Output"],
+        )
+        .await;
+    }
+    let shown: Vec<_> = sim
+        .applied_effects()
+        .await
+        .into_iter()
+        .filter_map(|effect| match effect.kind {
+            EffectKind::Output { input, .. } => input,
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown, [1, 1, 1]);
+    assert_eq!(sim.xml().await, BASELINE_XML);
+    assert_eq!(sim.uncharacterised().await.len(), 1);
+}
+
+#[tokio::test]
 async fn a_removal_renumbers_an_earlier_input_of_a_document_not_numbered_in_order() {
     // A hand-written document numbers its inputs 1, 3, 5 and 7, and a
     // removal numbers the three it leaves 1, 2 and 3. Program and Preview

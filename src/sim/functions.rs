@@ -423,9 +423,7 @@ fn plan(state: &mut State, function: Function<'_>) -> Outcome {
         // with no XML change or pushes. The latter independently confirms
         // camera movement and return. This simulator models the TCP side.
         "PTZMoveToVirtualInputPosition" => input.required(name).and_then(|input| {
-            if xml::input(&state.xml, input)
-                .is_some_and(|header| attr(&header, "type").as_deref() == Some("Virtual"))
-            {
+            if is_virtual(&state.xml, input) {
                 Ok(Outcome::Ignore)
             } else {
                 Err(Outcome::Uncharacterised(format!(
@@ -669,6 +667,11 @@ fn uncovered_rename(xml: &str, input: u32, title: &str) -> Option<&'static str> 
         })
         .any(|source| number(source) == Some(input));
     names_source.then_some("of an input a Virtual input names")
+}
+
+/// Whether input `input` of the document `xml` is a Virtual input.
+fn is_virtual(xml: &str, input: u32) -> bool {
+    xml::input_attr(xml, input, "type").as_deref() == Some("Virtual")
 }
 
 /// Parameter `key` of a `name` request, or the outcome of a request
@@ -1230,7 +1233,9 @@ fn output(xml: &str, request: &Request<'_>, kind: &'static str, number: u32) -> 
 /// (`output2-mix-0` to `output2-mix-2`). No capture sends a query without
 /// `Value`, `Input` without an `Input` parameter or with one
 /// [written as none is](uncaptured_input), `Mix` without a `Mix` parameter
-/// or with another number, or a parameter the `Value` does not read.
+/// or with another number, or a parameter the `Value` does not read. Nor
+/// does any name a Virtual input: the session routes input 1, an NDI
+/// camera, and no other.
 fn output_source(xml: &str, request: &Request<'_>) -> Result<Option<Shown>, Outcome> {
     let name = request.name;
     let value = required(name, "Value", request.get("Value"))?;
@@ -1250,6 +1255,12 @@ fn output_source(xml: &str, request: &Request<'_>) -> Result<Option<Shown>, Outc
     if names("Input") {
         reads(&["Input"])?;
         return match InputParameter::of(xml, request) {
+            // The session routes one input, an NDI camera: the capture tool
+            // never names a Virtual input, since selecting one can move a
+            // camera.
+            InputParameter::Found(input) if is_virtual(xml, input) => Err(
+                Outcome::Uncharacterised(format!("{name} of a Virtual input")),
+            ),
             InputParameter::Found(input) => Ok(Some(Shown::Input(input))),
             InputParameter::Unknown => Ok(None),
             InputParameter::Missing => Err(Outcome::Uncharacterised(format!(
@@ -2574,6 +2585,63 @@ mod tests {
             let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
             assert_eq!(recorded, [record], "{command}");
         }
+    }
+
+    #[test]
+    fn an_output_request_for_a_virtual_input_is_uncharacterised() {
+        // Inputs 6 to 21 of the baseline are Virtual, each a view of one of
+        // the NDI cameras, inputs 1 to 5.
+        let named = [
+            "6",
+            "21",
+            // Input 6 by its key, in either case, and by its title, which
+            // inputs 7 and 17 share.
+            "226608ac%2D4e0b%2D4b18%2D8b1c%2D4a91e8004104",
+            "226608AC%2D4E0B%2D4B18%2D8B1C%2D4A91E8004104",
+            "PTZ%20%2D%20NDI%20Camera1%20%28Chan%201%29",
+        ];
+        for (name, _, _) in OUTPUT_FUNCTIONS {
+            for input in named {
+                let mut state = State::new(BASELINE_XML.to_owned());
+                let mut receiver = state.signals.pushes.subscribe();
+                let command = format!("FUNCTION {name} Value=Input&Input={input}");
+                assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
+                state.step_to(Duration::from_secs(10));
+                assert_eq!(state.xml, BASELINE_XML, "{command}");
+                assert!(state.applied.is_empty(), "{command}");
+                assert!(sent(&mut receiver).is_empty(), "{command}");
+                let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+                assert_eq!(
+                    recorded,
+                    [format!("{name} of a Virtual input")],
+                    "{command}"
+                );
+            }
+        }
+
+        // An output that shows an input keeps it.
+        let showing = baseline_showing("output", 2, "source=\"Input\" inputNumber=\"1\"");
+        let mut state = State::new(showing.clone());
+        let command = "FUNCTION SetOutput2 Value=Input&Input=6";
+        assert_eq!(acknowledged(&mut state, command), COMPLETED);
+        assert_eq!(state.xml, showing);
+        assert_eq!(state.uncharacterised_requests.len(), 1);
+
+        // Each NDI camera is shown as `output-sources-20261207` shows the
+        // first.
+        let mut state = State::new(BASELINE_XML.to_owned());
+        for input in 1..=5 {
+            let command = format!("FUNCTION SetOutput2 Value=Input&Input={input}");
+            assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
+            let source = format!("source=\"Input\" inputNumber=\"{input}\"");
+            assert_eq!(
+                state.xml,
+                baseline_showing("output", 2, &source),
+                "{command}"
+            );
+        }
+        assert_eq!(state.applied.len(), 5);
+        assert!(state.uncharacterised_requests.is_empty());
     }
 
     #[test]
