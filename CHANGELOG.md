@@ -8,26 +8,18 @@ All notable changes to this crate are documented here. The format follows
 
 ### Added
 
-- `SendGate::poll_prepare` lets a gated function wait at the front of the command queue while the client continues to handle pushes and connection loss.
-- `State::parse_unique` rejects repeated XML elements that represent one switcher value.
-- `Client::wait_for_state` polls until a state predicate matches on the original connection. It shares one deadline across reads and reports the last valid state on timeout.
-- `sim::Faults::drop_function_reply_named` drops the reply to a single matching FUNCTION after it runs. Unrelated commands leave the fault armed.
-
-## [1.0.0] - 2026-12-06
-
-The first release.
-
-### Added
-
 - `Client`: an async connection to the vMix TCP API, owned by a background task, with typed commands, pushed tally and activator events, and optional reconnection (`Backoff`) that keeps subscriptions across connections.
 - Gated send: `Client::function_gated` runs a last-moment check on the connection's I/O task and returns a `gate::Delivery` saying whether the function was never written, acknowledged, rejected, or written with its outcome unknown.
+- `SendGate::poll_prepare` lets a gated function wait at the front of the command queue while the client continues to handle pushes and connection loss.
 - `State`: the `XML` state document as plain Rust types (inputs, audio and buses, titles, overlays, transitions, mixes and outputs), parsed leniently value by value.
+- `State::parse_unique` rejects repeated XML elements that represent one switcher value.
+- `Client::wait_for_state` polls until a state predicate matches on the original connection. It shares one deadline across reads and reports the last valid state on timeout.
 - `Function`: function calls encoded the way vMix expects, with typed constructors for switching, audio, inputs, overlays, titles, outputs, PTZ and replay, and an escape hatch for any other function.
 - `Endpoint`, `Tally` and `Activator`, the `switcher` module (which functions change Program or Preview), and the `preset` parser for saved `.vmix` files.
 - The `sim` feature: `sim::SimServer`, a simulator of behaviour captured from vMix 29.0.0.47, for Rust tests or, as the `grafton-vmix-sim` binary, for clients in any language. Requests no capture characterises are listed by `uncharacterised()`.
+- `sim::Faults::drop_function_reply_named` drops the reply to a single matching FUNCTION after it runs. Unrelated commands leave the fault armed.
 - The `serde`, `schemars` and `ts-rs` features: one camelCase JSON form for every public data type, with a JSON Schema and a TypeScript type that describe it exactly.
 - Without default features, a runtime-free core that builds for `wasm32-unknown-unknown`.
 - Minimum supported Rust version: 1.88.
 
-[Unreleased]: https://github.com/GrantSparks/grafton-vmix/compare/v1.0.0...HEAD
-[1.0.0]: https://github.com/GrantSparks/grafton-vmix/releases/tag/v1.0.0
+[Unreleased]: https://github.com/GrantSparks/grafton-vmix/commits/main
