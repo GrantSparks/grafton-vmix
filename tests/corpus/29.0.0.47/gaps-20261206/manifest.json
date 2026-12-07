@@ -1,0 +1,1059 @@
+{
+  "schemaVersion": 1,
+  "mode": "driveGaps",
+  "host": "vmix.example",
+  "port": 8099,
+  "ptzInput": 16,
+  "ptzReturnInput": 21,
+  "scenarios": [
+    {
+      "name": "fade-without-duration",
+      "commands": [
+        "FUNCTION Fade Input=3"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "fade-without-duration-0.xml",
+          "elapsedNs": 130523895
+        },
+        {
+          "file": "fade-without-duration-1.xml",
+          "elapsedNs": 131729352
+        },
+        {
+          "file": "fade-without-duration-2.xml",
+          "elapsedNs": 201675616
+        },
+        {
+          "file": "fade-without-duration-3.xml",
+          "elapsedNs": 301806382
+        },
+        {
+          "file": "fade-without-duration-4.xml",
+          "elapsedNs": 401529501
+        },
+        {
+          "file": "fade-without-duration-5.xml",
+          "elapsedNs": 501578956
+        },
+        {
+          "file": "fade-without-duration-6.xml",
+          "elapsedNs": 601832283
+        },
+        {
+          "file": "fade-without-duration-7.xml",
+          "elapsedNs": 701665573
+        },
+        {
+          "file": "fade-without-duration-8.xml",
+          "elapsedNs": 801871991
+        },
+        {
+          "file": "fade-without-duration-9.xml",
+          "elapsedNs": 1002140222
+        },
+        {
+          "file": "fade-without-duration-10.xml",
+          "elapsedNs": 1251746594
+        },
+        {
+          "file": "fade-without-duration-11.xml",
+          "elapsedNs": 1502037051
+        },
+        {
+          "file": "fade-without-duration-12.xml",
+          "elapsedNs": 2001877146
+        },
+        {
+          "file": "fade-without-duration-13.xml",
+          "elapsedNs": 2501949562
+        },
+        {
+          "file": "fade-without-duration-14.xml",
+          "elapsedNs": 3001865993
+        },
+        {
+          "file": "fade-without-duration-15.xml",
+          "elapsedNs": 3502011711
+        }
+      ],
+      "transcriptStart": 9,
+      "transcriptEnd": 93,
+      "restored": true
+    },
+    {
+      "name": "merge-without-duration",
+      "commands": [
+        "FUNCTION Merge Input=3"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "merge-without-duration-0.xml",
+          "elapsedNs": 1812080
+        },
+        {
+          "file": "merge-without-duration-1.xml",
+          "elapsedNs": 101740763
+        },
+        {
+          "file": "merge-without-duration-2.xml",
+          "elapsedNs": 201280030
+        },
+        {
+          "file": "merge-without-duration-3.xml",
+          "elapsedNs": 301838044
+        },
+        {
+          "file": "merge-without-duration-4.xml",
+          "elapsedNs": 401807116
+        },
+        {
+          "file": "merge-without-duration-5.xml",
+          "elapsedNs": 501841502
+        },
+        {
+          "file": "merge-without-duration-6.xml",
+          "elapsedNs": 601735498
+        },
+        {
+          "file": "merge-without-duration-7.xml",
+          "elapsedNs": 701682760
+        },
+        {
+          "file": "merge-without-duration-8.xml",
+          "elapsedNs": 802123290
+        },
+        {
+          "file": "merge-without-duration-9.xml",
+          "elapsedNs": 1001819210
+        },
+        {
+          "file": "merge-without-duration-10.xml",
+          "elapsedNs": 1253071015
+        },
+        {
+          "file": "merge-without-duration-11.xml",
+          "elapsedNs": 1502254118
+        },
+        {
+          "file": "merge-without-duration-12.xml",
+          "elapsedNs": 2001743083
+        },
+        {
+          "file": "merge-without-duration-13.xml",
+          "elapsedNs": 2501849168
+        },
+        {
+          "file": "merge-without-duration-14.xml",
+          "elapsedNs": 3010851156
+        },
+        {
+          "file": "merge-without-duration-15.xml",
+          "elapsedNs": 3501874566
+        }
+      ],
+      "transcriptStart": 93,
+      "transcriptEnd": 177,
+      "restored": true
+    },
+    {
+      "name": "zoom-without-duration",
+      "commands": [
+        "FUNCTION Zoom Input=3"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "zoom-without-duration-0.xml",
+          "elapsedNs": 2317610
+        },
+        {
+          "file": "zoom-without-duration-1.xml",
+          "elapsedNs": 113739723
+        },
+        {
+          "file": "zoom-without-duration-2.xml",
+          "elapsedNs": 201798013
+        },
+        {
+          "file": "zoom-without-duration-3.xml",
+          "elapsedNs": 301873197
+        },
+        {
+          "file": "zoom-without-duration-4.xml",
+          "elapsedNs": 401720851
+        },
+        {
+          "file": "zoom-without-duration-5.xml",
+          "elapsedNs": 501959377
+        },
+        {
+          "file": "zoom-without-duration-6.xml",
+          "elapsedNs": 602865116
+        },
+        {
+          "file": "zoom-without-duration-7.xml",
+          "elapsedNs": 701952339
+        },
+        {
+          "file": "zoom-without-duration-8.xml",
+          "elapsedNs": 801760039
+        },
+        {
+          "file": "zoom-without-duration-9.xml",
+          "elapsedNs": 1010595746
+        },
+        {
+          "file": "zoom-without-duration-10.xml",
+          "elapsedNs": 1253046056
+        },
+        {
+          "file": "zoom-without-duration-11.xml",
+          "elapsedNs": 1502067766
+        },
+        {
+          "file": "zoom-without-duration-12.xml",
+          "elapsedNs": 2001711983
+        },
+        {
+          "file": "zoom-without-duration-13.xml",
+          "elapsedNs": 2501829555
+        },
+        {
+          "file": "zoom-without-duration-14.xml",
+          "elapsedNs": 3001833662
+        },
+        {
+          "file": "zoom-without-duration-15.xml",
+          "elapsedNs": 3501692829
+        }
+      ],
+      "transcriptStart": 177,
+      "transcriptEnd": 261,
+      "restored": true
+    },
+    {
+      "name": "fade-without-input",
+      "commands": [
+        "FUNCTION Fade Duration=500"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "fade-without-input-0.xml",
+          "elapsedNs": 1841141
+        },
+        {
+          "file": "fade-without-input-1.xml",
+          "elapsedNs": 102101766
+        },
+        {
+          "file": "fade-without-input-2.xml",
+          "elapsedNs": 201923670
+        },
+        {
+          "file": "fade-without-input-3.xml",
+          "elapsedNs": 303787197
+        },
+        {
+          "file": "fade-without-input-4.xml",
+          "elapsedNs": 401832780
+        },
+        {
+          "file": "fade-without-input-5.xml",
+          "elapsedNs": 501541756
+        },
+        {
+          "file": "fade-without-input-6.xml",
+          "elapsedNs": 601757529
+        },
+        {
+          "file": "fade-without-input-7.xml",
+          "elapsedNs": 702069383
+        },
+        {
+          "file": "fade-without-input-8.xml",
+          "elapsedNs": 801723069
+        },
+        {
+          "file": "fade-without-input-9.xml",
+          "elapsedNs": 1001826199
+        },
+        {
+          "file": "fade-without-input-10.xml",
+          "elapsedNs": 1253412494
+        },
+        {
+          "file": "fade-without-input-11.xml",
+          "elapsedNs": 1501946922
+        },
+        {
+          "file": "fade-without-input-12.xml",
+          "elapsedNs": 2001924509
+        },
+        {
+          "file": "fade-without-input-13.xml",
+          "elapsedNs": 2502075056
+        },
+        {
+          "file": "fade-without-input-14.xml",
+          "elapsedNs": 3002357265
+        },
+        {
+          "file": "fade-without-input-15.xml",
+          "elapsedNs": 3502347477
+        }
+      ],
+      "transcriptStart": 261,
+      "transcriptEnd": 342,
+      "restored": true
+    },
+    {
+      "name": "fade-without-input-or-duration",
+      "commands": [
+        "FUNCTION Fade"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "fade-without-input-or-duration-0.xml",
+          "elapsedNs": 1875014
+        },
+        {
+          "file": "fade-without-input-or-duration-1.xml",
+          "elapsedNs": 102163569
+        },
+        {
+          "file": "fade-without-input-or-duration-2.xml",
+          "elapsedNs": 201973130
+        },
+        {
+          "file": "fade-without-input-or-duration-3.xml",
+          "elapsedNs": 301559015
+        },
+        {
+          "file": "fade-without-input-or-duration-4.xml",
+          "elapsedNs": 401765175
+        },
+        {
+          "file": "fade-without-input-or-duration-5.xml",
+          "elapsedNs": 501324996
+        },
+        {
+          "file": "fade-without-input-or-duration-6.xml",
+          "elapsedNs": 601745888
+        },
+        {
+          "file": "fade-without-input-or-duration-7.xml",
+          "elapsedNs": 701646046
+        },
+        {
+          "file": "fade-without-input-or-duration-8.xml",
+          "elapsedNs": 801760232
+        },
+        {
+          "file": "fade-without-input-or-duration-9.xml",
+          "elapsedNs": 1001736491
+        },
+        {
+          "file": "fade-without-input-or-duration-10.xml",
+          "elapsedNs": 1251952784
+        },
+        {
+          "file": "fade-without-input-or-duration-11.xml",
+          "elapsedNs": 1501640439
+        },
+        {
+          "file": "fade-without-input-or-duration-12.xml",
+          "elapsedNs": 2002151483
+        },
+        {
+          "file": "fade-without-input-or-duration-13.xml",
+          "elapsedNs": 2501675465
+        },
+        {
+          "file": "fade-without-input-or-duration-14.xml",
+          "elapsedNs": 3002925389
+        },
+        {
+          "file": "fade-without-input-or-duration-15.xml",
+          "elapsedNs": 3502158188
+        }
+      ],
+      "transcriptStart": 342,
+      "transcriptEnd": 423,
+      "restored": true
+    },
+    {
+      "name": "cut-with-input",
+      "commands": [
+        "FUNCTION Cut Input=3"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "cut-with-input-0.xml",
+          "elapsedNs": 2901459
+        },
+        {
+          "file": "cut-with-input-1.xml",
+          "elapsedNs": 101743619
+        },
+        {
+          "file": "cut-with-input-2.xml",
+          "elapsedNs": 201700059
+        },
+        {
+          "file": "cut-with-input-3.xml",
+          "elapsedNs": 301804785
+        },
+        {
+          "file": "cut-with-input-4.xml",
+          "elapsedNs": 401714185
+        },
+        {
+          "file": "cut-with-input-5.xml",
+          "elapsedNs": 501680144
+        },
+        {
+          "file": "cut-with-input-6.xml",
+          "elapsedNs": 601698873
+        },
+        {
+          "file": "cut-with-input-7.xml",
+          "elapsedNs": 703748949
+        },
+        {
+          "file": "cut-with-input-8.xml",
+          "elapsedNs": 801774858
+        },
+        {
+          "file": "cut-with-input-9.xml",
+          "elapsedNs": 1001856191
+        },
+        {
+          "file": "cut-with-input-10.xml",
+          "elapsedNs": 1251837823
+        },
+        {
+          "file": "cut-with-input-11.xml",
+          "elapsedNs": 1501709049
+        },
+        {
+          "file": "cut-with-input-12.xml",
+          "elapsedNs": 2002097059
+        },
+        {
+          "file": "cut-with-input-13.xml",
+          "elapsedNs": 2502088789
+        },
+        {
+          "file": "cut-with-input-14.xml",
+          "elapsedNs": 3001740937
+        },
+        {
+          "file": "cut-with-input-15.xml",
+          "elapsedNs": 3501824730
+        }
+      ],
+      "transcriptStart": 423,
+      "transcriptEnd": 506,
+      "restored": true
+    },
+    {
+      "name": "cut-with-preview-input",
+      "commands": [
+        "FUNCTION Cut Input=21"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "cut-with-preview-input-0.xml",
+          "elapsedNs": 1806097
+        },
+        {
+          "file": "cut-with-preview-input-1.xml",
+          "elapsedNs": 101724889
+        },
+        {
+          "file": "cut-with-preview-input-2.xml",
+          "elapsedNs": 202193107
+        },
+        {
+          "file": "cut-with-preview-input-3.xml",
+          "elapsedNs": 301725724
+        },
+        {
+          "file": "cut-with-preview-input-4.xml",
+          "elapsedNs": 402173648
+        },
+        {
+          "file": "cut-with-preview-input-5.xml",
+          "elapsedNs": 501874845
+        },
+        {
+          "file": "cut-with-preview-input-6.xml",
+          "elapsedNs": 601965552
+        },
+        {
+          "file": "cut-with-preview-input-7.xml",
+          "elapsedNs": 701708421
+        },
+        {
+          "file": "cut-with-preview-input-8.xml",
+          "elapsedNs": 801445526
+        },
+        {
+          "file": "cut-with-preview-input-9.xml",
+          "elapsedNs": 1002075458
+        },
+        {
+          "file": "cut-with-preview-input-10.xml",
+          "elapsedNs": 1253179573
+        },
+        {
+          "file": "cut-with-preview-input-11.xml",
+          "elapsedNs": 1502122193
+        },
+        {
+          "file": "cut-with-preview-input-12.xml",
+          "elapsedNs": 2002056274
+        },
+        {
+          "file": "cut-with-preview-input-13.xml",
+          "elapsedNs": 2502219421
+        },
+        {
+          "file": "cut-with-preview-input-14.xml",
+          "elapsedNs": 3001912055
+        },
+        {
+          "file": "cut-with-preview-input-15.xml",
+          "elapsedNs": 3502345484
+        }
+      ],
+      "transcriptStart": 506,
+      "transcriptEnd": 586,
+      "restored": true
+    },
+    {
+      "name": "volume",
+      "commands": [
+        "FUNCTION SetVolume Input=1&Value=50"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "volume-0.xml",
+          "elapsedNs": 5522462
+        },
+        {
+          "file": "volume-1.xml",
+          "elapsedNs": 101618662
+        },
+        {
+          "file": "volume-2.xml",
+          "elapsedNs": 301528823
+        },
+        {
+          "file": "volume-3.xml",
+          "elapsedNs": 1101903879
+        }
+      ],
+      "transcriptStart": 586,
+      "transcriptEnd": 610,
+      "restored": true
+    },
+    {
+      "name": "volume-fade",
+      "commands": [
+        "FUNCTION SetVolumeFade Input=1&Value=50%2C200"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "volume-fade-0.xml",
+          "elapsedNs": 2622292
+        },
+        {
+          "file": "volume-fade-1.xml",
+          "elapsedNs": 101816410
+        },
+        {
+          "file": "volume-fade-2.xml",
+          "elapsedNs": 302030104
+        },
+        {
+          "file": "volume-fade-3.xml",
+          "elapsedNs": 1102033243
+        }
+      ],
+      "transcriptStart": 610,
+      "transcriptEnd": 636,
+      "restored": true
+    },
+    {
+      "name": "audio-off",
+      "commands": [
+        "FUNCTION AudioOff Input=1"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "audio-off-0.xml",
+          "elapsedNs": 1778109
+        },
+        {
+          "file": "audio-off-1.xml",
+          "elapsedNs": 101876619
+        },
+        {
+          "file": "audio-off-2.xml",
+          "elapsedNs": 301869818
+        },
+        {
+          "file": "audio-off-3.xml",
+          "elapsedNs": 1101891514
+        }
+      ],
+      "transcriptStart": 636,
+      "transcriptEnd": 660,
+      "restored": true
+    },
+    {
+      "name": "audio-toggle",
+      "commands": [
+        "FUNCTION Audio Input=1"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "audio-toggle-0.xml",
+          "elapsedNs": 1893953
+        },
+        {
+          "file": "audio-toggle-1.xml",
+          "elapsedNs": 102109453
+        },
+        {
+          "file": "audio-toggle-2.xml",
+          "elapsedNs": 301905802
+        },
+        {
+          "file": "audio-toggle-3.xml",
+          "elapsedNs": 1102918760
+        }
+      ],
+      "transcriptStart": 660,
+      "transcriptEnd": 684,
+      "restored": true
+    },
+    {
+      "name": "solo-on",
+      "commands": [
+        "FUNCTION SoloOn Input=1"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "solo-on-0.xml",
+          "elapsedNs": 3795981
+        },
+        {
+          "file": "solo-on-1.xml",
+          "elapsedNs": 101633000
+        },
+        {
+          "file": "solo-on-2.xml",
+          "elapsedNs": 301941459
+        },
+        {
+          "file": "solo-on-3.xml",
+          "elapsedNs": 1101977304
+        }
+      ],
+      "transcriptStart": 684,
+      "transcriptEnd": 708,
+      "restored": true
+    },
+    {
+      "name": "solo-toggle",
+      "commands": [
+        "FUNCTION Solo Input=1"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "solo-toggle-0.xml",
+          "elapsedNs": 1783177
+        },
+        {
+          "file": "solo-toggle-1.xml",
+          "elapsedNs": 101731698
+        },
+        {
+          "file": "solo-toggle-2.xml",
+          "elapsedNs": 301853328
+        },
+        {
+          "file": "solo-toggle-3.xml",
+          "elapsedNs": 1102150464
+        }
+      ],
+      "transcriptStart": 708,
+      "transcriptEnd": 732,
+      "restored": true
+    },
+    {
+      "name": "solo-all-off",
+      "commands": [
+        "FUNCTION SoloOn Input=1",
+        "FUNCTION SoloAllOff"
+      ],
+      "replies": [
+        "FUNCTION OK Completed",
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "solo-all-off-0.xml",
+          "elapsedNs": 3394501
+        },
+        {
+          "file": "solo-all-off-1.xml",
+          "elapsedNs": 101630387
+        },
+        {
+          "file": "solo-all-off-2.xml",
+          "elapsedNs": 301970054
+        },
+        {
+          "file": "solo-all-off-3.xml",
+          "elapsedNs": 1101849691
+        }
+      ],
+      "transcriptStart": 732,
+      "transcriptEnd": 756,
+      "restored": true
+    },
+    {
+      "name": "solo-pfl",
+      "commands": [
+        "FUNCTION SoloPFL Input=1"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "solo-pfl-0.xml",
+          "elapsedNs": 2845485
+        },
+        {
+          "file": "solo-pfl-1.xml",
+          "elapsedNs": 101760254
+        },
+        {
+          "file": "solo-pfl-2.xml",
+          "elapsedNs": 301545531
+        },
+        {
+          "file": "solo-pfl-3.xml",
+          "elapsedNs": 1101908851
+        }
+      ],
+      "transcriptStart": 756,
+      "transcriptEnd": 778,
+      "restored": true
+    },
+    {
+      "name": "input-bus-on",
+      "commands": [
+        "FUNCTION AudioBusOn Input=1&Value=A"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "input-bus-on-0.xml",
+          "elapsedNs": 2546414
+        },
+        {
+          "file": "input-bus-on-1.xml",
+          "elapsedNs": 101608554
+        },
+        {
+          "file": "input-bus-on-2.xml",
+          "elapsedNs": 301965273
+        },
+        {
+          "file": "input-bus-on-3.xml",
+          "elapsedNs": 1102407219
+        }
+      ],
+      "transcriptStart": 778,
+      "transcriptEnd": 799,
+      "restored": true
+    },
+    {
+      "name": "input-bus-toggle",
+      "commands": [
+        "FUNCTION AudioBus Input=1&Value=A"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "input-bus-toggle-0.xml",
+          "elapsedNs": 1840105
+        },
+        {
+          "file": "input-bus-toggle-1.xml",
+          "elapsedNs": 101679628
+        },
+        {
+          "file": "input-bus-toggle-2.xml",
+          "elapsedNs": 301888559
+        },
+        {
+          "file": "input-bus-toggle-3.xml",
+          "elapsedNs": 1102362714
+        }
+      ],
+      "transcriptStart": 799,
+      "transcriptEnd": 820,
+      "restored": true
+    },
+    {
+      "name": "master-volume",
+      "commands": [
+        "FUNCTION SetMasterVolume Value=50"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "master-volume-0.xml",
+          "elapsedNs": 3063979
+        },
+        {
+          "file": "master-volume-1.xml",
+          "elapsedNs": 103251606
+        },
+        {
+          "file": "master-volume-2.xml",
+          "elapsedNs": 302631960
+        },
+        {
+          "file": "master-volume-3.xml",
+          "elapsedNs": 1102419122
+        }
+      ],
+      "transcriptStart": 820,
+      "transcriptEnd": 844,
+      "restored": true
+    },
+    {
+      "name": "headphones-volume",
+      "commands": [
+        "FUNCTION SetHeadphonesVolume Value=50"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "headphones-volume-0.xml",
+          "elapsedNs": 1897216
+        },
+        {
+          "file": "headphones-volume-1.xml",
+          "elapsedNs": 101955943
+        },
+        {
+          "file": "headphones-volume-2.xml",
+          "elapsedNs": 301658549
+        },
+        {
+          "file": "headphones-volume-3.xml",
+          "elapsedNs": 1101968185
+        }
+      ],
+      "transcriptStart": 844,
+      "transcriptEnd": 870,
+      "restored": true
+    },
+    {
+      "name": "master-audio-off",
+      "commands": [
+        "FUNCTION MasterAudioOff"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "master-audio-off-0.xml",
+          "elapsedNs": 3433575
+        },
+        {
+          "file": "master-audio-off-1.xml",
+          "elapsedNs": 101715763
+        },
+        {
+          "file": "master-audio-off-2.xml",
+          "elapsedNs": 301808051
+        },
+        {
+          "file": "master-audio-off-3.xml",
+          "elapsedNs": 1101849163
+        }
+      ],
+      "transcriptStart": 870,
+      "transcriptEnd": 894,
+      "restored": true
+    },
+    {
+      "name": "master-audio-toggle",
+      "commands": [
+        "FUNCTION MasterAudio"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "master-audio-toggle-0.xml",
+          "elapsedNs": 2255435
+        },
+        {
+          "file": "master-audio-toggle-1.xml",
+          "elapsedNs": 101698617
+        },
+        {
+          "file": "master-audio-toggle-2.xml",
+          "elapsedNs": 301813880
+        },
+        {
+          "file": "master-audio-toggle-3.xml",
+          "elapsedNs": 1102012345
+        }
+      ],
+      "transcriptStart": 894,
+      "transcriptEnd": 918,
+      "restored": true
+    },
+    {
+      "name": "ptz-move-to-virtual-input",
+      "commands": [
+        "FUNCTION PTZMoveToVirtualInputPosition Input=16"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "ptz-move-to-virtual-input-0.xml",
+          "elapsedNs": 5207721
+        },
+        {
+          "file": "ptz-move-to-virtual-input-1.xml",
+          "elapsedNs": 101606892
+        },
+        {
+          "file": "ptz-move-to-virtual-input-2.xml",
+          "elapsedNs": 301556413
+        },
+        {
+          "file": "ptz-move-to-virtual-input-3.xml",
+          "elapsedNs": 1101874891
+        },
+        {
+          "file": "ptz-move-to-virtual-input-4.xml",
+          "elapsedNs": 3002313223
+        }
+      ],
+      "transcriptStart": 918,
+      "transcriptEnd": 941,
+      "restored": true
+    },
+    {
+      "name": "ptz-return-to-virtual-input",
+      "commands": [
+        "FUNCTION PTZMoveToVirtualInputPosition Input=21"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "ptz-return-to-virtual-input-0.xml",
+          "elapsedNs": 2778462
+        },
+        {
+          "file": "ptz-return-to-virtual-input-1.xml",
+          "elapsedNs": 101778647
+        },
+        {
+          "file": "ptz-return-to-virtual-input-2.xml",
+          "elapsedNs": 302181757
+        },
+        {
+          "file": "ptz-return-to-virtual-input-3.xml",
+          "elapsedNs": 1101743388
+        },
+        {
+          "file": "ptz-return-to-virtual-input-4.xml",
+          "elapsedNs": 3002094179
+        }
+      ],
+      "transcriptStart": 941,
+      "transcriptEnd": 964,
+      "restored": true
+    }
+  ],
+  "skipped": [
+    {
+      "names": [
+        "bus-volume",
+        "bus-audio-off",
+        "bus-audio-on",
+        "bus-audio-toggle"
+      ],
+      "reason": "the baseline has no <busA>"
+    }
+  ],
+  "completed": true,
+  "restored": true
+}

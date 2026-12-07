@@ -1,0 +1,224 @@
+//! Typed constructors for vMix functions.
+//!
+//! Each constructor produces exactly the wire line shown in its
+//! documentation, and is named after its vMix function in snake case:
+//! `CutDirect` is [`Function::cut_direct`], and
+//! `PTZMoveToVirtualInputPosition` is
+//! [`Function::ptz_move_to_virtual_input_position`].
+//!
+//! Functions that differ only in a number, a letter or an output name form a
+//! family with one constructor. It is named after the family with that part
+//! left out, and takes the part as a small enum: `OverlayInput1In` to
+//! `OverlayInput8In` are [`Function::overlay_input_in`] with an
+//! [`OverlayChannel`], `SetBusAVolume` to `SetBusGVolume` are
+//! [`Function::set_bus_volume`] with an [`AudioBus`], and `SetOutput2` to
+//! `SetOutputFullscreen2` are [`Function::set_output`] with an
+//! [`OutputSlot`]. vMix itself writes `X` for the bus in `BusXAudio`, which
+//! takes the bus letter as its `Value`; that constructor is
+//! [`Function::bus_audio`].
+//!
+//! Optional vMix parameters that are not arguments can be appended with
+//! [`Function::param`].
+
+use super::{Function, InputRef};
+
+/// Give a numbered enum, whose variants have their numbers as explicit
+/// discriminants, its list of members and the conversions to and from
+/// `u32`.
+macro_rules! numbered_family {
+    ($name:ident, $family:literal, [$($variant:ident),+ $(,)?]) => {
+        impl $name {
+            /// Every member, in number order.
+            pub const ALL: [Self; [$(stringify!($variant)),+].len()] = [$(Self::$variant),+];
+
+            /// The number, as it appears in vMix function names.
+            #[must_use]
+            pub fn number(self) -> u32 {
+                self as u32
+            }
+        }
+
+        impl From<$name> for u32 {
+            fn from(value: $name) -> Self {
+                value.number()
+            }
+        }
+
+        impl TryFrom<u32> for $name {
+            type Error = $crate::function::OutOfRange;
+
+            fn try_from(number: u32) -> Result<Self, Self::Error> {
+                Self::ALL
+                    .into_iter()
+                    .find(|member| member.number() == number)
+                    .ok_or($crate::function::OutOfRange {
+                        family: $family,
+                        number,
+                        max: Self::ALL.last().map_or(0, |last| last.number()),
+                    })
+            }
+        }
+    };
+}
+
+mod audio;
+mod inputs;
+mod outputs;
+mod overlays;
+mod ptz;
+mod replay;
+mod switching;
+mod titles;
+
+pub use self::audio::{AudioBus, MixBus, UnknownBus};
+pub use self::inputs::AddInputKind;
+pub use self::outputs::{InvalidStreamIndex, OutputSlot, OutputSource, StreamIndex};
+pub use self::overlays::OverlayChannel;
+pub use self::switching::{Stinger, TransitionButton};
+
+/// A volume clamped to vMix's 0–100 range.
+fn volume(value: u8) -> u8 {
+    value.min(100)
+}
+
+impl Function {
+    /// `PreviewInput`: put an input on Preview.
+    ///
+    /// Wire: `FUNCTION PreviewInput Input=2`
+    #[must_use]
+    pub fn preview_input(input: impl Into<InputRef>) -> Self {
+        Self::known("PreviewInput").param("Input", input.into())
+    }
+
+    /// `PreviewInputNext`: put the next input on Preview.
+    ///
+    /// Wire: `FUNCTION PreviewInputNext`
+    #[must_use]
+    pub fn preview_input_next() -> Self {
+        Self::known("PreviewInputNext")
+    }
+
+    /// `PreviewInputPrevious`: put the previous input on Preview.
+    ///
+    /// Wire: `FUNCTION PreviewInputPrevious`
+    #[must_use]
+    pub fn preview_input_previous() -> Self {
+        Self::known("PreviewInputPrevious")
+    }
+
+    /// `CutDirect`: cut an input straight to Program, leaving Preview as it is.
+    ///
+    /// Wire: `FUNCTION CutDirect Input=3`
+    #[must_use]
+    pub fn cut_direct(input: impl Into<InputRef>) -> Self {
+        Self::known("CutDirect").param("Input", input.into())
+    }
+}
+
+/// Checks shared by the tests of every numbered and lettered family.
+#[cfg(test)]
+mod family_tests {
+    use std::fmt::Debug;
+
+    use crate::function::{OutOfRange, UnknownBus};
+
+    /// Members are numbered `1..=len` in order, convert both ways, and
+    /// reject 0 and the number past the end.
+    pub(super) fn numbered<T>(all: &[T], family: &'static str)
+    where
+        T: Copy + Debug + PartialEq + Into<u32> + TryFrom<u32, Error = OutOfRange>,
+    {
+        let max = u32::try_from(all.len()).unwrap();
+        for (member, number) in all.iter().copied().zip(1..) {
+            assert_eq!(member.into(), number);
+            assert_eq!(T::try_from(number), Ok(member));
+        }
+        for number in [0, max + 1, u32::MAX] {
+            assert_eq!(
+                T::try_from(number),
+                Err(OutOfRange {
+                    family,
+                    number,
+                    max
+                })
+            );
+        }
+        assert_eq!(
+            T::try_from(max + 1).unwrap_err().to_string(),
+            format!("{family} {} does not exist; the range is 1-{max}", max + 1)
+        );
+    }
+
+    /// Members convert to their letters and back, in either case, and reject
+    /// a letter that is not a bus.
+    pub(super) fn lettered<T>(all: &[T], letters: &str)
+    where
+        T: Copy + Debug + PartialEq + Into<char> + TryFrom<char, Error = UnknownBus>,
+    {
+        assert_eq!(all.len(), letters.chars().count());
+        for (member, letter) in all.iter().copied().zip(letters.chars()) {
+            assert_eq!(member.into(), letter);
+            assert_eq!(T::try_from(letter), Ok(member));
+            assert_eq!(T::try_from(letter.to_ascii_lowercase()), Ok(member));
+        }
+        for other in ['H', 'h', 'Z', '1', ' ', 'é'] {
+            assert_eq!(T::try_from(other), Err(UnknownBus { letter: other }));
+        }
+    }
+
+    /// Members serialize as `expected` and read back; `bad` is refused.
+    #[cfg(feature = "serde")]
+    pub(super) fn serde_round_trip<T>(member: T, expected: &str, bad: &str)
+    where
+        T: Copy + Debug + PartialEq + serde::Serialize + serde::de::DeserializeOwned,
+    {
+        let json = serde_json::to_string(&member).unwrap();
+        assert_eq!(json, expected);
+        assert_eq!(serde_json::from_str::<T>(&json).unwrap(), member);
+        assert!(serde_json::from_str::<T>(bad).is_err(), "{bad}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_input_line() {
+        assert_eq!(
+            Function::preview_input(2).line(),
+            "FUNCTION PreviewInput Input=2\r\n"
+        );
+    }
+
+    #[test]
+    fn preview_input_next_line() {
+        assert_eq!(
+            Function::preview_input_next().line(),
+            "FUNCTION PreviewInputNext\r\n"
+        );
+    }
+
+    #[test]
+    fn preview_input_previous_line() {
+        assert_eq!(
+            Function::preview_input_previous().line(),
+            "FUNCTION PreviewInputPrevious\r\n"
+        );
+    }
+
+    #[test]
+    fn cut_direct_line() {
+        assert_eq!(
+            Function::cut_direct(InputRef::Number(3)).line(),
+            "FUNCTION CutDirect Input=3\r\n"
+        );
+    }
+
+    #[test]
+    fn volumes_clamp_to_one_hundred() {
+        assert_eq!(volume(0), 0);
+        assert_eq!(volume(100), 100);
+        assert_eq!(volume(255), 100);
+    }
+}

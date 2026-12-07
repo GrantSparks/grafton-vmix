@@ -1,0 +1,229 @@
+//! XML reading shared by the state and preset parsers.
+//!
+//! Both parsers deserialize into private serde mirrors that hold raw text:
+//! every attribute is an `Option<String>`, present or not, and every element
+//! that holds one value is its direct text. The public models are then built
+//! from that text with the readers here, so one rule applies everywhere:
+//!
+//! - identifiers, numbers and booleans are read through surrounding
+//!   whitespace, and a blank one reads as `None`;
+//! - free text is kept as written.
+//!
+//! quick-xml decodes entities in both, and drops element text that is only
+//! whitespace.
+
+use std::str::FromStr;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer};
+
+/// Why a document was refused.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum DocumentError {
+    /// The text is not well-formed XML; the message is the XML reader's.
+    #[error("malformed XML: {0}")]
+    Malformed(String),
+    /// The text holds no element.
+    #[error("no root element")]
+    NoRoot,
+    /// The root element has another name.
+    #[error("root element is <{found}>, not <{expected}>")]
+    WrongRoot {
+        found: String,
+        expected: &'static str,
+    },
+}
+
+/// Deserialize `document` after checking that its root element is `<root>`.
+pub(crate) fn parse<T: DeserializeOwned>(
+    document: &str,
+    root: &'static str,
+) -> Result<T, DocumentError> {
+    check_root(document, root)?;
+    quick_xml::de::from_str(document).map_err(|error| DocumentError::Malformed(error.to_string()))
+}
+
+/// Fails unless the first element of `document` is `<expected>`.
+fn check_root(document: &str, expected: &'static str) -> Result<(), DocumentError> {
+    use quick_xml::events::Event;
+
+    let mut reader = quick_xml::Reader::from_str(document);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(element) | Event::Empty(element)) => {
+                let name = element.name();
+                let found = name.as_ref();
+                return if found == expected {
+                    Ok(())
+                } else {
+                    Err(DocumentError::WrongRoot {
+                        found: found.to_owned(),
+                        expected,
+                    })
+                };
+            }
+            Ok(Event::Eof) => return Err(DocumentError::NoRoot),
+            Ok(_) => {}
+            Err(error) => return Err(DocumentError::Malformed(error.to_string())),
+        }
+    }
+}
+
+/// The first occurrence of an element the model reads once; later
+/// occurrences are dropped.
+///
+/// quick-xml hands every occurrence of a repeated element to a sequence
+/// field, wherever they sit among their siblings, so a duplicate never
+/// reaches serde's duplicate-field check.
+pub(crate) fn first<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de> + Default,
+{
+    let values = Vec::<T>::deserialize(deserializer)?;
+    Ok(values.into_iter().next().unwrap_or_default())
+}
+
+/// The direct text of the first occurrence of an element that holds one
+/// value, `None` when the element is absent.
+pub(crate) fn first_text<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    let values = Vec::<Element>::deserialize(deserializer)?;
+    Ok(values.into_iter().next().map(|element| element.text))
+}
+
+/// An element's direct text: its own text runs joined, with any child
+/// elements skipped. Use it on a `$value` field.
+pub(crate) fn direct_text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let pieces = Vec::<Piece>::deserialize(deserializer)?;
+    Ok(pieces
+        .into_iter()
+        .filter_map(|piece| match piece {
+            Piece::Text(text) => Some(text),
+            Piece::Element => None,
+        })
+        .collect())
+}
+
+/// An element read for its direct text alone.
+#[derive(Deserialize)]
+struct Element {
+    #[serde(rename = "$value", default, deserialize_with = "direct_text")]
+    text: String,
+}
+
+/// One piece of an element's content.
+#[derive(Deserialize)]
+enum Piece {
+    /// A run of text.
+    #[serde(rename = "$text")]
+    Text(String),
+    /// A child element.
+    #[serde(other)]
+    Element,
+}
+
+/// An identifier without surrounding whitespace, `None` when blank.
+pub(crate) fn identifier(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
+/// An integer read through surrounding whitespace, `None` when it does not
+/// parse or is out of range.
+pub(crate) fn number<T: FromStr>(value: Option<&str>) -> Option<T> {
+    value?.trim().parse().ok()
+}
+
+/// A finite float read through surrounding whitespace, otherwise `None`.
+pub(crate) fn real(value: Option<&str>) -> Option<f64> {
+    number::<f64>(value).filter(|value| value.is_finite())
+}
+
+/// `True` or `False` in any ASCII case, read through surrounding
+/// whitespace; anything else is `None`.
+pub(crate) fn boolean(value: Option<&str>) -> Option<bool> {
+    let value = value?.trim();
+    if value.eq_ignore_ascii_case("true") {
+        Some(true)
+    } else if value.eq_ignore_ascii_case("false") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identifiers_are_trimmed_and_blank_is_none() {
+        assert_eq!(identifier(Some(" a b ")).as_deref(), Some("a b"));
+        assert_eq!(identifier(Some(" \t")), None);
+        assert_eq!(identifier(None), None);
+    }
+
+    #[test]
+    fn numbers_read_through_whitespace() {
+        assert_eq!(number::<u32>(Some(" 3\r\n")), Some(3));
+        assert_eq!(number::<u32>(Some("-1")), None);
+        assert_eq!(number::<u32>(Some("")), None);
+        assert_eq!(real(Some(" 6.25 ")), Some(6.25));
+        assert_eq!(real(Some("-0.5")), Some(-0.5));
+        // A value that parses to a non-finite float is unreadable, whether
+        // spelled as one or overflowing to one.
+        for text in [
+            "NaN",
+            "nan",
+            "inf",
+            "-inf",
+            "+infinity",
+            "Infinity",
+            "1e999",
+            "-1e999",
+        ] {
+            assert_eq!(real(Some(text)), None, "{text}");
+        }
+        assert_eq!(real(Some("12abc")), None);
+    }
+
+    #[test]
+    fn booleans_ignore_ascii_case() {
+        assert_eq!(boolean(Some(" TRUE ")), Some(true));
+        assert_eq!(boolean(Some("false")), Some(false));
+        assert_eq!(boolean(Some("yes")), None);
+        assert_eq!(boolean(None), None);
+    }
+
+    #[test]
+    fn the_root_element_is_checked() {
+        assert!(check_root("<?xml version=\"1.0\"?>\n<vmix/>", "vmix").is_ok());
+        assert_eq!(
+            check_root("<XML/>", "vmix").unwrap_err().to_string(),
+            "root element is <XML>, not <vmix>"
+        );
+        assert_eq!(
+            check_root("  ", "vmix").unwrap_err().to_string(),
+            "no root element"
+        );
+        assert!(
+            check_root("<vmix", "vmix")
+                .unwrap_err()
+                .to_string()
+                .starts_with("malformed XML: ")
+        );
+        // The root check reads only the first tag; the rest is the
+        // deserializer's to refuse.
+        assert!(check_root("<vmix a=>", "vmix").is_ok());
+        assert!(
+            parse::<serde::de::IgnoredAny>("<vmix a=>", "vmix")
+                .unwrap_err()
+                .to_string()
+                .starts_with("malformed XML: ")
+        );
+    }
+}

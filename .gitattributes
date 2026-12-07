@@ -1,0 +1,18 @@
+# Normalise text files to LF in the repository.
+* text=auto
+
+# Source and tooling files are LF in every checkout, so a Windows checkout
+# cannot give the capture script or the Makefile CRLF line endings.
+*.rs text eol=lf
+*.toml text eol=lf
+*.md text eol=lf
+*.py text eol=lf
+*.yml text eol=lf
+*.json text eol=lf
+Makefile text eol=lf
+
+# Captured evidence is byte-exact (CRLF bytes, length-prefixed payloads).
+# Never let a checkout convert line endings in it. These rules come last so
+# they win over the rules above.
+tests/corpus/** -text -eol
+src/sim/baseline.xml -text

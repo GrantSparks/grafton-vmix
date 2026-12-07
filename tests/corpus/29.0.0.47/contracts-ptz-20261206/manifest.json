@@ -1,0 +1,403 @@
+{
+  "schemaVersion": 1,
+  "mode": "driveContracts",
+  "host": "vmix.example",
+  "port": 8099,
+  "capturedAt": "2026-12-06T22:48:16.226860+00:00",
+  "configDigest": "794609829a61513e0a134514d9b6935960070e9fb6edc8adfe5a9207426e9e82",
+  "configuration": {
+    "schemaVersion": 1,
+    "expectedPreset": "C:\\Users\\User\\Desktop\\disposable-capture-gaps.vmix",
+    "expectedVersion": "29.0.0.47",
+    "scenarios": [
+      "ptz"
+    ],
+    "inputs": {
+      "program": {
+        "key": "bbb0e363-eca4-487c-b236-2d905e1b7768",
+        "type": "Colour",
+        "title": "Colour"
+      },
+      "preview": {
+        "key": "12124c73-8ad5-4587-9f1b-3b1c25bd4e21",
+        "type": "Colour",
+        "title": "Colour"
+      },
+      "target": {
+        "key": "326822ff-cb92-4896-8038-57a64ec8d230",
+        "type": "Colour",
+        "title": "Colour"
+      },
+      "ptzSource": {
+        "key": "10645cb0-4742-4337-8895-0e69cd817c36",
+        "type": "NDI",
+        "title": "NDI Camera5 (Chan 1)"
+      },
+      "ptzTarget": {
+        "key": "0ed964d3-1db3-4f40-9a2e-d02a083a45bc",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera5 (Chan 1)"
+      }
+    },
+    "retainedInputs": [
+      {
+        "key": "4d08c3c4-dfd4-49db-9cf0-6712760c87f8",
+        "type": "NDI",
+        "title": "NDI Camera1 (Chan 1)"
+      },
+      {
+        "key": "7c40a4d9-d8c2-4bdc-b349-b62c8b4edce3",
+        "type": "NDI",
+        "title": "NDI Camera2 (Chan 1)"
+      },
+      {
+        "key": "83d95c97-c3d4-483b-8faa-994ab520024e",
+        "type": "NDI",
+        "title": "NDI Camera3 (Chan 1)"
+      },
+      {
+        "key": "5df2d27c-38b7-41c5-9609-729776d95663",
+        "type": "NDI",
+        "title": "NDI Camera4 (Chan 1)"
+      },
+      {
+        "key": "226608ac-4e0b-4b18-8b1c-4a91e8004104",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera1 (Chan 1)"
+      },
+      {
+        "key": "0dcbf6de-3c5c-4d7b-8017-27f9ed276a9d",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera1 (Chan 1)"
+      },
+      {
+        "key": "f6bfb12a-54ad-4229-ad0f-10f7ef703451",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera2 (Chan 1)"
+      },
+      {
+        "key": "2f3599a9-2375-4de5-8d87-8498dbc684a7",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera2 (Chan 1)"
+      },
+      {
+        "key": "f6de1ccd-5b7a-41ee-bf42-17dad7e09f33",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera3 (Chan 1)"
+      },
+      {
+        "key": "b9fd5df4-74f3-4fe2-bb4f-0d5c29823540",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera3 (Chan 1)"
+      },
+      {
+        "key": "d718dc42-ffbc-4cf4-b615-69b77dcd0cc8",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera4 (Chan 1)"
+      },
+      {
+        "key": "8fc44a17-88a9-4503-97c2-fef30e405f41",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera4 (Chan 1)"
+      },
+      {
+        "key": "7a2cb37f-84fb-4393-911b-f92a4b2e9e06",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera5 (Chan 1)"
+      },
+      {
+        "key": "7af14ef7-6126-453b-8bcc-6d67f86713e9",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera5 (Chan 1)"
+      },
+      {
+        "key": "a64843b2-49f6-4bff-b7a4-dd0ac57c85ee",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera1 (Chan 1)"
+      },
+      {
+        "key": "6fffc103-bfc1-4ad7-b178-bd1cc221cfa1",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera2 (Chan 1)"
+      },
+      {
+        "key": "366df070-703b-4cc5-8616-d7ee82e2f714",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera3 (Chan 1)"
+      },
+      {
+        "key": "7b383c46-7793-4632-9da9-f0f2284259dc",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera4 (Chan 1)"
+      },
+      {
+        "key": "4062029b-ebee-40d3-93ea-b0165d2c9f17",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera5 (Chan 1)"
+      }
+    ],
+    "ptz": {
+      "mcpPort": 8080,
+      "cameraAlias": "camera5"
+    }
+  },
+  "subscriptions": {
+    "TALLY": {
+      "acknowledged": true,
+      "transcriptStart": 4,
+      "reply": "SUBSCRIBE OK TALLY Subscribed",
+      "controlPushObserved": true
+    },
+    "ACTS": {
+      "acknowledged": true,
+      "transcriptStart": 6,
+      "reply": "SUBSCRIBE OK ACTS Subscribed",
+      "controlPushObserved": true
+    }
+  },
+  "scenarios": [
+    {
+      "name": "subscription-control",
+      "commands": [
+        "FUNCTION PreviewInput Input=24"
+      ],
+      "snapshots": [
+        {
+          "file": "subscription-control-0.xml",
+          "elapsedNs": 379304249
+        },
+        {
+          "file": "subscription-control-1.xml",
+          "elapsedNs": 404469105
+        },
+        {
+          "file": "subscription-control-2.xml",
+          "elapsedNs": 479793075
+        },
+        {
+          "file": "subscription-control-3.xml",
+          "elapsedNs": 630519364
+        },
+        {
+          "file": "subscription-control-4.xml",
+          "elapsedNs": 880261991
+        },
+        {
+          "file": "subscription-control-5.xml",
+          "elapsedNs": 1531419512
+        }
+      ],
+      "before": "subscription-control-before.xml",
+      "completed": true,
+      "beforeWindow": {
+        "transcriptStart": 12,
+        "transcriptEnd": 12,
+        "elapsedNsStart": 225750983,
+        "elapsedNsEnd": 375954538,
+        "notifications": {
+          "TALLY": 0,
+          "ACTS": 0
+        }
+      },
+      "transcriptStart": 12,
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "replyTranscriptIndex": 13,
+      "stateChangeObserved": true,
+      "observationWindow": {
+        "transcriptStart": 12,
+        "transcriptEnd": 35,
+        "elapsedNsStart": 375959746,
+        "elapsedNsEnd": 1531495064,
+        "notifications": {
+          "TALLY": 1,
+          "ACTS": 2
+        }
+      },
+      "transcriptEnd": 35,
+      "restoration": {
+        "verified": true,
+        "file": "subscription-control-restored.xml",
+        "window": {
+          "transcriptStart": 35,
+          "transcriptEnd": 49,
+          "elapsedNsStart": 1531512987,
+          "elapsedNsEnd": 2691798969,
+          "notifications": {
+            "TALLY": 1,
+            "ACTS": 2
+          }
+        }
+      }
+    },
+    {
+      "name": "ptz-virtual-recall",
+      "commands": [
+        "FUNCTION PTZMoveToVirtualInputPosition Input=0ed964d3%2D1db3%2D4f40%2D9a2e%2Dd02a083a45bc"
+      ],
+      "snapshots": [
+        {
+          "file": "ptz-virtual-recall-0.xml",
+          "elapsedNs": 3369066506
+        },
+        {
+          "file": "ptz-virtual-recall-1.xml",
+          "elapsedNs": 3395119342
+        },
+        {
+          "file": "ptz-virtual-recall-2.xml",
+          "elapsedNs": 3470416164
+        },
+        {
+          "file": "ptz-virtual-recall-3.xml",
+          "elapsedNs": 3619756582
+        },
+        {
+          "file": "ptz-virtual-recall-4.xml",
+          "elapsedNs": 3870688823
+        },
+        {
+          "file": "ptz-virtual-recall-5.xml",
+          "elapsedNs": 4521587777
+        }
+      ],
+      "before": "ptz-virtual-recall-before.xml",
+      "completed": true,
+      "poseBefore": [
+        {
+          "elapsedNs": 2873233701,
+          "pose": {
+            "pan": 69.44444274902344,
+            "tilt": -16.59722328186035,
+            "zoom": 0.0
+          }
+        },
+        {
+          "elapsedNs": 3212739186,
+          "pose": {
+            "pan": 69.44444274902344,
+            "tilt": -16.59722328186035,
+            "zoom": 0.0
+          }
+        }
+      ],
+      "beforeWindow": {
+        "transcriptStart": 52,
+        "transcriptEnd": 55,
+        "elapsedNsStart": 3212761738,
+        "elapsedNsEnd": 3365944202,
+        "notifications": {
+          "TALLY": 0,
+          "ACTS": 0
+        }
+      },
+      "transcriptStart": 55,
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "replyTranscriptIndex": 56,
+      "poseAfter": {
+        "elapsedNs": 4727085023,
+        "pose": {
+          "pan": -3.402777910232544,
+          "tilt": -15.555556297302246,
+          "zoom": 0.0
+        }
+      },
+      "stateChangeObserved": true,
+      "observationWindow": {
+        "transcriptStart": 55,
+        "transcriptEnd": 75,
+        "elapsedNsStart": 3365947542,
+        "elapsedNsEnd": 4877354976,
+        "notifications": {
+          "TALLY": 0,
+          "ACTS": 0
+        }
+      },
+      "transcriptEnd": 75,
+      "restoration": {
+        "verified": true,
+        "returnErrors": [],
+        "poseSamples": [
+          {
+            "elapsedNs": 11691383318,
+            "pose": {
+              "pan": 69.44444274902344,
+              "tilt": -16.59722328186035,
+              "zoom": 0.0
+            }
+          },
+          {
+            "elapsedNs": 12023192540,
+            "pose": {
+              "pan": 69.44444274902344,
+              "tilt": -16.59722328186035,
+              "zoom": 0.0
+            }
+          },
+          {
+            "elapsedNs": 12362417278,
+            "pose": {
+              "pan": 69.44444274902344,
+              "tilt": -16.59722328186035,
+              "zoom": 0.0
+            }
+          },
+          {
+            "elapsedNs": 12712158156,
+            "pose": {
+              "pan": 69.44444274902344,
+              "tilt": -16.59722328186035,
+              "zoom": 0.0
+            }
+          },
+          {
+            "elapsedNs": 13051377310,
+            "pose": {
+              "pan": 69.44444274902344,
+              "tilt": -16.59722328186035,
+              "zoom": 0.0
+            }
+          },
+          {
+            "elapsedNs": 14412317110,
+            "pose": {
+              "pan": 69.44444274902344,
+              "tilt": -16.59722328186035,
+              "zoom": 0.0
+            }
+          }
+        ],
+        "file": "ptz-virtual-recall-restored.xml",
+        "window": {
+          "transcriptStart": 75,
+          "transcriptEnd": 84,
+          "elapsedNsStart": 4877398352,
+          "elapsedNsEnd": 14412698890,
+          "notifications": {
+            "TALLY": 0,
+            "ACTS": 0
+          }
+        }
+      }
+    }
+  ],
+  "completed": true,
+  "restored": true,
+  "ptzProtocolVersion": "2026-07-28",
+  "poseTolerance": {
+    "pan": 0.25,
+    "tilt": 0.25,
+    "zoom": 0.005
+  },
+  "initialPose": {
+    "elapsedNs": 222431198,
+    "pose": {
+      "pan": 69.44444274902344,
+      "tilt": -16.59722328186035,
+      "zoom": 0.0
+    }
+  }
+}

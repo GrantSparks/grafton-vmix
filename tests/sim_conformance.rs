@@ -1,0 +1,2253 @@
+//! Conformance of the simulator to vMix 29.0.0.47.
+//!
+//! The captures under `tests/corpus/29.0.0.47/` are the oracle: each test
+//! replays one capture's commands against the simulator and compares the
+//! replies, pushes and XML documents with the recorded bytes. The ignored
+//! `live_*` tests capture a fresh session from a disposable vMix first, and
+//! replay that.
+// The whole crate is test code, so helpers may unwrap like the tests.
+#![cfg(test)]
+
+#[path = "support/contract_capture.rs"]
+mod contract_capture;
+mod support;
+
+use std::{io, time::Duration};
+
+use grafton_vmix::sim::{ClockMode, Direction, EffectKind, SimServer, Variants};
+use support::{Client, command, connect, line, subscribe_acts};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
+
+#[tokio::test]
+async fn captured_document_roundtrips_over_tcp() {
+    let xml = include_str!("corpus/29.0.0.47/readonly-20261123/state-01.xml");
+    let sim = SimServer::builder()
+        .xml(xml)
+        .clock(ClockMode::Manual)
+        .start()
+        .await
+        .unwrap();
+    let mut stream = connect(sim.local_addr()).await.unwrap();
+    assert_eq!(
+        command(&mut stream, "XML").await.unwrap(),
+        format!("XML {}\r\n{xml}", xml.len()).into_bytes()
+    );
+    assert_eq!(
+        command(&mut stream, "VERSION").await.unwrap(),
+        b"VERSION OK 29.0.0.47\r\n"
+    );
+}
+#[tokio::test]
+#[ignore = "reads a live vMix: requires VMIX_HOST"]
+async fn live_readonly_conformance() {
+    let host = std::env::var("VMIX_HOST").expect("VMIX_HOST required");
+    let port = std::env::var("VMIX_PORT")
+        .unwrap_or_else(|_| "8099".into())
+        .parse()
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let address = tokio::net::lookup_host((host.as_str(), port))
+            .await
+            .unwrap()
+            .next()
+            .expect("VMIX_HOST resolves");
+        let mut live = connect(address).await.unwrap();
+        let xml_response = command(&mut live, "XML").await.unwrap();
+        let split = xml_response.windows(2).position(|s| s == b"\r\n").unwrap() + 2;
+        let xml = std::str::from_utf8(&xml_response[split..]).unwrap();
+        let sim = SimServer::builder()
+            .xml(xml)
+            .clock(ClockMode::Manual)
+            .start()
+            .await
+            .unwrap();
+        let mut simulated = connect(sim.local_addr()).await.unwrap();
+        for request in [
+            "VERSION",
+            "TALLY",
+            "ACTS Input",
+            "ACTS InputPreview",
+            "NOTACOMMAND",
+        ] {
+            assert_eq!(
+                command(&mut live, request).await.unwrap(),
+                command(&mut simulated, request).await.unwrap(),
+                "{request}"
+            );
+        }
+    })
+    .await
+    .expect("bounded readonly conformance");
+}
+
+fn corpus_root() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/29.0.0.47")
+}
+
+/// Audio meters vary independently of switcher control and are the only
+/// baseline attributes removed by the live capture restoration check.
+fn normalise_meters(xml: &str) -> String {
+    let mut normalised = xml.to_owned();
+    while let Some(start) = normalised.find(" meterF") {
+        let value = normalised[start..].find("=\"").expect("meter attribute");
+        let end = normalised[start + value + 2..]
+            .find('"')
+            .expect("closing meter quote");
+        normalised.replace_range(start..start + value + 3 + end, "");
+    }
+    normalised
+}
+
+fn xml_body(response: &[u8]) -> &str {
+    let offset = response
+        .windows(2)
+        .position(|bytes| bytes == b"\r\n")
+        .expect("XML framing")
+        + 2;
+    std::str::from_utf8(&response[offset..]).expect("captured UTF-8 XML")
+}
+
+#[tokio::test]
+async fn every_captured_xml_document_roundtrips_byte_for_byte() {
+    for directory in std::fs::read_dir(corpus_root()).expect("version corpus") {
+        let directory = directory.expect("capture directory");
+        if !directory.path().is_dir() {
+            continue;
+        }
+        for entry in std::fs::read_dir(directory.path()).expect("capture entries") {
+            let path = entry.expect("capture entry").path();
+            if path.extension().and_then(|value| value.to_str()) != Some("xml") {
+                continue;
+            }
+            let xml = std::fs::read_to_string(&path).expect("captured XML");
+            let simulator = SimServer::builder()
+                .xml(&xml)
+                .clock(ClockMode::Manual)
+                .start()
+                .await
+                .expect("XML simulator");
+            assert_eq!(
+                simulator.xml().await.as_bytes(),
+                xml.as_bytes(),
+                "{}",
+                path.display()
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn captured_driving_replies_and_settled_xml_match() {
+    assert_driving_directory(&corpus_root().join("drive-20261123-corrected")).await;
+}
+
+async fn assert_driving_directory(directory: &std::path::Path) {
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(directory.join("manifest.json")).expect("driving manifest"),
+    )
+    .expect("manifest JSON");
+    assert_eq!(manifest["completed"], true);
+    assert_eq!(manifest["restored"], true);
+    let baseline = std::fs::read_to_string(directory.join("baseline.xml")).expect("baseline");
+    let mut mismatches = Vec::new();
+    for scenario in manifest["scenarios"]
+        .as_array()
+        .expect("captured scenarios")
+    {
+        let name = scenario["name"].as_str().expect("scenario name");
+        let simulator = SimServer::builder()
+            .xml(&baseline)
+            .clock(ClockMode::Manual)
+            .start()
+            .await
+            .expect("scenario simulator");
+        let mut stream = connect(simulator.local_addr())
+            .await
+            .expect("scenario connection");
+        let request = format!(
+            "FUNCTION {} {}",
+            scenario["function"].as_str().expect("function"),
+            scenario["parameters"].as_str().expect("parameters")
+        );
+        let reply = command(&mut stream, request.trim_end())
+            .await
+            .expect("function reply");
+        let expected_reply = format!(
+            "{}\r\n",
+            scenario["reply"].as_str().expect("captured reply")
+        );
+        if reply != expected_reply.as_bytes() {
+            mismatches.push(format!("{name}: reply differs"));
+        }
+        let snapshots = scenario["snapshots"].as_array().expect("snapshots");
+        let closing = snapshots.last().expect("settled snapshot");
+        simulator
+            .advance(Duration::from_nanos(
+                closing["elapsedNs"].as_u64().expect("snapshot time"),
+            ))
+            .await;
+        let expected = std::fs::read_to_string(
+            directory.join(closing["file"].as_str().expect("snapshot path")),
+        )
+        .expect("captured settled state");
+        let actual = command(&mut stream, "XML").await.expect("closing XML");
+        // Only the probe of an unknown function relies on behaviour no
+        // capture characterises: the reply vMix gives every unknown function.
+        let uncharacterised = simulator.uncharacterised().await;
+        let probe: &[&str] = if name == "unknown-function" {
+            &["UnknownCaptureProbe"]
+        } else {
+            &[]
+        };
+        if uncharacterised != probe {
+            mismatches.push(format!("{name}: uncharacterised {uncharacterised:?}"));
+        }
+        if normalise_meters(xml_body(&actual)) != normalise_meters(&expected) {
+            mismatches.push(format!("{name}: settled XML differs"));
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "captured conformance failures\n{}",
+        mismatches.join("\n")
+    );
+}
+
+fn captured_transcript(directory: &std::path::Path) -> Vec<serde_json::Value> {
+    use std::io::Read;
+    let file =
+        std::fs::File::open(directory.join("transcript.json.gz")).expect("captured transcript");
+    let mut json = Vec::new();
+    flate2::read::GzDecoder::new(file)
+        .read_to_end(&mut json)
+        .expect("gzip transcript");
+    serde_json::from_slice(&json).expect("transcript JSON")
+}
+
+fn captured_bytes(row: &serde_json::Value) -> Vec<u8> {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD
+        .decode(row["base64"].as_str().expect("base64 wire bytes"))
+        .expect("valid captured base64")
+}
+
+async fn receive_reply(
+    stream: &mut Client,
+    prefix: &str,
+    events: &mut Vec<String>,
+) -> io::Result<Vec<u8>> {
+    loop {
+        let mut line = String::new();
+        tokio::time::timeout(Duration::from_secs(2), stream.read_line(&mut line)).await??;
+        if line.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "reply ended"));
+        }
+        if (line.starts_with("TALLY OK ") || line.starts_with("ACTS OK "))
+            && !line.starts_with(prefix)
+        {
+            events.push(line);
+            continue;
+        }
+        if !line.starts_with(prefix) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, line));
+        }
+        let mut bytes = line.as_bytes().to_vec();
+        if prefix == "XML " {
+            let length: usize = line[4..].trim().parse().expect("XML length");
+            let mut body = vec![0; length];
+            stream.read_exact(&mut body).await?;
+            bytes.extend(body);
+        }
+        return Ok(bytes);
+    }
+}
+
+#[tokio::test]
+async fn captured_event_sequences_and_pipelined_commands_match() {
+    assert_events_directory(&corpus_root().join("events-20261123")).await;
+}
+
+async fn assert_events_directory(directory: &std::path::Path) {
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(directory.join("manifest.json")).expect("event manifest"),
+    )
+    .expect("event JSON");
+    let transcript = captured_transcript(directory);
+    let baseline = std::fs::read_to_string(directory.join("baseline.xml")).expect("event baseline");
+    let mut mismatches = Vec::new();
+    for scenario in manifest["scenarios"].as_array().expect("event scenarios") {
+        let name = scenario["name"].as_str().expect("event case");
+        let simulator = SimServer::builder()
+            .xml(&baseline)
+            .clock(ClockMode::Manual)
+            .start()
+            .await
+            .expect("event simulator");
+        let mut stream = connect(simulator.local_addr()).await.expect("event stream");
+        let mut events = Vec::new();
+        command(&mut stream, "SUBSCRIBE TALLY")
+            .await
+            .expect("subscribe tally");
+        // Consume the initial tally explicitly so subsequent events belong to the case.
+        let mut initial = String::new();
+        stream.read_line(&mut initial).await.expect("initial tally");
+        assert!(initial.starts_with("TALLY OK "));
+        command(&mut stream, "SUBSCRIBE ACTS")
+            .await
+            .expect("subscribe acts");
+        let commands = scenario["commands"].as_array().expect("commands");
+        for request in commands {
+            stream
+                .get_mut()
+                .write_all(format!("{}\r\n", request.as_str().expect("request")).as_bytes())
+                .await
+                .expect("pipeline send");
+        }
+        for (index, request) in commands.iter().enumerate() {
+            let request = request.as_str().expect("request");
+            let prefix = format!("{} ", request.split(' ').next().expect("command prefix"));
+            let actual = receive_reply(&mut stream, &prefix, &mut events)
+                .await
+                .expect("pipeline reply");
+            let expected = format!(
+                "{}\r\n",
+                scenario["replies"][index].as_str().expect("reply")
+            );
+            if actual != expected.as_bytes() {
+                mismatches.push(format!("{name}: reply {index} differs"));
+            }
+        }
+        let snapshots = scenario["snapshots"].as_array().expect("event snapshots");
+        let mut elapsed = 0;
+        for snapshot in snapshots {
+            let at = snapshot["elapsedNs"].as_u64().expect("sample time");
+            simulator.advance(Duration::from_nanos(at - elapsed)).await;
+            elapsed = at;
+            stream
+                .get_mut()
+                .write_all(b"XML\r\n")
+                .await
+                .expect("sample request");
+            let actual = receive_reply(&mut stream, "XML ", &mut events)
+                .await
+                .expect("sample reply");
+            let expected = std::fs::read_to_string(
+                directory.join(snapshot["file"].as_str().expect("sample file")),
+            )
+            .expect("sample XML");
+            if normalise_meters(xml_body(&actual)) != normalise_meters(&expected) {
+                mismatches.push(format!("{name}: {} differs", snapshot["file"]));
+            }
+        }
+        let start = scenario["transcriptStart"]
+            .as_u64()
+            .expect("transcript start") as usize;
+        let end = scenario["transcriptEnd"].as_u64().expect("transcript end") as usize;
+        let mut expected_events = Vec::new();
+        let mut samples = 0;
+        for row in &transcript[start..end] {
+            if row["kind"] == "xmlBody" {
+                samples += 1;
+            }
+            if row["kind"] == "event" {
+                expected_events.push(String::from_utf8(captured_bytes(row)).expect("event UTF-8"));
+            }
+            if samples == snapshots.len() {
+                break;
+            }
+        }
+        if events != expected_events {
+            mismatches.push(format!(
+                "{name}: ordered events differ\nactual {events:?}\nexpected {expected_events:?}"
+            ));
+        }
+        let uncharacterised = simulator.uncharacterised().await;
+        if !uncharacterised.is_empty() {
+            mismatches.push(format!("{name}: uncharacterised {uncharacterised:?}"));
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "event conformance failures\n{}",
+        mismatches.join("\n")
+    );
+}
+
+fn input_key_for_title(xml: &str, title: &str) -> Option<String> {
+    for input in xml.split("<input ").skip(1) {
+        let header = input.split('>').next()?;
+        if header.contains(&format!("title=\"{title}\"")) {
+            return Some(header.split("key=\"").nth(1)?.split('"').next()?.to_owned());
+        }
+    }
+    None
+}
+
+#[tokio::test]
+async fn captured_catalog_commands_and_xml_match() {
+    let directory = corpus_root().join("catalog-20261123");
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(directory.join("manifest.json")).expect("catalog manifest"),
+    )
+    .expect("catalog JSON");
+    let captured_key = manifest["createdKey"]
+        .as_str()
+        .expect("captured new input key");
+    let baseline =
+        std::fs::read_to_string(directory.join("baseline.xml")).expect("catalog baseline");
+    let simulator = SimServer::builder()
+        .xml(&baseline)
+        .clock(ClockMode::Manual)
+        .start()
+        .await
+        .expect("catalog simulator");
+    let mut stream = connect(simulator.local_addr())
+        .await
+        .expect("catalog stream");
+    let mut events = Vec::new();
+    command(&mut stream, "SUBSCRIBE TALLY")
+        .await
+        .expect("subscribe tally");
+    let mut initial = String::new();
+    stream.read_line(&mut initial).await.expect("initial tally");
+    command(&mut stream, "SUBSCRIBE ACTS")
+        .await
+        .expect("subscribe acts");
+    for (request, snapshot, wait) in [
+        (
+            "FUNCTION AddInput Value=Colour|%23FF0000".to_owned(),
+            "added.xml",
+            200,
+        ),
+        ("rename".to_owned(), "renamed.xml", 100),
+        ("remove".to_owned(), "restored.xml", 200),
+    ] {
+        let request = match request.as_str() {
+            "rename" => format!(
+                "FUNCTION SetInputName Input={}&Value=Capture%20Colour",
+                input_key_for_title(&simulator.xml().await, "Colour").expect("new input key")
+            ),
+            "remove" => format!(
+                "FUNCTION RemoveInput Input={}",
+                input_key_for_title(&simulator.xml().await, "Capture Colour")
+                    .expect("renamed input key")
+            ),
+            _ => request,
+        };
+        stream
+            .get_mut()
+            .write_all(format!("{request}\r\n").as_bytes())
+            .await
+            .expect("catalog send");
+        let reply = receive_reply(&mut stream, "FUNCTION ", &mut events)
+            .await
+            .expect("catalog reply");
+        assert_eq!(reply, b"FUNCTION OK Completed\r\n");
+        simulator.advance(Duration::from_millis(wait)).await;
+        stream
+            .get_mut()
+            .write_all(b"XML\r\n")
+            .await
+            .expect("catalog XML request");
+        let actual = receive_reply(&mut stream, "XML ", &mut events)
+            .await
+            .expect("catalog XML");
+        let actual = xml_body(&actual);
+        let expected = std::fs::read_to_string(directory.join(snapshot)).expect("catalog snapshot");
+        let expected = if snapshot == "restored.xml" {
+            expected
+        } else {
+            let title = if snapshot == "added.xml" {
+                "Colour"
+            } else {
+                "Capture Colour"
+            };
+            let actual_key = input_key_for_title(actual, title).expect("simulated created key");
+            expected.replace(captured_key, &actual_key)
+        };
+        assert_eq!(
+            normalise_meters(actual),
+            normalise_meters(&expected),
+            "{snapshot}"
+        );
+    }
+    let transcript = captured_transcript(&directory);
+    let expected_events: Vec<_> = transcript
+        .iter()
+        .filter(|row| row["kind"] == "event")
+        .map(|row| String::from_utf8(captured_bytes(row)).expect("catalog event"))
+        .collect();
+    // The subscription's initial tally was consumed before collecting operation events.
+    let expected_events = expected_events
+        .strip_prefix(&[initial])
+        .unwrap_or(&expected_events);
+    assert_eq!(events, expected_events, "catalog event order");
+    assert_eq!(simulator.uncharacterised().await, Vec::<String>::new());
+}
+
+#[tokio::test]
+#[ignore = "drives a disposable vMix: requires VMIX_HOST and VMIX_CONFORMANCE_DRIVE=1"]
+async fn live_driving_conformance() {
+    assert_eq!(
+        std::env::var("VMIX_CONFORMANCE_DRIVE").as_deref(),
+        Ok("1"),
+        "Driving requires VMIX_CONFORMANCE_DRIVE=1 on a disposable vMix that is not in production use"
+    );
+    let host = std::env::var("VMIX_HOST").expect("VMIX_HOST required");
+    let port = std::env::var("VMIX_PORT").unwrap_or_else(|_| "8099".into());
+    let output = unique_live_output();
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/vmix-capture.py");
+    for (flag, name) in [("--drive", "functions"), ("--drive-events", "events")] {
+        let destination = output.join(name);
+        let status = std::process::Command::new("python3")
+            .arg(&script)
+            .args(["--host", &host, "--port", &port, "--output"])
+            .arg(&destination)
+            .arg(flag)
+            .status()
+            .expect("launch restoration-verified capture");
+        assert!(
+            status.success(),
+            "live capture or restoration failed, inspect {}",
+            destination.display()
+        );
+        if flag == "--drive" {
+            assert_driving_directory(&destination).await;
+        } else {
+            assert_events_directory(&destination).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn captured_addressing_and_bus_precedence_match() {
+    let directory = corpus_root().join("edges-20261123");
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(directory.join("manifest.json")).expect("edges manifest"),
+    )
+    .expect("edges JSON");
+    let baseline = std::fs::read_to_string(directory.join("baseline.xml")).expect("edges baseline");
+    for scenario in manifest["scenarios"].as_array().expect("edges scenarios") {
+        let Some(commands) = scenario["commands"].as_array() else {
+            continue;
+        };
+        let name = scenario["name"].as_str().expect("case name");
+        let simulator = SimServer::builder()
+            .xml(&baseline)
+            .clock(ClockMode::Manual)
+            .start()
+            .await
+            .expect("edge simulator");
+        let mut stream = connect(simulator.local_addr())
+            .await
+            .expect("edge connection");
+        let mut events = Vec::new();
+        for (index, request) in commands.iter().enumerate() {
+            let request = request.as_str().expect("edge request");
+            stream
+                .get_mut()
+                .write_all(format!("{request}\r\n").as_bytes())
+                .await
+                .expect("edge send");
+            let prefix = format!("{} ", request.split(' ').next().expect("prefix"));
+            let reply = receive_reply(&mut stream, &prefix, &mut events)
+                .await
+                .expect("edge reply");
+            assert_eq!(
+                reply,
+                format!(
+                    "{}\r\n",
+                    scenario["replies"][index].as_str().expect("captured reply")
+                )
+                .as_bytes(),
+                "{name}"
+            );
+        }
+        simulator.advance(Duration::from_millis(200)).await;
+        stream
+            .get_mut()
+            .write_all(b"TALLY\r\n")
+            .await
+            .expect("edge tally query");
+        let tally = receive_reply(&mut stream, "TALLY ", &mut events)
+            .await
+            .expect("edge tally");
+        assert_eq!(
+            tally,
+            format!(
+                "{}\r\n",
+                scenario["tally"].as_str().expect("captured tally")
+            )
+            .as_bytes(),
+            "{name}"
+        );
+        let actual = command(&mut stream, "XML").await.expect("edge XML");
+        let expected =
+            std::fs::read_to_string(directory.join(format!("{name}.xml"))).expect("edge snapshot");
+        assert_eq!(
+            normalise_meters(xml_body(&actual)),
+            normalise_meters(&expected),
+            "{name}"
+        );
+        assert_eq!(
+            simulator.uncharacterised().await,
+            Vec::<String>::new(),
+            "{name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn captured_line_endings_encoding_and_quit_match() {
+    let directory = corpus_root().join("edges-20261123");
+    let transcript = captured_transcript(&directory);
+    let baseline = std::fs::read_to_string(directory.join("baseline.xml")).expect("edges baseline");
+    for identity in 2..=6 {
+        let simulator = SimServer::builder()
+            .xml(&baseline)
+            .clock(ClockMode::Manual)
+            .start()
+            .await
+            .expect("framing simulator");
+        let mut stream = connect(simulator.local_addr())
+            .await
+            .expect("framing stream");
+        let rows: Vec<_> = transcript
+            .iter()
+            .filter(|row| row["connection"] == identity)
+            .collect();
+        for row in &rows {
+            if row["kind"] == "banner" {
+                continue;
+            }
+            let bytes = captured_bytes(row);
+            if row["direction"] == "sent" {
+                stream
+                    .get_mut()
+                    .write_all(&bytes)
+                    .await
+                    .expect("raw request");
+            } else {
+                let mut reply = vec![0; bytes.len()];
+                tokio::time::timeout(Duration::from_secs(2), stream.read_exact(&mut reply))
+                    .await
+                    .expect("captured reply deadline")
+                    .expect("raw response");
+                assert_eq!(reply, bytes, "captured connection {identity}");
+            }
+        }
+        if identity == 3 {
+            let mut byte = [0];
+            assert!(
+                tokio::time::timeout(Duration::from_millis(400), stream.read(&mut byte))
+                    .await
+                    .is_err(),
+                "unterminated command produced a reply"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn captured_cut_during_fade_timeline_matches() {
+    replay_exact_timeline("cut-during-fade-20261123", false).await;
+}
+
+#[tokio::test]
+async fn captured_gaps_timeline_matches() {
+    replay_exact_timeline("gaps-20261206", false).await;
+}
+
+/// The `volume-fade` scenario of `drive-20261123-corrected` read the
+/// document while the fader moved: each snapshot matches.
+#[tokio::test]
+async fn captured_volume_fade_snapshots_match() {
+    let directory = corpus_root().join("drive-20261123-corrected");
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(directory.join("manifest.json")).expect("driving manifest"),
+    )
+    .expect("manifest JSON");
+    let scenario = manifest["scenarios"]
+        .as_array()
+        .expect("captured scenarios")
+        .iter()
+        .find(|scenario| scenario["name"] == "volume-fade")
+        .expect("the volume-fade scenario");
+    let baseline = std::fs::read_to_string(directory.join("baseline.xml")).expect("baseline");
+    let simulator = SimServer::builder()
+        .xml(&baseline)
+        .clock(ClockMode::Manual)
+        .start()
+        .await
+        .expect("scenario simulator");
+    let mut stream = connect(simulator.local_addr())
+        .await
+        .expect("scenario connection");
+    let request = format!(
+        "FUNCTION {} {}",
+        scenario["function"].as_str().expect("function"),
+        scenario["parameters"].as_str().expect("parameters")
+    );
+    assert_eq!(
+        command(&mut stream, &request)
+            .await
+            .expect("function reply"),
+        b"FUNCTION OK Completed\r\n"
+    );
+    let mut elapsed = 0;
+    for snapshot in scenario["snapshots"].as_array().expect("snapshots") {
+        let at = snapshot["elapsedNs"].as_u64().expect("snapshot time");
+        simulator.advance(Duration::from_nanos(at - elapsed)).await;
+        elapsed = at;
+        let file = snapshot["file"].as_str().expect("snapshot path");
+        let expected = std::fs::read_to_string(directory.join(file)).expect("captured snapshot");
+        let actual = command(&mut stream, "XML").await.expect("snapshot XML");
+        assert_eq!(
+            normalise_meters(xml_body(&actual)),
+            normalise_meters(&expected),
+            "{file}"
+        );
+    }
+    assert!(simulator.uncharacterised().await.is_empty());
+}
+
+/// The values the fades of `volume-fades-20261206` published on their way
+/// that the model does not reproduce exactly, with the model's value: vMix's
+/// exact accumulation is unknown. Each lies within [`FADE_LEVEL_TOLERANCE`]
+/// of the model's level; the other 44 match exactly.
+const FADE_LAST_DIGIT_DIFFERENCES: &[(&str, &str, &str)] = &[
+    ("down-500ms", "0.08090848", "0.08090851"),
+    ("down-1000ms", "0.08090887", "0.08090891"),
+    ("down-2000ms", "0.1093121", "0.1093122"),
+    ("down-2000ms", "0.09150559", "0.09150562"),
+    ("down-2000ms", "0.07596858", "0.07596861"),
+    ("up-1000ms", "0.08090863", "0.08090866"),
+    ("up-1000ms", "0.1296", "0.1296001"),
+    ("to-zero-500ms", "0.02560003", "0.02560002"),
+    // The single-precision leftover just before the fade lands on 0.
+    ("to-zero-500ms", "2.36251E-28", "5.427133E-29"),
+];
+
+/// How far, as a fader level, a published value may lie from the model's.
+const FADE_LEVEL_TOLERANCE: f64 = 1e-4;
+
+/// One published fader level: when, in milliseconds after the
+/// acknowledgment, and the value its `ACTS OK InputVolume` event carried.
+struct FadePublish {
+    at: f64,
+    value: String,
+}
+
+/// The fader levels of a fade from `start` to `target` over `milliseconds`
+/// after each frame, ending with the target, as the model computes them:
+/// one single-precision step a frame, computed in double precision.
+fn fade_levels(start: f64, target: f64, milliseconds: u64) -> Vec<f32> {
+    let step = ((target - start) * (1000.0 / 30.0) / milliseconds as f64) as f32;
+    let target = target as f32;
+    let mut level = start as f32;
+    let mut levels = vec![level];
+    while level != target {
+        let next = level + step;
+        let passed = if step < 0.0 {
+            next <= target
+        } else {
+            next >= target
+        };
+        level = if passed { target } else { next };
+        levels.push(level);
+    }
+    levels
+}
+
+/// The share of full gain a fader at `level` passes, as vMix computes it.
+fn fade_share(level: f32) -> f32 {
+    f64::from(level / 100.0).powi(4) as f32
+}
+
+/// `value` as .NET's `G7` format writes it.
+fn g7(value: f32) -> String {
+    if value == 0.0 {
+        return "0".to_owned();
+    }
+    let value = f64::from(value);
+    let scientific = format!("{value:.6e}");
+    let (mantissa, exponent) = scientific.split_once('e').expect("an exponent");
+    let exponent: i32 = exponent.parse().expect("a whole exponent");
+    if !(-4..=6).contains(&exponent) {
+        let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
+        let sign = if exponent < 0 { '-' } else { '+' };
+        return format!("{mantissa}E{sign}{:02}", exponent.abs());
+    }
+    let decimals = usize::try_from(6 - exponent).expect("at most ten decimals");
+    let fixed = format!("{value:.decimals$}");
+    if fixed.contains('.') {
+        fixed.trim_end_matches('0').trim_end_matches('.').to_owned()
+    } else {
+        fixed
+    }
+}
+
+/// The fader level that published `value` passes.
+fn published_level(value: &str) -> f64 {
+    100.0 * value.parse::<f64>().expect("a published value").powf(0.25)
+}
+
+/// Check that `publishes` of the fade `scenario` from `start` to `target`
+/// over `milliseconds` behave as the model has them, and return, for each
+/// publish before the last, the frames after which the model's level is
+/// the published one:
+/// (a) each value is the model's level after some whole number of frames,
+/// within [`FADE_LEVEL_TOLERANCE`], the frame counts increasing, or is the
+/// target; (b) successive publishes are 100 ms to 120 ms apart; (c) each
+/// before the last is published within 40 ms of its frame; (d) the target
+/// is published last, and only last; (e) a fade to the current level
+/// publishes nothing.
+fn assert_fade_publishes(
+    scenario: &str,
+    (start, target, milliseconds): (f64, f64, u64),
+    publishes: &[FadePublish],
+) -> Vec<usize> {
+    let levels = fade_levels(start, target, milliseconds);
+    let Some((last, earlier)) = publishes.split_last() else {
+        assert_eq!(start, target, "{scenario}: (d) the target is published");
+        return Vec::new();
+    };
+    assert_ne!(
+        start, target,
+        "{scenario}: (e) a fade to the current level publishes nothing"
+    );
+    assert_eq!(
+        published_level(&last.value),
+        target,
+        "{scenario}: (d) the target is published last"
+    );
+    let on_the_way = &levels[..levels.len() - 1];
+    let mut frames: Vec<usize> = Vec::new();
+    for publish in earlier {
+        let level = published_level(&publish.value);
+        assert_ne!(
+            level, target,
+            "{scenario}: (d) only the last publish is the target"
+        );
+        let (frame, distance) = on_the_way
+            .iter()
+            .map(|model| (f64::from(*model) - level).abs())
+            .enumerate()
+            .min_by(|left, right| left.1.total_cmp(&right.1))
+            .expect("a level on the way");
+        assert!(
+            distance <= FADE_LEVEL_TOLERANCE,
+            "{scenario}: (a) {} is {distance} from the model's level after {frame} frames",
+            publish.value
+        );
+        assert!(
+            frames.last().is_none_or(|previous| *previous < frame),
+            "{scenario}: (a) the frame counts increase at {}",
+            publish.value
+        );
+        let frame_time = frame as f64 * 1000.0 / 30.0;
+        assert!(
+            (frame_time - publish.at).abs() <= 40.0,
+            "{scenario}: (c) {} published at {} ms, frame {frame} at {frame_time} ms",
+            publish.value,
+            publish.at
+        );
+        frames.push(frame);
+    }
+    for pair in publishes.windows(2) {
+        let interval = pair[1].at - pair[0].at;
+        assert!(
+            (100.0..=120.0).contains(&interval),
+            "{scenario}: (b) publishes {interval} ms apart at {} ms",
+            pair[1].at
+        );
+    }
+    frames
+}
+
+/// `volume-fades-20261206` published each fader level on a timer that
+/// jitters, so it cannot be replayed byte for byte: its publishes, and the
+/// simulator's for the same fades, are checked against the model instead.
+#[tokio::test]
+async fn captured_volume_fades_follow_the_model() {
+    let directory = corpus_root().join("volume-fades-20261206");
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(directory.join("manifest.json")).expect("fade manifest"),
+    )
+    .expect("manifest JSON");
+    assert_eq!(manifest["completed"], true);
+    assert_eq!(manifest["restored"], true);
+    let baseline = std::fs::read_to_string(directory.join("baseline.xml")).expect("baseline");
+    let transcript = captured_transcript(&directory);
+    let mut differences = Vec::new();
+    for scenario in manifest["scenarios"]
+        .as_array()
+        .expect("captured scenarios")
+    {
+        let name = scenario["name"].as_str().expect("scenario name");
+        let start = scenario["startLevel"].as_f64().unwrap_or(100.0);
+        let target = scenario["targetLevel"].as_f64().expect("target level");
+        let milliseconds = scenario["durationMs"].as_u64().expect("duration");
+        let command_text = scenario["command"].as_str().expect("command");
+        let index = |key: &str| {
+            usize::try_from(scenario[key].as_u64().expect("transcript row")).expect("row index")
+        };
+        let rows = &transcript[index("fadeStart")..index("transcriptEnd")];
+        assert_eq!(
+            String::from_utf8(captured_bytes(&rows[0])).expect("UTF-8 command"),
+            format!("{command_text}\r\n"),
+            "{name}: the fade's row"
+        );
+        let acknowledged = rows
+            .iter()
+            .find(|row| row["kind"] == "reply")
+            .and_then(|row| row["elapsedNs"].as_u64())
+            .expect("the fade's reply");
+        // The fade's rows end where the restoration's SetVolume begins.
+        let captured: Vec<FadePublish> = rows
+            .iter()
+            .take_while(|row| {
+                row["direction"] != "sent"
+                    || !captured_bytes(row).starts_with(b"FUNCTION SetVolume ")
+            })
+            .filter(|row| row["kind"] == "event")
+            .map(|row| {
+                let line = String::from_utf8(captured_bytes(row)).expect("UTF-8 event");
+                let value = line
+                    .trim_end()
+                    .strip_prefix("ACTS OK InputVolume 1 ")
+                    .expect("a volume event")
+                    .to_owned();
+                let read = row["elapsedNs"].as_u64().expect("event time");
+                FadePublish {
+                    at: (read - acknowledged) as f64 / 1e6,
+                    value,
+                }
+            })
+            .collect();
+        let fade = (start, target, milliseconds);
+        let frames = assert_fade_publishes(name, fade, &captured);
+        let levels = fade_levels(start, target, milliseconds);
+        for (publish, frame) in captured.iter().zip(&frames) {
+            let model = g7(fade_share(levels[*frame]));
+            if model != publish.value {
+                differences.push((name, publish.value.clone(), model));
+            }
+        }
+
+        // The simulator, running the same fade from the same level.
+        let simulator = SimServer::builder()
+            .xml(&baseline)
+            .clock(ClockMode::Manual)
+            .start()
+            .await
+            .expect("fade simulator");
+        let mut stream = connect(simulator.local_addr())
+            .await
+            .expect("fade connection");
+        if let Some(level) = scenario["startLevel"].as_u64() {
+            let set = format!("FUNCTION SetVolume Input=1&Value={level}");
+            assert_eq!(
+                command(&mut stream, &set).await.expect("start level"),
+                b"FUNCTION OK Completed\r\n"
+            );
+        }
+        subscribe_acts(&mut stream).await;
+        let before = simulator.applied_effects().await.len();
+        assert_eq!(
+            command(&mut stream, command_text)
+                .await
+                .expect("fade reply"),
+            b"FUNCTION OK Completed\r\n"
+        );
+        simulator
+            .advance(Duration::from_millis(milliseconds + 1000))
+            .await;
+        let effects = simulator.applied_effects().await;
+        let mut published = Vec::new();
+        for effect in &effects[before..] {
+            assert!(
+                matches!(effect.kind, EffectKind::Volume { input: 1, .. }),
+                "{name}: the fade only moves the fader"
+            );
+            let line = line(&mut stream).await;
+            let value = line
+                .trim_end()
+                .strip_prefix("ACTS OK InputVolume 1 ")
+                .expect("a volume event")
+                .to_owned();
+            published.push(FadePublish {
+                at: effect.elapsed.as_secs_f64() * 1000.0,
+                value,
+            });
+        }
+        assert_fade_publishes(name, fade, &published);
+        assert!(
+            published.len().abs_diff(captured.len()) <= 1,
+            "{name}: {} publishes, {} captured",
+            published.len(),
+            captured.len()
+        );
+        if let (Some(ours), Some(theirs)) = (published.last(), captured.last()) {
+            assert!(
+                (ours.at - theirs.at).abs() <= 120.0,
+                "{name}: last published at {} ms, captured at {} ms",
+                ours.at,
+                theirs.at
+            );
+        }
+        let uncharacterised = simulator.uncharacterised().await;
+        assert!(uncharacterised.is_empty(), "{name}: {uncharacterised:?}");
+    }
+    let known: Vec<_> = FADE_LAST_DIGIT_DIFFERENCES
+        .iter()
+        .map(|(name, captured, model)| (*name, (*captured).to_owned(), (*model).to_owned()))
+        .collect();
+    assert_eq!(
+        differences, known,
+        "values the model does not reproduce exactly"
+    );
+}
+
+/// How long vMix took to acknowledge a FUNCTION, beyond which the replay
+/// sends it at its acknowledgment. The replayed captures acknowledged every
+/// FUNCTION within 5 ms except `OpenPreset`, which sends events first,
+/// `SetStingerGTInput1` (43 ms; it has no timed effect) and the first `Fade`
+/// of `gaps-20261206` (128.8 ms).
+const LATE_ACKNOWLEDGMENT_NS: u64 = 10_000_000;
+
+/// When the replay sends the FUNCTION at transcript row `index`.
+///
+/// The simulator acknowledges a FUNCTION as it receives it. vMix times the
+/// effects of a FUNCTION it acknowledged promptly from its receipt: the four
+/// 500 ms transitions of `gaps-20261206` completed 500.1 ms to 500.2 ms
+/// after they were sent, 499.1 ms to 499.6 ms after their acknowledgments.
+/// Those commands are sent at their captured time. A FUNCTION vMix
+/// acknowledged late, its reply the next line on the connection, waited
+/// while vMix was busy, and is sent at its acknowledgment: the first
+/// `Fade Input=3` of `gaps-20261206`, acknowledged after 128.8 ms, completed
+/// no earlier than 471.3 ms after its acknowledgment, 600.1 ms after it was
+/// sent. When vMix sent other lines first, as it does while `OpenPreset`
+/// loads a project, the command is sent at its captured time.
+fn function_send_time(transcript: &[serde_json::Value], index: usize) -> u64 {
+    let connection = &transcript[index]["connection"];
+    let sent = transcript[index]["elapsedNs"]
+        .as_u64()
+        .expect("command time");
+    let next = transcript[index + 1..]
+        .iter()
+        .find(|row| row["direction"] == "received" && row["connection"] == *connection)
+        .expect("a captured reply");
+    let replied = next["elapsedNs"].as_u64().expect("reply time");
+    if next["kind"] == "reply" && replied - sent > LATE_ACKNOWLEDGMENT_NS {
+        replied
+    } else {
+        sent
+    }
+}
+
+async fn replay_exact_timeline(capture: &str, retain_baseline_preset: bool) {
+    replay_timeline_directory(
+        &corpus_root().join(capture),
+        capture,
+        retain_baseline_preset,
+    )
+    .await;
+}
+
+async fn replay_timeline_directory(
+    directory: &std::path::Path,
+    capture: &str,
+    retain_baseline_preset: bool,
+) {
+    let transcript = captured_transcript(directory);
+    let baseline =
+        std::fs::read_to_string(directory.join("baseline.xml")).expect("timeline baseline");
+    let gap_capture = capture == "gaps-20261206";
+    let mut variants = Variants::default();
+    // Its numeric Fade probe published the fading-in tally twice.
+    variants.started_transition_tallies.fade = gap_capture;
+    let simulator = SimServer::builder()
+        .xml(&baseline)
+        .clock(ClockMode::Manual)
+        .variants(variants)
+        .start()
+        .await
+        .expect("timeline simulator");
+    let mut stream = connect(simulator.local_addr())
+        .await
+        .expect("timeline stream");
+    if retain_baseline_preset {
+        if capture == "media-stinger-target-20261123" {
+            let fixture_manifest: serde_json::Value = serde_json::from_slice(
+                &std::fs::read(corpus_root().join("media-title-stinger-20261123/manifest.json"))
+                    .expect("captured stinger configuration"),
+            )
+            .expect("configuration JSON");
+            let source = fixture_manifest["configuration"]["inputs"]["title"]["key"]
+                .as_str()
+                .expect("captured configured source");
+            assert_eq!(
+                command(
+                    &mut stream,
+                    &format!("FUNCTION SetStingerGTInput1 Input={source}")
+                )
+                .await
+                .expect("configure captured stinger source"),
+                b"FUNCTION OK Completed\r\n"
+            );
+        }
+        let preset = baseline
+            .split("<preset>")
+            .nth(1)
+            .expect("preset element")
+            .split("</preset>")
+            .next()
+            .expect("preset value");
+        let encoded =
+            percent_encoding::utf8_percent_encode(preset, percent_encoding::NON_ALPHANUMERIC);
+        assert_eq!(
+            command(&mut stream, &format!("FUNCTION SavePreset Value={encoded}"))
+                .await
+                .expect("retain baseline preset"),
+            b"FUNCTION OK Completed\r\n"
+        );
+    }
+    let gt_capture = capture.starts_with("media-");
+    let mut captured_phases = Vec::new();
+    let mut actual_phases = Vec::new();
+    let mut stinger_bus = None;
+    let mut last_captured_bus = None;
+    let mut opened_preset = false;
+    let mut elapsed = transcript.first().expect("timeline banner")["elapsedNs"]
+        .as_u64()
+        .expect("banner time");
+    let mut xml_length = None;
+    let mut actual_events = Vec::new();
+    let mut expected_events = Vec::new();
+    let mut stinger_sent_at = None;
+    let mut stop_samples_skipped = 0;
+    let mut held_tally_pushes = std::collections::VecDeque::new();
+    let mut late_tally_pushes = 0;
+    for (index, row) in transcript.iter().enumerate().skip(1) {
+        let at = row["elapsedNs"].as_u64().expect("timeline timestamp");
+        let expected = captured_bytes(row);
+        // Rows captured before a FUNCTION's send time are already due.
+        let due = if row["direction"] == "sent" && expected.starts_with(b"FUNCTION ") {
+            function_send_time(&transcript, index)
+        } else {
+            at
+        };
+        if due > elapsed {
+            simulator.advance(Duration::from_nanos(due - elapsed)).await;
+            elapsed = due;
+        }
+        if gt_capture && row["kind"] == "event" {
+            expected_events.push(String::from_utf8(expected).expect("captured event UTF8"));
+            continue;
+        }
+        if row["direction"] == "sent" {
+            if expected.starts_with(b"FUNCTION Stinger1 ") {
+                stinger_sent_at = Some(at);
+                stinger_bus = last_captured_bus.clone();
+            }
+            if expected.starts_with(b"FUNCTION OpenPreset ") {
+                opened_preset = true;
+            }
+            send_and_await_reply(&simulator, &mut stream, &expected).await;
+        } else if row["kind"] == "xmlBody" {
+            let mut actual = vec![0; xml_length.take().expect("preceding XML header")];
+            stream
+                .read_exact(&mut actual)
+                .await
+                .expect("timeline XML body");
+            let actual = normalise_meters(std::str::from_utf8(&actual).expect("XML UTF8"));
+            let expected =
+                normalise_meters(std::str::from_utf8(&expected).expect("captured XML UTF8"));
+            last_captured_bus = Some((
+                xml_element(&expected, "active"),
+                xml_element(&expected, "preview"),
+            ));
+            if gt_capture && stinger_sent_at.is_some() && !opened_preset {
+                observe_gt_phase(
+                    &expected,
+                    stinger_bus.as_ref().expect("pre-stinger bus"),
+                    &mut captured_phases,
+                );
+                observe_gt_phase(
+                    &actual,
+                    stinger_bus.as_ref().expect("pre-stinger bus"),
+                    &mut actual_phases,
+                );
+            }
+            // A live device stops the GT source at a slightly different time
+            // on each run. A sample taken between its stop and the
+            // simulator's sees one stopped and the other not; it is skipped
+            // and counted. The captured traces have none.
+            if captured_phases.last() == Some(&2) && actual_phases.last() != Some(&2)
+                || actual_phases.last() == Some(&2) && captured_phases.last() != Some(&2)
+            {
+                stop_samples_skipped += 1;
+                continue;
+            }
+            let phase = stinger_sent_at.map(|sent| at.saturating_sub(sent));
+            let variable_playing =
+                gt_capture && phase.is_some_and(|ns| (0..=55_314_000).contains(&ns));
+            let actual = if variable_playing {
+                normalise_gt_playing(&actual)
+            } else {
+                actual
+            };
+            let expected = if variable_playing {
+                normalise_gt_playing(&expected)
+            } else {
+                expected
+            };
+            if actual != expected {
+                let difference = actual
+                    .as_bytes()
+                    .iter()
+                    .zip(expected.as_bytes())
+                    .position(|(left, right)| left != right)
+                    .unwrap_or(actual.len().min(expected.len()));
+                let start = difference.saturating_sub(80);
+                let actual_end = (difference + 120).min(actual.len());
+                let expected_end = (difference + 120).min(expected.len());
+                panic!(
+                    "{capture} timeline row {index}, phase {phase:?}, first XML difference byte {difference}\nactual {}\nexpected {}",
+                    String::from_utf8_lossy(&actual.as_bytes()[start..actual_end]),
+                    String::from_utf8_lossy(&expected.as_bytes()[start..expected_end])
+                );
+            }
+        } else {
+            let held = if expected.starts_with(b"TALLY OK ") {
+                held_tally_pushes.pop_front()
+            } else {
+                None
+            };
+            let actual = match held {
+                Some(line) => line,
+                None => loop {
+                    let mut line = String::new();
+                    tokio::time::timeout(Duration::from_secs(2), stream.read_line(&mut line))
+                        .await
+                        .expect("timeline reply deadline")
+                        .expect("timeline reply");
+                    let early_tally =
+                        line.starts_with("TALLY OK ") && !expected.starts_with(b"TALLY OK ");
+                    if gt_capture && (line.starts_with("ACTS OK ") || early_tally) {
+                        actual_events.push(line);
+                    } else if early_tally && expected.starts_with(b"XML ") {
+                        // The gaps capture published both Fade tallies after
+                        // the first XML reply. Hold them in order and compare
+                        // their bytes when the captured pushes arrive.
+                        late_tally_pushes += 1;
+                        held_tally_pushes.push_back(line);
+                    } else {
+                        break line;
+                    }
+                },
+            };
+            let expected = std::str::from_utf8(&expected).expect("reply UTF8");
+            if gt_capture && expected.starts_with("TALLY OK ") {
+                actual_events.push(actual.clone());
+                expected_events.push(expected.to_owned());
+            }
+            if expected.starts_with("XML ") {
+                xml_length = Some(
+                    actual
+                        .strip_prefix("XML ")
+                        .unwrap_or_else(|| {
+                            panic!(
+                                "{capture} timeline row {index}: {actual:?} is not an XML header"
+                            )
+                        })
+                        .trim()
+                        .parse::<usize>()
+                        .expect("XML length"),
+                );
+            } else {
+                assert_eq!(actual, expected, "timeline row {index}");
+            }
+        }
+    }
+    assert!(
+        held_tally_pushes.is_empty(),
+        "{capture}: TALLY pushes vMix never sent: {held_tally_pushes:?}"
+    );
+    assert_eq!(
+        simulator.uncharacterised().await,
+        Vec::<String>::new(),
+        "{capture} relies only on captured behaviour"
+    );
+    if directory.starts_with(corpus_root()) {
+        assert_eq!(
+            stop_samples_skipped, 0,
+            "{capture}: the simulated GT stop agrees with every captured sample"
+        );
+        assert_eq!(
+            late_tally_pushes,
+            if gap_capture { 2 } else { 0 },
+            "{capture}: TALLY pushes delayed across an XML reply"
+        );
+    }
+    if gt_capture {
+        assert_eq!(
+            captured_phases,
+            [0, 1, 2],
+            "{capture} captured GT phase progression"
+        );
+        assert_eq!(
+            actual_phases,
+            [0, 1, 2],
+            "{capture} simulated GT phase progression"
+        );
+        for prefix in ["ACTS OK ", "TALLY OK "] {
+            let actual: Vec<_> = actual_events
+                .iter()
+                .filter(|line| line.starts_with(prefix))
+                .collect();
+            let expected: Vec<_> = expected_events
+                .iter()
+                .filter(|line| line.starts_with(prefix))
+                .collect();
+            assert_eq!(actual, expected, "{capture} ordered {prefix} events");
+        }
+    }
+}
+
+/// Send the captured command `bytes` and wait until the simulator has
+/// recorded a reply to it, without reading the reply from the socket. A
+/// replay must not advance the clock to the next captured record before the
+/// command is handled at its own captured time.
+async fn send_and_await_reply(simulator: &SimServer, stream: &mut Client, bytes: &[u8]) {
+    let prefix = bytes
+        .split(|byte| *byte == b' ' || *byte == b'\r')
+        .next()
+        .expect("command prefix")
+        .to_vec();
+    let last = simulator.transcript().await.last().map(|row| row.sequence);
+    stream
+        .get_mut()
+        .write_all(bytes)
+        .await
+        .expect("captured command");
+    simulator
+        .wait_for_exchange(|row| {
+            Some(row.sequence) > last
+                && row.direction == Direction::Sent
+                && row.bytes.starts_with(&prefix)
+        })
+        .await
+        .expect("reply recorded");
+}
+
+// The two retained GT captures bound the source's Playing edge differently.
+// Preserve every XML field while comparing that single observed variable edge.
+fn normalise_gt_playing(xml: &str) -> String {
+    let mut normalised = xml.to_owned();
+    let mut offset = 0;
+    while let Some(relative) = normalised[offset..].find("<input ") {
+        let start = offset + relative;
+        let end = start + normalised[start..].find('>').expect("input header");
+        let header = &normalised[start..end];
+        if header.contains("type=\"GT\"") {
+            let replacement = header
+                .replace("state=\"Paused\"", "state=\"PlayingEdge\"")
+                .replace("state=\"Running\"", "state=\"PlayingEdge\"");
+            normalised.replace_range(start..end, &replacement);
+            offset = start + replacement.len() + 1;
+        } else {
+            offset = end + 1;
+        }
+    }
+    normalised
+}
+
+fn input_keys(xml: &str) -> std::collections::BTreeMap<String, String> {
+    xml.split("<input ")
+        .skip(1)
+        .filter_map(|element| {
+            let header = element.split('>').next()?;
+            let number = header
+                .split("number=\"")
+                .nth(1)?
+                .split('"')
+                .next()?
+                .to_owned();
+            let key = header.split("key=\"").nth(1)?.split('"').next()?.to_owned();
+            Some((number, key))
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn captured_saved_projects_reopen_their_exact_state() {
+    let directory = corpus_root().join("project-colour-20261123");
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(directory.join("manifest.json")).expect("project manifest"),
+    )
+    .expect("project JSON");
+    assert_eq!(manifest["completed"], true);
+    assert_eq!(manifest["restored"], true);
+    let initial =
+        std::fs::read_to_string(directory.join("initial.xml")).expect("project initial XML");
+    let original_keys = input_keys(&initial);
+    let simulator = SimServer::builder()
+        .xml(&initial)
+        .clock(ClockMode::Manual)
+        .start()
+        .await
+        .expect("project simulator");
+    let mut stream = connect(simulator.local_addr())
+        .await
+        .expect("project connection");
+    let transcript = captured_transcript(&directory);
+    let mut elapsed = transcript[0]["elapsedNs"]
+        .as_u64()
+        .expect("initial timestamp");
+    let mut xml_length = None;
+    for (index, row) in transcript.iter().enumerate().skip(1) {
+        let at = row["elapsedNs"].as_u64().expect("record timestamp");
+        simulator.advance(Duration::from_nanos(at - elapsed)).await;
+        elapsed = at;
+        let expected = captured_bytes(row);
+        if row["direction"] == "sent" {
+            send_and_await_reply(&simulator, &mut stream, &expected).await;
+        } else if row["kind"] == "xmlBody" {
+            let mut actual = vec![0; xml_length.take().expect("XML header")];
+            stream
+                .read_exact(&mut actual)
+                .await
+                .expect("project XML body");
+            let actual = std::str::from_utf8(&actual).expect("project XML UTF8");
+            let mut expected = String::from_utf8(expected).expect("captured XML UTF8");
+            let actual_keys = input_keys(actual);
+            for (number, key) in input_keys(&expected) {
+                if original_keys.get(&number) != Some(&key) {
+                    let actual_key = actual_keys.get(&number).expect("created input number");
+                    expected = expected.replace(&key, actual_key);
+                }
+            }
+            assert_eq!(
+                normalise_meters(actual),
+                normalise_meters(&expected),
+                "project record {index}"
+            );
+        } else {
+            let mut actual = String::new();
+            tokio::time::timeout(Duration::from_secs(2), stream.read_line(&mut actual))
+                .await
+                .expect("project response deadline")
+                .expect("project response");
+            let expected = std::str::from_utf8(&expected).expect("captured response UTF8");
+            if expected.starts_with("XML ") {
+                xml_length = Some(
+                    actual
+                        .strip_prefix("XML ")
+                        .expect("XML response")
+                        .trim()
+                        .parse::<usize>()
+                        .expect("XML length"),
+                );
+            } else {
+                assert_eq!(actual, expected, "project response {index}");
+            }
+        }
+    }
+    // The session subscribed to nothing: what a reopen pushes is unknown,
+    // but nothing here could observe it, so nothing is recorded.
+    assert_eq!(simulator.uncharacterised().await, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn captured_unicode_title_and_configured_gt_stinger_match() {
+    // The captured SetStingerGTInput1 command is part of this trace. Its
+    // configured source is established through the protocol before Stinger1.
+    replay_exact_timeline("media-title-stinger-20261123", true).await;
+}
+
+#[tokio::test]
+async fn captured_configured_stinger_honours_target_over_staged_preview() {
+    replay_exact_timeline("media-stinger-target-20261123", true).await;
+}
+
+/// The capture held 24 connections open together, sent `VERSION` on each,
+/// waited 90 seconds and sent it again: vMix served every one. The replay
+/// opens 24 connections at once and plays every captured banner, command and
+/// reply in captured order across them, byte for byte. The simulator closes
+/// no connection on its own, so the idle wait has nothing to reproduce.
+#[tokio::test]
+async fn captured_twenty_four_concurrent_connections_replay_byte_for_byte() {
+    let directory = corpus_root().join("connections-24-idle-90s-20261123");
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(directory.join("manifest.json")).expect("connection observation manifest"),
+    )
+    .expect("connection observation JSON");
+    let count = manifest["accepted"]
+        .as_u64()
+        .expect("captured connection count");
+    assert_eq!(count, 24);
+    let simulator = SimServer::builder()
+        .clock(ClockMode::Manual)
+        .start()
+        .await
+        .expect("connection simulator");
+    let mut connections = std::collections::BTreeMap::new();
+    for identity in 1..=count {
+        let stream = tokio::net::TcpStream::connect(simulator.local_addr())
+            .await
+            .expect("concurrent connection");
+        connections.insert(identity, tokio::io::BufReader::new(stream));
+    }
+    let mut transcript = captured_transcript(&directory);
+    transcript.sort_by_key(|row| row["elapsedNs"].as_u64().expect("capture timestamp"));
+    for row in &transcript {
+        let identity = row["connection"].as_u64().expect("captured connection");
+        let stream = connections.get_mut(&identity).expect("replayed connection");
+        let bytes = captured_bytes(row);
+        if row["direction"] == "sent" {
+            stream.get_mut().write_all(&bytes).await.expect("command");
+        } else {
+            let mut actual = vec![0; bytes.len()];
+            tokio::time::timeout(Duration::from_secs(2), stream.read_exact(&mut actual))
+                .await
+                .expect("reply deadline")
+                .expect("reply");
+            assert_eq!(actual, bytes, "connection {identity}, {}", row["kind"]);
+        }
+    }
+    assert_eq!(simulator.connections().await.len(), 24);
+    let rows = |kind: &str| transcript.iter().filter(|row| row["kind"] == kind).count();
+    assert_eq!(
+        (rows("banner"), rows("command"), rows("reply")),
+        (24, 48, 48)
+    );
+}
+
+fn unique_live_output() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!(
+        "vmix-conformance-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ))
+}
+
+#[tokio::test]
+#[ignore = "drives a disposable vMix: requires VMIX_HOST, VMIX_CONFORMANCE_DRIVE=1 and VMIX_FIXTURE_DRIVE_CONFIG"]
+async fn live_fixture_conformance() {
+    assert_eq!(
+        std::env::var("VMIX_CONFORMANCE_DRIVE").as_deref(),
+        Ok("1"),
+        "Driving requires VMIX_CONFORMANCE_DRIVE=1 on a disposable vMix that is not in production use"
+    );
+    let configuration_path = std::path::PathBuf::from(
+        std::env::var_os("VMIX_FIXTURE_DRIVE_CONFIG").expect("VMIX_FIXTURE_DRIVE_CONFIG required"),
+    );
+    let configuration: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(&configuration_path).expect("fixture configuration file"),
+    )
+    .expect("fixture configuration JSON");
+    assert_eq!(
+        configuration["scenarios"],
+        serde_json::json!(["title", "stinger"]),
+        "Fixture conformance supports the captured title then stinger scenarios"
+    );
+    let host = std::env::var("VMIX_HOST").expect("VMIX_HOST required");
+    let port = std::env::var("VMIX_PORT").unwrap_or_else(|_| "8099".into());
+    let output = unique_live_output();
+    println!(
+        "Fixture capture evidence will remain at {}",
+        output.display()
+    );
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/vmix-capture.py");
+    let status = std::process::Command::new("python3")
+        .arg(script)
+        .args(["--host", &host, "--port", &port, "--output"])
+        .arg(&output)
+        .arg("--drive-fixture-config")
+        .arg(&configuration_path)
+        .status()
+        .expect("launch restoration-verified fixture capture");
+    assert!(
+        status.success(),
+        "Fixture capture or restoration failed, inspect {}",
+        output.display()
+    );
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(output.join("manifest.json")).expect("fresh fixture manifest"),
+    )
+    .expect("fresh fixture JSON");
+    assert_eq!(manifest["completed"], true, "fixture capture completion");
+    assert_eq!(manifest["restored"], true, "fixture capture restoration");
+    assert_eq!(
+        manifest["configuration"], configuration,
+        "captured fixture configuration"
+    );
+    replay_timeline_directory(&output, "media-live-fixture", true).await;
+}
+
+fn xml_element(xml: &str, name: &str) -> String {
+    xml.split(&format!("<{name}>"))
+        .nth(1)
+        .and_then(|value| value.split(&format!("</{name}>")).next())
+        .unwrap_or("")
+        .to_owned()
+}
+
+fn observe_gt_phase(xml: &str, initial: &(String, String), phases: &mut Vec<u8>) {
+    let header = xml
+        .split("<input ")
+        .skip(1)
+        .find_map(|input| {
+            let header = input.split('>').next()?;
+            header.contains("type=\"GT\"").then_some(header)
+        })
+        .expect("GT input");
+    let running = header.contains("state=\"Running\"");
+    let paused = header.contains("state=\"Paused\"");
+    let source = header
+        .split("number=\"")
+        .nth(1)
+        .expect("GT source number")
+        .split('"')
+        .next()
+        .expect("GT source value");
+    let overlay = xml.split("<overlay number=\"9\"").nth(1).map(|value| {
+        if value.starts_with(" />") || value.starts_with("/>") {
+            ""
+        } else {
+            value
+                .strip_prefix('>')
+                .and_then(|value| value.split("</overlay>").next())
+                .unwrap_or("")
+        }
+    });
+    let overlay_on = overlay == Some(source);
+    let overlay_off = overlay.is_none_or(str::is_empty);
+    let unchanged_program = xml_element(xml, "active") == initial.0;
+    let phase = if running && overlay_on {
+        Some(if unchanged_program { 0 } else { 1 })
+    } else if paused && overlay_off {
+        Some(2)
+    } else {
+        None
+    };
+    if let Some(phase) = phase {
+        // Opening Paused samples precede the required Running phases.
+        if phase == 2 && phases.is_empty() {
+            return;
+        }
+        if phases.last() != Some(&phase) {
+            phases.push(phase);
+        }
+    }
+}
+
+#[tokio::test]
+async fn captured_repeated_gt_stinger_retains_all_phases() {
+    replay_exact_timeline("media-title-stinger-repeat-20261123", true).await;
+}
+
+#[test]
+fn gt_phase_evidence_rejects_missing_and_reordered_progression() {
+    fn sample(active: u32, preview: u32, running: bool, overlay: bool) -> String {
+        format!(
+            "<vmix><inputs><input number=\"3\" type=\"GT\" state=\"{}\" /></inputs><active>{active}</active><preview>{preview}</preview><overlays>{}</overlays></vmix>",
+            if running { "Running" } else { "Paused" },
+            if overlay {
+                "<overlay number=\"9\">3</overlay>"
+            } else {
+                "<overlay number=\"9\" />"
+            }
+        )
+    }
+    let initial = ("1".to_owned(), "2".to_owned());
+    let before_swap = sample(1, 2, true, true);
+    let after_swap = sample(2, 1, true, true);
+    let stopped = sample(2, 1, false, false);
+    for evidence in [
+        vec![&before_swap, &stopped],
+        vec![&after_swap, &stopped],
+        vec![&before_swap, &after_swap, &before_swap, &stopped],
+        vec![&before_swap, &after_swap],
+    ] {
+        let mut phases = Vec::new();
+        for xml in evidence {
+            observe_gt_phase(xml, &initial, &mut phases);
+        }
+        assert_ne!(
+            phases,
+            [0, 1, 2],
+            "incomplete or reordered evidence must fail acceptance"
+        );
+    }
+    let mut phases = Vec::new();
+    for xml in [&before_swap, &after_swap, &stopped] {
+        observe_gt_phase(xml, &initial, &mut phases);
+    }
+    assert_eq!(phases, [0, 1, 2]);
+}
+
+async fn assert_output_directory(directory: &std::path::Path, label: &str) {
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(directory.join("manifest.json")).expect("output capture manifest"),
+    )
+    .expect("output capture JSON");
+    assert_eq!(
+        manifest["mode"], "driveOutputEdges",
+        "output capture producer"
+    );
+    assert_eq!(manifest["completed"], true, "output capture completion");
+    assert_eq!(manifest["restored"], true, "output capture restoration");
+    let scenarios = manifest["scenarios"].as_array().expect("output scenarios");
+    for required in ["cut-swap", "overlay-off", "fade-black-on", "fade-black-off"] {
+        assert!(
+            scenarios
+                .iter()
+                .any(|scenario| scenario["name"] == required),
+            "{label} missing {required}"
+        );
+    }
+    if manifest["streamingUnconfigured"] == true {
+        for required in ["streaming-start-unconfigured", "streaming-stop-idle"] {
+            assert!(
+                scenarios
+                    .iter()
+                    .any(|scenario| scenario["name"] == required),
+                "{label} missing {required}"
+            );
+        }
+    }
+    let transcript = captured_transcript(directory);
+    for scenario in scenarios {
+        let name = scenario["name"].as_str().expect("output scenario name");
+        assert_eq!(scenario["restored"], true, "{label} {name} restoration");
+        let start = scenario["transcriptStart"]
+            .as_u64()
+            .expect("scenario start") as usize;
+        let end = scenario["transcriptEnd"].as_u64().expect("scenario end") as usize;
+        let seed = transcript[..start]
+            .iter()
+            .rev()
+            .find(|row| row["kind"] == "xmlBody")
+            .expect("last captured XML before scenario");
+        let seed = captured_bytes(seed);
+        let snapshots = scenario["snapshots"].as_array().expect("output snapshots");
+        assert!(!snapshots.is_empty(), "{label} {name} must have snapshots");
+        let records = &transcript[start..end];
+        let mut count = 0;
+        let mut expected_events = Vec::new();
+        for row in records {
+            if row["kind"] == "xmlBody" {
+                count += 1;
+            }
+            if row["kind"] == "event" {
+                expected_events
+                    .push(String::from_utf8(captured_bytes(row)).expect("output event UTF8"));
+            }
+            if count == snapshots.len() {
+                break;
+            }
+        }
+        let ack = records
+            .iter()
+            .position(|row| {
+                row["direction"] == "received" && captured_bytes(row).starts_with(b"FUNCTION ")
+            })
+            .expect("captured function acknowledgment");
+        let bodies: Vec<_> = records
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row["kind"] == "xmlBody")
+            .take(snapshots.len())
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(bodies.len(), snapshots.len(), "{label} {name} XML bodies");
+        let xml_replies: Vec<_> = records
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row["kind"] == "reply" && captured_bytes(row).starts_with(b"XML "))
+            .take(snapshots.len())
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(
+            xml_replies.len(),
+            snapshots.len(),
+            "{label} {name} XML replies"
+        );
+        let event_positions: Vec<_> = records
+            .iter()
+            .enumerate()
+            .filter(|(index, row)| {
+                row["kind"] == "event" && *index <= *bodies.last().expect("closing body")
+            })
+            .map(|(index, _)| index)
+            .collect();
+        assert!(
+            event_positions.iter().all(|position| *position > ack),
+            "{label} {name} captured events must follow FUNCTION ACK"
+        );
+        let captured_states: Vec<_> = snapshots
+            .iter()
+            .map(|snapshot| {
+                std::fs::read_to_string(
+                    directory.join(snapshot["file"].as_str().expect("snapshot file")),
+                )
+                .expect("captured output XML")
+            })
+            .collect();
+        // The capture's evidence selects the variant the simulator runs.
+        let mut variants = Variants::default();
+        if name == "cut-swap" {
+            use grafton_vmix::sim::BareCutTiming;
+            assert_eq!(scenario["command"], "Cut", "{label} bare cut command");
+            let seed_xml = std::str::from_utf8(&seed).expect("cut seed XML");
+            let before = (
+                xml_element(seed_xml, "active"),
+                xml_element(seed_xml, "preview"),
+            );
+            assert_ne!(
+                before.0, before.1,
+                "{label} cut requires distinct initial buses"
+            );
+            assert!(
+                snapshots.len() >= 3,
+                "{label} cut needs three timing samples"
+            );
+            let first = snapshots[0]["elapsedNs"]
+                .as_u64()
+                .expect("first cut sample time");
+            let second = snapshots[1]["elapsedNs"]
+                .as_u64()
+                .expect("second cut sample time");
+            let third = snapshots[2]["elapsedNs"]
+                .as_u64()
+                .expect("third cut sample time");
+            assert!(
+                first < 20_000_000
+                    && (20_000_000..50_000_000).contains(&second)
+                    && third > 50_000_000,
+                "{label} cut sample times must bracket standard and late effects"
+            );
+            let buses: Vec<_> = captured_states
+                .iter()
+                .map(|xml| (xml_element(xml, "active"), xml_element(xml, "preview")))
+                .collect();
+            let swapped = (before.1.clone(), before.0.clone());
+            assert_eq!(
+                buses[0], before,
+                "{label} cut first sample still has original buses"
+            );
+            let changed_sample = if buses[1] == swapped {
+                1
+            } else {
+                assert_eq!(buses[1], before, "{label} late cut second sample");
+                variants.bare_cut = BareCutTiming::Late;
+                2
+            };
+            assert!(
+                buses[changed_sample..].iter().all(|bus| bus == &swapped),
+                "{label} cut must swap once without reverting"
+            );
+            assert_eq!(expected_events.len(), 5, "{label} full cut event count");
+            assert_eq!(
+                &expected_events[..4],
+                &[
+                    format!("ACTS OK Input {} 0\r\n", before.0),
+                    format!("ACTS OK Input {} 1\r\n", before.1),
+                    format!("ACTS OK InputPreview {} 0\r\n", before.1),
+                    format!("ACTS OK InputPreview {} 1\r\n", before.0),
+                ],
+                "{label} full cut ACTS ordering"
+            );
+            assert!(
+                expected_events[4].starts_with("TALLY OK "),
+                "{label} final cut tally"
+            );
+            assert!(
+                event_positions
+                    .iter()
+                    .all(|index| *index > bodies[changed_sample - 1]
+                        && *index < xml_replies[changed_sample]),
+                "{label} cut events must lie in the captured swap sample interval"
+            );
+        }
+        if name == "fade-black-on" {
+            use grafton_vmix::sim::FadeToBlackOnTiming;
+            assert_eq!(scenario["command"], "FadeToBlack", "{label} {name} command");
+            assert_eq!(
+                xml_element(std::str::from_utf8(&seed).expect("seed XML"), "fadeToBlack"),
+                "False",
+                "{label} {name} initial fade-to-black state"
+            );
+            assert!(
+                snapshots.len() >= 2,
+                "{label} {name} needs two timing samples"
+            );
+            assert!(
+                snapshots[0]["elapsedNs"]
+                    .as_u64()
+                    .expect("first sample time")
+                    < 20_000_000,
+                "{label} {name} first snapshot must precede deferred timing"
+            );
+            assert!(
+                snapshots[1]["elapsedNs"]
+                    .as_u64()
+                    .expect("second sample time")
+                    > 20_000_000,
+                "{label} {name} second snapshot must follow deferred timing"
+            );
+            assert!(
+                expected_events.len() == 2
+                    && expected_events[0].starts_with("TALLY OK ")
+                    && expected_events[1] == "ACTS OK FadeToBlack 1\r\n",
+                "{label} {name} allowed events: {expected_events:?}"
+            );
+            let states: Vec<_> = captured_states
+                .iter()
+                .map(|xml| xml_element(xml, "fadeToBlack"))
+                .collect();
+            let immediate = states.iter().all(|state| state == "True");
+            if immediate {
+                assert!(
+                    event_positions
+                        .iter()
+                        .all(|index| *index > ack && *index < xml_replies[0]),
+                    "{label} {name}: immediate events must follow ACK and precede first XML reply"
+                );
+                variants.fade_to_black_on = FadeToBlackOnTiming::Immediate;
+            } else {
+                assert_eq!(states[0], "False", "{label} {name} initial snapshot");
+                assert!(
+                    states[1..].iter().all(|state| state == "True"),
+                    "{label} {name}: fade-to-black must turn on once without reverting"
+                );
+                assert!(
+                    event_positions
+                        .iter()
+                        .all(|index| *index > bodies[0] && *index < xml_replies[1]),
+                    "{label} {name}: deferred events must follow first XML body and precede second XML reply"
+                );
+            }
+        }
+        if name == "streaming-start-unconfigured" {
+            use grafton_vmix::sim::UnconfiguredStreamingNotification;
+            assert_eq!(
+                manifest["streamingUnconfigured"], true,
+                "{label} {name} fixture"
+            );
+            assert_eq!(
+                scenario["command"], "StartStreaming",
+                "{label} {name} command"
+            );
+            assert_eq!(
+                xml_element(std::str::from_utf8(&seed).expect("seed XML"), "streaming"),
+                "False",
+                "{label} {name} initial streaming state"
+            );
+            assert!(
+                captured_states
+                    .iter()
+                    .all(|xml| xml_element(xml, "streaming") == "False"),
+                "{label} {name} must remain stopped"
+            );
+            if expected_events.is_empty() {
+                assert!(
+                    snapshots.last().expect("closing sample")["elapsedNs"]
+                        .as_u64()
+                        .expect("closing time")
+                        >= 1_150_000_000,
+                    "{label} {name}: silent streaming evidence requires at least 1.15 seconds"
+                );
+                variants.unconfigured_streaming = UnconfiguredStreamingNotification::Silent;
+            } else {
+                assert_eq!(
+                    expected_events,
+                    ["ACTS OK Streaming 0\r\n"],
+                    "{label} {name} allowed events"
+                );
+                assert!(
+                    snapshots.len() >= 5,
+                    "{label} {name} needs five timing samples"
+                );
+                assert!(
+                    event_positions
+                        .iter()
+                        .all(|index| *index > bodies[3] && *index < xml_replies[4]),
+                    "{label} {name}: streaming notification must fall between fourth body and fifth XML reply"
+                );
+            }
+        }
+        let simulator = SimServer::builder()
+            .xml(std::str::from_utf8(&seed).expect("captured scenario seed"))
+            .clock(ClockMode::Manual)
+            .variants(variants)
+            .start()
+            .await
+            .expect("output simulator");
+        let mut stream = connect(simulator.local_addr())
+            .await
+            .expect("output stream");
+        command(&mut stream, "SUBSCRIBE TALLY")
+            .await
+            .expect("output subscribe tally");
+        let mut initial = String::new();
+        stream
+            .read_line(&mut initial)
+            .await
+            .expect("output initial tally");
+        assert!(initial.starts_with("TALLY OK "));
+        command(&mut stream, "SUBSCRIBE ACTS")
+            .await
+            .expect("output subscribe acts");
+        if name == "fade-black-on" {
+            // Turning Fade to Black on pushes the unchanged tally first.
+            assert_eq!(expected_events[0], initial, "{label} {name} tally push");
+        }
+        let mut actual_events = Vec::new();
+        stream
+            .get_mut()
+            .write_all(
+                format!(
+                    "FUNCTION {}\r\n",
+                    scenario["command"].as_str().expect("output command")
+                )
+                .as_bytes(),
+            )
+            .await
+            .expect("output function send");
+        let reply = receive_reply(&mut stream, "FUNCTION ", &mut actual_events)
+            .await
+            .expect("output function reply");
+        assert_eq!(
+            reply,
+            captured_bytes(&records[ack]),
+            "{label} {name} function reply"
+        );
+        assert!(
+            actual_events.is_empty(),
+            "{label} {name} events must follow FUNCTION ACK"
+        );
+        let mut elapsed = 0;
+        for (sample_index, (snapshot, expected)) in
+            snapshots.iter().zip(&captured_states).enumerate()
+        {
+            let at = snapshot["elapsedNs"]
+                .as_u64()
+                .expect("post-ack sample time");
+            simulator.advance(Duration::from_nanos(at - elapsed)).await;
+            elapsed = at;
+            stream
+                .get_mut()
+                .write_all(b"XML\r\n")
+                .await
+                .expect("output sample request");
+            let actual = receive_reply(&mut stream, "XML ", &mut actual_events)
+                .await
+                .expect("output sample");
+            assert_eq!(
+                normalise_meters(xml_body(&actual)),
+                normalise_meters(expected),
+                "{label} {name} {}",
+                snapshot["file"]
+            );
+            let event_count = event_positions
+                .iter()
+                .take_while(|position| **position <= bodies[sample_index])
+                .count();
+            assert_eq!(
+                actual_events,
+                expected_events[..event_count],
+                "{label} {name} exact event prefix at sample {sample_index}"
+            );
+        }
+        assert_eq!(
+            actual_events, expected_events,
+            "{label} {name} exact event order"
+        );
+        assert_eq!(
+            simulator.uncharacterised().await,
+            Vec::<String>::new(),
+            "{label} {name} relies only on captured behaviour"
+        );
+    }
+}
+
+#[tokio::test]
+async fn captured_output_edges_match() {
+    assert_output_directory(&corpus_root().join("outputs-20261123"), "outputs-20261123").await;
+}
+
+#[tokio::test]
+#[ignore = "drives a disposable vMix: requires VMIX_HOST and VMIX_CONFORMANCE_DRIVE=1"]
+async fn live_output_conformance() {
+    assert_eq!(
+        std::env::var("VMIX_CONFORMANCE_DRIVE").as_deref(),
+        Ok("1"),
+        "Driving requires VMIX_CONFORMANCE_DRIVE=1 on a disposable vMix that is not in production use"
+    );
+    let streaming = std::env::var("VMIX_STREAMING_UNCONFIGURED").unwrap_or_else(|_| "0".into());
+    assert!(
+        matches!(streaming.as_str(), "0" | "1"),
+        "VMIX_STREAMING_UNCONFIGURED must be 0 or 1"
+    );
+    let host = std::env::var("VMIX_HOST").expect("VMIX_HOST required");
+    let port = std::env::var("VMIX_PORT").unwrap_or_else(|_| "8099".into());
+    let output = unique_live_output();
+    println!(
+        "Output capture evidence will remain at {}",
+        output.display()
+    );
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/vmix-capture.py");
+    let mut capture = std::process::Command::new("python3");
+    capture
+        .arg(script)
+        .args(["--host", &host, "--port", &port, "--output"])
+        .arg(&output)
+        .arg("--drive-output-edges");
+    if streaming == "1" {
+        capture.arg("--streaming-unconfigured");
+    }
+    let status = capture
+        .status()
+        .expect("launch restoration-verified output capture");
+    assert!(
+        status.success(),
+        "Output capture or restoration failed, inspect {}",
+        output.display()
+    );
+    assert_output_directory(&output, "live-output-edges").await;
+}
+
+#[tokio::test]
+async fn captured_repeated_output_edges_match() {
+    assert_output_directory(
+        &corpus_root().join("outputs-repeat-20261123"),
+        "outputs-repeat-20261123",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn captured_late_cut_output_edges_match() {
+    assert_output_directory(
+        &corpus_root().join("outputs-late-cut-20261123"),
+        "outputs-late-cut-20261123",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn late_bare_cut_keeps_cut_direct_at_standard_timing() {
+    use grafton_vmix::sim::BareCutTiming;
+    let directory = corpus_root().join("outputs-late-cut-20261123");
+    let seed =
+        std::fs::read_to_string(directory.join("baseline.xml")).expect("captured cut baseline");
+    let original = xml_element(&seed, "active");
+    let preview = xml_element(&seed, "preview");
+    assert_ne!(original, preview);
+    for (request, sample_ms, intermediate_program, final_program) in [
+        (
+            "FUNCTION Cut".to_owned(),
+            27,
+            original.clone(),
+            preview.clone(),
+        ),
+        (
+            format!("FUNCTION CutDirect Input={preview}"),
+            20,
+            preview.clone(),
+            preview.clone(),
+        ),
+    ] {
+        let mut variants = Variants::default();
+        variants.bare_cut = BareCutTiming::Late;
+        let simulator = SimServer::builder()
+            .xml(&seed)
+            .clock(ClockMode::Manual)
+            .variants(variants)
+            .start()
+            .await
+            .expect("cut timing simulator");
+        let mut stream = connect(simulator.local_addr())
+            .await
+            .expect("cut timing connection");
+        assert_eq!(
+            command(&mut stream, &request)
+                .await
+                .expect("cut acknowledgment"),
+            b"FUNCTION OK Completed\r\n"
+        );
+        simulator.advance(Duration::from_millis(sample_ms)).await;
+        let sample = command(&mut stream, "XML")
+            .await
+            .expect("cut intermediate XML");
+        assert_eq!(
+            xml_element(xml_body(&sample), "active"),
+            intermediate_program,
+            "{request} at {sample_ms}ms"
+        );
+        simulator
+            .advance(Duration::from_millis(101 - sample_ms))
+            .await;
+        let sample = command(&mut stream, "XML").await.expect("cut closing XML");
+        assert_eq!(
+            xml_element(xml_body(&sample), "active"),
+            final_program,
+            "{request} at 101ms"
+        );
+    }
+}
+
+#[test]
+fn baseline_constant_is_the_captured_read_only_state() {
+    let captured = std::fs::read(corpus_root().join("readonly-20261123/state-01.xml"))
+        .expect("captured read-only state");
+    assert_eq!(
+        grafton_vmix::sim::BASELINE_XML.as_bytes(),
+        captured.as_slice()
+    );
+}
+
+#[test]
+fn built_documents_parse_with_the_state_model() {
+    let awkward = "Ampersand & <angle> \"double\" 'single' Café ✓ 日本";
+    let xml = grafton_vmix::sim::Document::new()
+        .input("Colour", "First")
+        .input("GT", awkward)
+        .input("NDI", "Third")
+        .program(3)
+        .preview(2)
+        .to_xml();
+    let state = grafton_vmix::State::parse(&xml).expect("well-formed built document");
+    assert_eq!(state.version, "29.0.0.47");
+    let inputs: Vec<_> = state
+        .inputs
+        .iter()
+        .map(|input| {
+            (
+                input.number,
+                input.title.as_str(),
+                input.input_type.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        inputs,
+        [
+            (1, "First", "Colour"),
+            (2, awkward, "GT"),
+            (3, "Third", "NDI")
+        ]
+    );
+    assert_eq!(state.program, Some(3));
+    assert_eq!(state.preview, Some(2));
+    assert_eq!(state.transitions.len(), 4);
+    assert_eq!(state.overlays.len(), 16);
+    assert!(state.audio.master.is_some());
+}

@@ -1,0 +1,1208 @@
+//! A connection to a vMix TCP API, kept by a [`Client`].
+//!
+//! A [`Client`] has at most one connection at a time. A background task
+//! owns the socket: it writes one command at a time, reads its reply, and
+//! reads the socket continuously so pushed `TALLY OK` and `ACTS OK` lines
+//! and a closed connection are noticed at once. Pushes and connection
+//! changes arrive on [`Events`], and [`Client::pushes`] counts the pushes.
+//!
+//! # Connecting
+//!
+//! [`Client::connect`] opens a connection, replacing the current one. The
+//! latest call wins: a `connect` overtaken by a later `connect` or
+//! [`Client::disconnect`] installs nothing and fails with
+//! [`Error::Superseded`].
+//!
+//! With [`ClientBuilder::reconnect`] the client stays connected: `connect`
+//! retries until it succeeds, and a connection that is lost (not one ended
+//! by `disconnect` or replaced by `connect`) is re-established with backoff,
+//! to the endpoint of the latest successful `connect`. Each failed attempt
+//! is reported as [`Event::Retrying`].
+//!
+//! Commands are never queued across connections: while disconnected they
+//! fail with [`Error::NotConnected`], so a function cannot run late on a
+//! new connection.
+//!
+//! # Subscriptions
+//!
+//! Subscriptions belong to the client, not to a connection.
+//! [`Client::subscribe`] remembers a subscription until
+//! [`Client::unsubscribe`], through `connect`, reconnects and `disconnect`,
+//! and every new connection sends the remembered subscriptions before any
+//! other command. Subscribing while disconnected only remembers.
+//!
+//! # Example
+//!
+//! ```no_run
+//! # async fn example() -> Result<(), grafton_vmix::Error> {
+//! use grafton_vmix::client::{Backoff, Client, Event, Subscription};
+//!
+//! let client = Client::builder().reconnect(Backoff::default()).build();
+//! let mut events = client.events();
+//! client.subscribe(Subscription::Tally).await?;
+//! // With reconnect, this returns once vMix answers, however long it takes.
+//! client.connect("192.0.2.10").await?;
+//!
+//! while let Some(event) = events.recv().await {
+//!     if let Event::Tally(tally) = event {
+//!         println!("Program: {:?}", tally.program().collect::<Vec<_>>());
+//!     }
+//! }
+//! # Ok(())
+//! # }
+//! ```
+
+use std::convert::Infallible;
+use std::fmt;
+use std::future::Future;
+use std::net::SocketAddr;
+use std::num::NonZeroU64;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::task::JoinHandle;
+
+use crate::activator::Activator;
+use crate::endpoint::Endpoint;
+use crate::error::Error;
+use crate::function::{Function, validate_atom, validate_payload};
+use crate::gate::{self, Delivery, SendGate, Unsent};
+use crate::state::State;
+use crate::tally::Tally;
+
+use self::connection::{Gated, Job, Opened, Task, queue};
+use self::protocol::Command;
+
+pub use crate::error::{ConnectError, ConnectionError};
+
+mod connection;
+mod protocol;
+
+/// Default bound on writing a command and on waiting for its reply.
+pub const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Default bound on opening the TCP connection.
+pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Default wait for vMix's `VERSION OK` greeting on a new connection.
+pub const DEFAULT_GREETING_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// Default number of undelivered events kept for each [`Events`] receiver.
+pub const DEFAULT_EVENT_CAPACITY: usize = 256;
+
+/// Largest event capacity [`ClientBuilder::event_capacity`] accepts. The
+/// buffer is allocated up front, so larger values are reduced to this.
+pub const MAX_EVENT_CAPACITY: usize = 1 << 16;
+
+/// Longest line accepted from vMix, in bytes without its line ending. Replies
+/// and pushes are short; the long `XML` document is length-prefixed. A longer
+/// line ends the connection with [`ConnectionError::TooLong`].
+pub const MAX_LINE: usize = 1 << 20;
+
+/// Longest length-prefixed body accepted from vMix, in bytes. A reply that
+/// announces a longer one ends the connection with
+/// [`ConnectionError::TooLong`].
+pub const MAX_BODY: usize = 64 << 20;
+
+/// Identifies one established connection of one [`Client`]. Ids start at 1
+/// and rise with every connection the client opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ConnectionId(NonZeroU64);
+
+impl ConnectionId {
+    /// The id as a number, never 0.
+    #[must_use]
+    pub fn get(self) -> u64 {
+        self.0.get()
+    }
+}
+
+impl fmt::Display for ConnectionId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// An established connection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ConnectionInfo {
+    /// Which connection this is.
+    pub id: ConnectionId,
+    /// The endpoint it was opened to.
+    pub endpoint: Endpoint,
+    /// The peer's socket address.
+    pub peer: SocketAddr,
+    /// The version from vMix's greeting, if one arrived within the greeting
+    /// timeout ([`ClientBuilder::greeting_timeout`]).
+    pub version: Option<String>,
+}
+
+/// Something vMix can push once subscribed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Subscription {
+    /// `SUBSCRIBE TALLY`: a [`Event::Tally`] on every tally change, starting
+    /// with the current tally.
+    Tally,
+    /// `SUBSCRIBE ACTS`: an [`Event::Activator`] on every activator change.
+    Activators,
+}
+
+/// Retry delays: `initial`, doubling up to `max`.
+///
+/// [`Client::connect`] makes its first attempt at once and waits `initial`
+/// before the second. Re-establishing a lost connection waits `initial`
+/// before its first attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Backoff {
+    initial: Duration,
+    max: Duration,
+}
+
+impl Backoff {
+    /// The shortest delay: a refused connection fails at once, so a zero
+    /// delay would retry in a busy loop.
+    pub const MIN_DELAY: Duration = Duration::from_millis(1);
+
+    /// Delays from `initial`, doubling up to `max`.
+    ///
+    /// An `initial` below [`Backoff::MIN_DELAY`] is raised to it, and a `max`
+    /// below `initial` is raised to `initial`.
+    #[must_use]
+    pub fn new(initial: Duration, max: Duration) -> Self {
+        let initial = initial.max(Self::MIN_DELAY);
+        Self {
+            initial,
+            max: max.max(initial),
+        }
+    }
+
+    /// The first delay.
+    #[must_use]
+    pub fn initial(self) -> Duration {
+        self.initial
+    }
+
+    /// The longest delay between attempts.
+    #[must_use]
+    pub fn max(self) -> Duration {
+        self.max
+    }
+
+    /// The delay after `delay`: double it, capped at `max`.
+    fn next(self, delay: Duration) -> Duration {
+        delay.saturating_mul(2).min(self.max)
+    }
+
+    /// Every delay in order, without end.
+    fn delays(self) -> impl Iterator<Item = Duration> + Send {
+        std::iter::successors(Some(self.initial), move |&delay| Some(self.next(delay)))
+    }
+}
+
+impl Default for Backoff {
+    /// One second, doubling up to 30 seconds.
+    fn default() -> Self {
+        Self::new(Duration::from_secs(1), Duration::from_secs(30))
+    }
+}
+
+/// Something that happened on the client's connection.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum Event {
+    /// A connection was established, by [`Client::connect`] or a reconnect.
+    Connected(ConnectionInfo),
+    /// A connection ended. Every event of that connection is delivered
+    /// before this one.
+    Disconnected {
+        /// The connection that ended.
+        id: ConnectionId,
+        /// Why it ended.
+        reason: DisconnectReason,
+    },
+    /// An attempt to connect failed and the next starts after `retry_in`.
+    /// Only a client built with [`ClientBuilder::reconnect`] retries: in
+    /// [`Client::connect`], and to re-establish a lost connection.
+    Retrying {
+        /// Attempts that have failed so far, in this `connect` call or for
+        /// this lost connection.
+        attempt: u32,
+        /// Delay before the next attempt.
+        retry_in: Duration,
+        /// Why the attempt failed.
+        error: Arc<ConnectError>,
+    },
+    /// A pushed tally.
+    Tally(Tally),
+    /// A pushed activator change.
+    Activator(Activator),
+    /// This receiver fell behind and missed this many events.
+    Lagged(u64),
+}
+
+/// Why a connection ended.
+///
+/// It is also the cause carried by [`Error::ConnectionLost`] and
+/// [`Delivery::Unknown`]: a command with no reply always ends the
+/// connection, so why the connection ended is why there was no reply.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub enum DisconnectReason {
+    /// The client closed it: [`Client::disconnect`] was called, or the last
+    /// [`Client`] clone was dropped.
+    Requested,
+    /// [`Client::connect`] replaced it with a new connection.
+    Replaced,
+    /// vMix closed it.
+    Closed,
+    /// It failed as the error says, and the client closed it.
+    Failed(Arc<ConnectionError>),
+}
+
+impl DisconnectReason {
+    fn failed(error: ConnectionError) -> Self {
+        Self::Failed(Arc::new(error))
+    }
+}
+
+impl fmt::Display for DisconnectReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Requested => "the client closed the connection",
+            Self::Replaced => "the client replaced the connection",
+            Self::Closed => "vMix closed the connection",
+            Self::Failed(_) => "the connection failed",
+        })
+    }
+}
+
+impl std::error::Error for DisconnectReason {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Failed(error) => Some(&**error),
+            Self::Requested | Self::Replaced | Self::Closed => None,
+        }
+    }
+}
+
+/// Receives the client's [`Event`]s. Each receiver gets every event sent
+/// after it was created.
+#[derive(Debug)]
+pub struct Events {
+    receiver: broadcast::Receiver<Event>,
+}
+
+impl Events {
+    /// The next event, or `None` once the client has been dropped.
+    pub async fn recv(&mut self) -> Option<Event> {
+        match self.receiver.recv().await {
+            Ok(event) => Some(event),
+            Err(broadcast::error::RecvError::Lagged(missed)) => Some(Event::Lagged(missed)),
+            Err(broadcast::error::RecvError::Closed) => None,
+        }
+    }
+}
+
+/// Settings for a [`Client`].
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct ClientBuilder {
+    command_timeout: Duration,
+    connect_timeout: Duration,
+    greeting_timeout: Duration,
+    reconnect: Option<Backoff>,
+    event_capacity: usize,
+}
+
+impl Default for ClientBuilder {
+    fn default() -> Self {
+        Self {
+            command_timeout: DEFAULT_COMMAND_TIMEOUT,
+            connect_timeout: DEFAULT_CONNECT_TIMEOUT,
+            greeting_timeout: DEFAULT_GREETING_TIMEOUT,
+            reconnect: None,
+            event_capacity: DEFAULT_EVENT_CAPACITY,
+        }
+    }
+}
+
+impl ClientBuilder {
+    /// Bound on writing a command and, separately, on waiting for its reply.
+    /// A timeout ends the connection. Defaults to
+    /// [`DEFAULT_COMMAND_TIMEOUT`].
+    pub fn command_timeout(mut self, timeout: Duration) -> Self {
+        self.command_timeout = timeout;
+        self
+    }
+
+    /// Bound on opening the TCP connection: resolving the host and
+    /// connecting. The wait for vMix's greeting that follows is bounded
+    /// separately, by [`greeting_timeout`](Self::greeting_timeout). Defaults
+    /// to [`DEFAULT_CONNECT_TIMEOUT`].
+    pub fn connect_timeout(mut self, timeout: Duration) -> Self {
+        self.connect_timeout = timeout;
+        self
+    }
+
+    /// How long a new connection waits for vMix's `VERSION OK` greeting
+    /// before it is used without one, with [`ConnectionInfo::version`] left
+    /// `None`. A greeting that arrives later is recognised and dropped.
+    /// Defaults to [`DEFAULT_GREETING_TIMEOUT`].
+    pub fn greeting_timeout(mut self, timeout: Duration) -> Self {
+        self.greeting_timeout = timeout;
+        self
+    }
+
+    /// Keep the client connected, retrying with this backoff:
+    /// [`Client::connect`] retries until it succeeds, and a lost connection
+    /// is re-established. Without it, `connect` makes one attempt and a lost
+    /// connection stays lost.
+    pub fn reconnect(mut self, backoff: Backoff) -> Self {
+        self.reconnect = Some(backoff);
+        self
+    }
+
+    /// How many undelivered events each [`Events`] receiver keeps before it
+    /// reports [`Event::Lagged`], from 1 to [`MAX_EVENT_CAPACITY`]. Values
+    /// outside that range are clamped to it.
+    pub fn event_capacity(mut self, capacity: usize) -> Self {
+        self.event_capacity = capacity.clamp(1, MAX_EVENT_CAPACITY);
+        self
+    }
+
+    /// Create the client, disconnected.
+    #[must_use]
+    pub fn build(self) -> Client {
+        let (events, _) = broadcast::channel(self.event_capacity);
+        let shared = Arc::new(Shared {
+            command_timeout: self.command_timeout,
+            connect_timeout: self.connect_timeout,
+            greeting_timeout: self.greeting_timeout,
+            reconnect: self.reconnect,
+            events,
+            pushes: Pushes::default(),
+            session: Mutex::new(Session::default()),
+        });
+        Client {
+            handle: Arc::new(Handle { shared }),
+        }
+    }
+}
+
+/// State shared by a client's clones and its tasks.
+struct Shared {
+    command_timeout: Duration,
+    connect_timeout: Duration,
+    greeting_timeout: Duration,
+    reconnect: Option<Backoff>,
+    events: broadcast::Sender<Event>,
+    pushes: Pushes,
+    session: Mutex<Session>,
+}
+
+/// Pushes delivered so far, by subscription, across every connection: see
+/// [`Client::pushes`].
+#[derive(Default)]
+struct Pushes {
+    tally: AtomicU64,
+    activators: AtomicU64,
+}
+
+impl Pushes {
+    fn counter(&self, subscription: Subscription) -> &AtomicU64 {
+        match subscription {
+            Subscription::Tally => &self.tally,
+            Subscription::Activators => &self.activators,
+        }
+    }
+
+    /// Count one push; call before its event is sent.
+    fn count(&self, subscription: Subscription) {
+        // Relaxed is enough: a count only rises, and the event channel orders
+        // this increment before anything a receiver does once it has taken
+        // the event.
+        self.counter(subscription).fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn get(&self, subscription: Subscription) -> u64 {
+        self.counter(subscription).load(Ordering::Relaxed)
+    }
+}
+
+/// The mutable part of [`Shared`]. Every event is sent while this is
+/// locked, so the order of events matches the order of state changes. No
+/// user code runs while it is locked.
+#[derive(Default)]
+struct Session {
+    current: Option<Current>,
+    /// Where reconnects go: the endpoint of the latest connection
+    /// established.
+    endpoint: Option<Endpoint>,
+    /// Remembered subscriptions, in the order they were first made.
+    subscriptions: Vec<Remembered>,
+    /// Subscribe calls so far, which stamp the remembered subscriptions.
+    stamps: u64,
+    /// Connections established so far.
+    connections: u64,
+    /// Changes with every connect and disconnect and when a reconnect loop
+    /// starts. A connect attempt or reconnect loop of an older generation
+    /// must not install its connection.
+    generation: u64,
+    /// The latest generation's `connect` call, while it is in flight.
+    /// Dropping the sender tells the call it has been superseded.
+    connecting: Option<oneshot::Sender<()>>,
+    reconnecting: Option<JoinHandle<()>>,
+}
+
+/// A remembered subscription, stamped by the latest subscribe call for it.
+struct Remembered {
+    subscription: Subscription,
+    stamp: u64,
+}
+
+/// The current connection, as seen from the client. Taking it out of the
+/// session with [`Shared::detach`] ends the connection: dropping it stops
+/// the I/O task, which is first told why.
+struct Current {
+    info: ConnectionInfo,
+    jobs: mpsc::UnboundedSender<Job>,
+    /// Tells the I/O task why the client ended the connection.
+    stop: oneshot::Sender<DisconnectReason>,
+    /// Resolves once the I/O task has finished with the socket.
+    done: oneshot::Receiver<()>,
+}
+
+impl Session {
+    /// Start a new generation: stop any reconnect loop, and tell the
+    /// `connect` call in flight, if any, that it has been superseded.
+    fn supersede(&mut self) -> u64 {
+        self.generation = self.generation.wrapping_add(1);
+        self.connecting = None;
+        if let Some(task) = self.reconnecting.take() {
+            task.abort();
+        }
+        self.generation
+    }
+
+    fn is_current(&self, id: ConnectionId) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|current| current.info.id == id)
+    }
+
+    /// Remember `subscription` for a new subscribe call, and give the call's
+    /// stamp.
+    fn remember(&mut self, subscription: Subscription) -> u64 {
+        self.stamps = self.stamps.wrapping_add(1);
+        let stamp = self.stamps;
+        match self
+            .subscriptions
+            .iter_mut()
+            .find(|remembered| remembered.subscription == subscription)
+        {
+            Some(remembered) => remembered.stamp = stamp,
+            None => self.subscriptions.push(Remembered {
+                subscription,
+                stamp,
+            }),
+        }
+        stamp
+    }
+}
+
+impl Shared {
+    fn session(&self) -> MutexGuard<'_, Session> {
+        self.session.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Send an event; call with the session locked.
+    fn emit(&self, event: Event) {
+        let _ = self.events.send(event);
+    }
+
+    /// Count and emit a push of `subscription` from connection `id`, unless
+    /// that connection has ended. Called by the connection's I/O task as it
+    /// reads the push.
+    fn push(&self, id: ConnectionId, subscription: Subscription, event: Event) {
+        let session = self.session();
+        if session.is_current(id) {
+            self.pushes.count(subscription);
+            self.emit(event);
+        }
+    }
+
+    /// Open a connection to `endpoint`, retrying after each failure, with
+    /// the next of `delays`, until one opens, the delays run out or a later
+    /// generation supersedes `generation`. Each retried failure is reported.
+    async fn establish(
+        &self,
+        generation: u64,
+        endpoint: &Endpoint,
+        mut delays: impl Iterator<Item = Duration> + Send,
+    ) -> Result<Opened, Error> {
+        let mut attempt: u32 = 0;
+        loop {
+            attempt = attempt.saturating_add(1);
+            let opened =
+                connection::open(endpoint, self.connect_timeout, self.greeting_timeout).await;
+            let error = match opened {
+                Ok(opened) => return Ok(opened),
+                Err(error) => error,
+            };
+            let Some(delay) = delays.next() else {
+                return Err(error.into());
+            };
+            {
+                let session = self.session();
+                if session.generation != generation {
+                    return Err(Error::Superseded);
+                }
+                self.emit(Event::Retrying {
+                    attempt,
+                    retry_in: delay,
+                    error: Arc::new(error),
+                });
+            }
+            tokio::time::sleep(delay).await;
+        }
+    }
+
+    /// Make `opened` the current connection, replacing any other, unless a
+    /// later generation supersedes `generation`. The remembered
+    /// subscriptions are queued on it before anything else can be.
+    fn install(
+        self: &Arc<Self>,
+        generation: u64,
+        opened: Opened,
+        endpoint: Endpoint,
+    ) -> Result<ConnectionInfo, Error> {
+        let (info, task) = {
+            let mut session = self.session();
+            if session.generation != generation {
+                return Err(Error::Superseded);
+            }
+            session.connecting = None;
+            self.detach(&mut session, DisconnectReason::Replaced);
+            let id = ConnectionId(NonZeroU64::MIN.saturating_add(session.connections));
+            session.connections = session.connections.saturating_add(1);
+            let info = ConnectionInfo {
+                id,
+                endpoint: endpoint.clone(),
+                peer: opened.peer,
+                version: opened.version,
+            };
+            session.endpoint = Some(endpoint);
+            let (jobs, queued) = mpsc::unbounded_channel();
+            for remembered in &session.subscriptions {
+                let job = Job::Subscribe {
+                    subscription: remembered.subscription,
+                    stamp: remembered.stamp,
+                    reply: None,
+                };
+                queue(&jobs, job);
+            }
+            let (stop, stopped) = oneshot::channel();
+            let (finished, done) = oneshot::channel();
+            let task = Task::new(
+                Arc::clone(self),
+                id,
+                opened.socket,
+                queued,
+                stopped,
+                finished,
+            );
+            session.current = Some(Current {
+                info: info.clone(),
+                jobs,
+                stop,
+                done,
+            });
+            self.emit(Event::Connected(info.clone()));
+            (info, task)
+        };
+        tokio::spawn(task.run());
+        Ok(info)
+    }
+
+    /// Take the current connection out of the session for `reason`, report
+    /// that it ended, and tell its task why. The result resolves once the
+    /// task has finished with the socket.
+    fn detach(
+        &self,
+        session: &mut Session,
+        reason: DisconnectReason,
+    ) -> Option<oneshot::Receiver<()>> {
+        let Current {
+            info, stop, done, ..
+        } = session.current.take()?;
+        self.emit(Event::Disconnected {
+            id: info.id,
+            reason: reason.clone(),
+        });
+        let _ = stop.send(reason);
+        Some(done)
+    }
+
+    /// End the current connection at the client's request, stop
+    /// reconnecting, and supersede any `connect` in flight.
+    fn close(&self) -> Option<oneshot::Receiver<()>> {
+        let mut session = self.session();
+        session.supersede();
+        self.detach(&mut session, DisconnectReason::Requested)
+    }
+
+    /// End connection `id` for `reason` if it is still current, and
+    /// reconnect unless a `connect` call is already establishing the next
+    /// connection.
+    fn end(self: &Arc<Self>, id: ConnectionId, reason: DisconnectReason) {
+        let mut session = self.session();
+        if !session.is_current(id) {
+            return;
+        }
+        self.detach(&mut session, reason);
+        if session.connecting.is_none() {
+            self.start_reconnect(&mut session);
+        }
+    }
+
+    /// A `connect` call of `generation` has finished or been dropped. If it
+    /// was not superseded and left no connection, go back to reconnecting.
+    fn abandon(self: &Arc<Self>, generation: u64) {
+        let mut session = self.session();
+        if session.generation != generation {
+            return;
+        }
+        session.connecting = None;
+        if session.current.is_none() {
+            self.start_reconnect(&mut session);
+        }
+    }
+
+    /// Start a reconnect loop when reconnecting is enabled and a connection
+    /// has been established before.
+    fn start_reconnect(self: &Arc<Self>, session: &mut Session) {
+        let (Some(backoff), Some(endpoint)) = (self.reconnect, session.endpoint.clone()) else {
+            return;
+        };
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let generation = session.supersede();
+        let shared = Arc::clone(self);
+        session.reconnecting =
+            Some(runtime.spawn(reconnect(shared, generation, endpoint, backoff)));
+    }
+
+    /// The queue of the current connection.
+    fn jobs(&self) -> Option<mpsc::UnboundedSender<Job>> {
+        self.session()
+            .current
+            .as_ref()
+            .map(|current| current.jobs.clone())
+    }
+
+    /// Send a command other than `FUNCTION` and `SUBSCRIBE` and wait for its
+    /// reply text.
+    async fn query(&self, command: Command) -> Result<String, Error> {
+        let jobs = self.jobs().ok_or(Error::NotConnected)?;
+        let (reply, answer) = oneshot::channel();
+        queue(&jobs, Job::Query { command, reply });
+        answered(answer).await
+    }
+
+    /// Remember `subscription` and queue its `SUBSCRIBE` on the current
+    /// connection, if any, in one step.
+    fn subscribe(
+        &self,
+        subscription: Subscription,
+    ) -> Option<oneshot::Receiver<Result<String, Error>>> {
+        let mut session = self.session();
+        let stamp = session.remember(subscription);
+        let current = session.current.as_ref()?;
+        let (reply, answer) = oneshot::channel();
+        let job = Job::Subscribe {
+            subscription,
+            stamp,
+            reply: Some(reply),
+        };
+        queue(&current.jobs, job);
+        Some(answer)
+    }
+
+    /// Forget `subscription` and queue its `UNSUBSCRIBE` on the current
+    /// connection, if any, in one step.
+    fn unsubscribe(
+        &self,
+        subscription: Subscription,
+    ) -> Option<oneshot::Receiver<Result<String, Error>>> {
+        let mut session = self.session();
+        session
+            .subscriptions
+            .retain(|remembered| remembered.subscription != subscription);
+        let current = session.current.as_ref()?;
+        let (reply, answer) = oneshot::channel();
+        let command = Command::Unsubscribe(subscription);
+        queue(&current.jobs, Job::Query { command, reply });
+        Some(answer)
+    }
+
+    /// vMix refused a `SUBSCRIBE` that connection `id` sent with `stamp`:
+    /// forget the subscription, unless it has been sent again since, by a
+    /// later subscribe call or on a newer connection.
+    fn forget(&self, id: ConnectionId, subscription: Subscription, stamp: u64) {
+        let mut session = self.session();
+        if id.get() == session.connections {
+            session.subscriptions.retain(|remembered| {
+                remembered.subscription != subscription || remembered.stamp != stamp
+            });
+        }
+    }
+}
+
+impl fmt::Debug for Shared {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let connection = self
+            .session()
+            .current
+            .as_ref()
+            .map(|current| current.info.clone());
+        f.debug_struct("Shared")
+            .field("connection", &connection)
+            .field("command_timeout", &self.command_timeout)
+            .field("connect_timeout", &self.connect_timeout)
+            .field("greeting_timeout", &self.greeting_timeout)
+            .field("reconnect", &self.reconnect)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The reply text to a queued command. A reply dropped unanswered means the
+/// I/O task was stopped from outside while it held the command, which may
+/// have been written.
+async fn answered(answer: oneshot::Receiver<Result<String, Error>>) -> Result<String, Error> {
+    answer.await.unwrap_or_else(|_| {
+        Err(Error::ConnectionLost(DisconnectReason::failed(
+            ConnectionError::TaskStopped,
+        )))
+    })
+}
+
+/// Re-establish a lost connection to `endpoint`: wait, try, and back off
+/// until a connection is made or a later generation supersedes the loop.
+async fn reconnect(shared: Arc<Shared>, generation: u64, endpoint: Endpoint, backoff: Backoff) {
+    tokio::time::sleep(backoff.initial).await;
+    let delays = backoff.delays().skip(1);
+    if let Ok(opened) = shared.establish(generation, &endpoint, delays).await {
+        // Superseded by a later call if it fails, which changes nothing.
+        let _ = shared.install(generation, opened, endpoint);
+    }
+}
+
+/// A `connect` call in flight, from the start of its generation. However the
+/// call ends, dropping this hands the session back: see [`Shared::abandon`].
+struct Attempt<'a> {
+    shared: &'a Arc<Shared>,
+    generation: u64,
+    /// Resolves when a later call supersedes this one.
+    superseded: oneshot::Receiver<()>,
+}
+
+impl<'a> Attempt<'a> {
+    /// Start a generation for a `connect` call, superseding any other.
+    fn begin(shared: &'a Arc<Shared>) -> Self {
+        let (connecting, superseded) = oneshot::channel();
+        let mut session = shared.session();
+        let generation = session.supersede();
+        session.connecting = Some(connecting);
+        Self {
+            shared,
+            generation,
+            superseded,
+        }
+    }
+}
+
+impl Drop for Attempt<'_> {
+    fn drop(&mut self) {
+        self.shared.abandon(self.generation);
+    }
+}
+
+/// Held only by [`Client`] clones: dropping the last one ends the
+/// connection. Tasks hold [`Shared`] and never keep the client alive.
+#[derive(Debug)]
+struct Handle {
+    shared: Arc<Shared>,
+}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        drop(self.shared.close());
+    }
+}
+
+/// A vMix TCP API client. Cheap to clone; clones share one connection.
+/// The connection closes when the last clone is dropped.
+#[derive(Debug, Clone)]
+pub struct Client {
+    handle: Arc<Handle>,
+}
+
+impl Default for Client {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Client {
+    /// A disconnected client with default settings and no reconnect.
+    #[must_use]
+    pub fn new() -> Self {
+        ClientBuilder::default().build()
+    }
+
+    /// Settings for a client.
+    pub fn builder() -> ClientBuilder {
+        ClientBuilder::default()
+    }
+
+    /// Connect to `endpoint`, replacing the current connection, and wait
+    /// briefly for vMix's greeting.
+    ///
+    /// `endpoint` is anything that converts to an [`Endpoint`]: `"host"` or
+    /// `"host:port"` (the port defaults to 8099), a `(host, port)` pair, a
+    /// [`SocketAddr`], or an `Endpoint` or reference to one.
+    ///
+    /// The latest call wins: a later `connect` or
+    /// [`disconnect`](Self::disconnect) supersedes this call until it has
+    /// installed its connection, and it then fails with
+    /// [`Error::Superseded`] having changed nothing. Once its connection is
+    /// established, the endpoint becomes the one reconnects use and the
+    /// remembered subscriptions are sent on it before any other command.
+    ///
+    /// Without [`ClientBuilder::reconnect`], `connect` makes one attempt; if
+    /// it fails, the current connection, if any, is kept.
+    ///
+    /// With reconnect, `connect` keeps the client connected from the start:
+    /// each failed attempt is reported as [`Event::Retrying`] and retried
+    /// after the backoff, until one succeeds or the call is superseded or
+    /// dropped. So it waits until connected, however long that takes; wrap
+    /// it in [`tokio::time::timeout`] to bound the wait. While it is in
+    /// flight, a loss of the current connection starts no reconnect to the
+    /// old endpoint, since this call is establishing the next connection. If
+    /// the call is dropped before it connects, the client is left as it
+    /// was: without a connection, it goes back to reconnecting to the
+    /// endpoint of the latest connection established, if there was one.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Endpoint`] when `endpoint` is invalid, [`Error::Superseded`]
+    /// as above, and, without reconnect, [`Error::Connect`] when the
+    /// connection cannot be opened within the connect timeout or closes
+    /// before its greeting.
+    pub async fn connect<E>(&self, endpoint: E) -> Result<ConnectionInfo, Error>
+    where
+        E: TryInto<Endpoint>,
+        Error: From<E::Error>,
+    {
+        let endpoint = endpoint.try_into()?;
+        let shared = self.shared();
+        let mut attempt = Attempt::begin(shared);
+        let delays = shared.reconnect.into_iter().flat_map(Backoff::delays);
+        let opened = tokio::select! {
+            biased;
+            _ = &mut attempt.superseded => return Err(Error::Superseded),
+            opened = shared.establish(attempt.generation, &endpoint, delays) => opened?,
+        };
+        shared.install(attempt.generation, opened, endpoint)
+    }
+
+    /// Close the current connection, if any, stop reconnecting, and
+    /// supersede any [`connect`](Self::connect) in flight. Returns once the
+    /// connection's socket is closed. Subscriptions stay remembered.
+    pub async fn disconnect(&self) {
+        if let Some(done) = self.shared().close() {
+            let _ = done.await;
+        }
+    }
+
+    /// The current connection.
+    #[must_use]
+    pub fn connection(&self) -> Option<ConnectionInfo> {
+        self.shared()
+            .session()
+            .current
+            .as_ref()
+            .map(|current| current.info.clone())
+    }
+
+    /// A receiver for events from now on.
+    #[must_use]
+    pub fn events(&self) -> Events {
+        Events {
+            receiver: self.shared().events.subscribe(),
+        }
+    }
+
+    /// How many pushes of `subscription` the client has received in its
+    /// lifetime, across all its connections: `TALLY OK` pushes for
+    /// [`Subscription::Tally`], `ACTS OK` pushes for
+    /// [`Subscription::Activators`]. A single atomic load.
+    ///
+    /// Compare two readings to tell whether a push arrived between them. The
+    /// connection's I/O task counts each push as it reads it, before sending
+    /// its [`Event::Tally`] or [`Event::Activator`], so a caller that has
+    /// received the event reads a count that includes it, and a caller
+    /// answered by a command reads a count that includes every push read
+    /// before the command's reply.
+    ///
+    /// The pushes counted are exactly those delivered as events. The
+    /// `TALLY OK` that follows `SUBSCRIBE TALLY` is one: it carries the
+    /// current tally. Not counted are the reply to [`Client::tally`] or
+    /// [`Client::activator`], a malformed push, which ends the connection,
+    /// and a push read on a connection the client has already ended. As
+    /// those methods say, a push that arrives while one of them waits for
+    /// its reply can be taken for the reply; the reply then arrives as a
+    /// push, and is counted in its place.
+    ///
+    /// ```no_run
+    /// # async fn example(client: grafton_vmix::Client) -> Result<(), grafton_vmix::Error> {
+    /// use grafton_vmix::{Function, Subscription};
+    ///
+    /// let before = client.pushes(Subscription::Tally);
+    /// client.function(Function::cut()).await?;
+    /// if client.pushes(Subscription::Tally) != before {
+    ///     // A tally push arrived while the cut was in flight.
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn pushes(&self, subscription: Subscription) -> u64 {
+        self.shared().pushes.get(subscription)
+    }
+
+    /// Send a function and wait for vMix to acknowledge it. Returns the text
+    /// after `FUNCTION OK`.
+    ///
+    /// Use [`Client::function_gated`] to learn whether a failed send was
+    /// written.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Rejected`] when vMix answers `ER`; otherwise
+    /// [`Error::NotConnected`], [`Error::ConnectionEnded`] or
+    /// [`Error::ConnectionLost`].
+    pub async fn function(&self, function: Function) -> Result<String, Error> {
+        let always = gate::from_fn(|_| Ok::<(), Infallible>(()));
+        match self.function_gated(function, always).await {
+            Delivery::Acknowledged(text) => Ok(text),
+            Delivery::Rejected(text) => Err(Error::Rejected(text)),
+            Delivery::Unknown(reason) => Err(Error::ConnectionLost(reason)),
+            Delivery::Unsent(Unsent::NotConnected) => Err(Error::NotConnected),
+            Delivery::Unsent(Unsent::ConnectionEnded) => Err(Error::ConnectionEnded),
+            Delivery::Unsent(Unsent::Refused(never)) => match never {},
+        }
+    }
+
+    /// Send a function under a [`SendGate`] and report exactly what
+    /// happened to it. See the [`gate`] module.
+    ///
+    /// The gate is in the send's charge from this call on, and is settled
+    /// exactly once. The returned future is lazy: the send is queued on the
+    /// connection current when it is first polled, and dropping it before
+    /// then sends nothing and settles the gate as unsent. It holds a clone
+    /// of the client, so it can be spawned, and keeps the connection open
+    /// until it completes.
+    pub fn function_gated<G: SendGate>(
+        &self,
+        function: Function,
+        gate: G,
+    ) -> impl Future<Output = Delivery<G::Refusal>> + Send + 'static {
+        let client = self.clone();
+        let (mut gated, delivery) = Gated::new(gate);
+        async move {
+            match client.shared().jobs() {
+                Some(jobs) => {
+                    let admission = Box::new(gated);
+                    queue(
+                        &jobs,
+                        Job::Function {
+                            function,
+                            admission,
+                        },
+                    );
+                }
+                None => gated.finish(Delivery::Unsent(Unsent::NotConnected)),
+            }
+            // The guard always answers; a lost answer could only mean a send
+            // dropped mid-exchange.
+            delivery.await.unwrap_or_else(|_| {
+                Delivery::Unknown(DisconnectReason::failed(ConnectionError::TaskStopped))
+            })
+        }
+    }
+
+    /// The raw `XML` state document.
+    ///
+    /// # Errors
+    ///
+    /// Fails on a connection error or an `ER` reply.
+    pub async fn xml(&self) -> Result<String, Error> {
+        self.shared().query(Command::Xml).await
+    }
+
+    /// The parsed state document.
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::xml`], or [`Error::Parse`] when the reply is not a state
+    /// document (see [`State::parse`]).
+    pub async fn state(&self) -> Result<State, Error> {
+        Ok(State::parse(&self.xml().await?)?)
+    }
+
+    /// One value from the state document by path, such as
+    /// `vmix/inputs/input[1]/@title`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the path contains CR or LF, on a connection error, or on
+    /// an `ER` reply.
+    pub async fn xml_text(&self, path: &str) -> Result<String, Error> {
+        validate_payload("XMLTEXT path", path)?;
+        self.shared().query(Command::XmlText(path.to_owned())).await
+    }
+
+    /// vMix's version.
+    ///
+    /// # Errors
+    ///
+    /// Fails on a connection error or an `ER` reply.
+    pub async fn version(&self) -> Result<String, Error> {
+        self.shared().query(Command::Version).await
+    }
+
+    /// The current tally.
+    ///
+    /// While subscribed to tally, a pushed tally has the same shape as this
+    /// reply and may be taken for it. [`State::tally`] gives a tally from
+    /// one consistent document.
+    ///
+    /// # Errors
+    ///
+    /// Fails on a connection error, an `ER` reply or invalid digits.
+    pub async fn tally(&self) -> Result<Tally, Error> {
+        let digits = self.shared().query(Command::Tally).await?;
+        Ok(Tally::parse(&digits)?)
+    }
+
+    /// The current value of one activator, such as `Input` or
+    /// `InputPreview`.
+    ///
+    /// While subscribed to activators, a pushed change of this activator has
+    /// the same shape as this reply and may be taken for it. A change of
+    /// another activator is delivered as an event.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the name is not a single token, on a connection error, or
+    /// on an `ER` reply (vMix answers `ER No Input` when the activator has
+    /// no value).
+    pub async fn activator(&self, name: &str) -> Result<Activator, Error> {
+        validate_atom("activator name", name)?;
+        let fields = self
+            .shared()
+            .query(Command::Activator(name.to_owned()))
+            .await?;
+        Ok(Activator::parse(&fields)?)
+    }
+
+    /// Ask vMix to push changes, now and on every later connection.
+    ///
+    /// The subscription is remembered until [`Client::unsubscribe`]. While
+    /// connected it is sent at once; while disconnected it is only
+    /// remembered, and the call succeeds. Either way every new connection
+    /// sends it before any other command.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Rejected`] when vMix refuses it, which also forgets it,
+    /// unless it has been sent again since, by a later call or on a new
+    /// connection. A re-send on a new connection that vMix refuses is
+    /// forgotten the same way. On a connection error the subscription stays
+    /// remembered and the next connection sends it.
+    pub async fn subscribe(&self, subscription: Subscription) -> Result<(), Error> {
+        match self.shared().subscribe(subscription) {
+            Some(answer) => answered(answer).await.map(drop),
+            None => Ok(()),
+        }
+    }
+
+    /// Forget a subscription and, while connected, ask vMix to stop its
+    /// pushes. While disconnected it is only forgotten, and the call
+    /// succeeds.
+    ///
+    /// # Errors
+    ///
+    /// Fails on a connection error or an `ER` reply; the subscription is
+    /// forgotten either way.
+    pub async fn unsubscribe(&self, subscription: Subscription) -> Result<(), Error> {
+        match self.shared().unsubscribe(subscription) {
+            Some(answer) => answered(answer).await.map(drop),
+            None => Ok(()),
+        }
+    }
+
+    fn shared(&self) -> &Arc<Shared> {
+        &self.handle.shared
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ms(milliseconds: u64) -> Duration {
+        Duration::from_millis(milliseconds)
+    }
+
+    #[test]
+    fn backoff_doubles_up_to_its_maximum() {
+        let backoff = Backoff::new(ms(100), ms(350));
+        assert_eq!(backoff.initial(), ms(100));
+        assert_eq!(backoff.max(), ms(350));
+        assert_eq!(backoff.next(ms(100)), ms(200));
+        assert_eq!(backoff.next(ms(200)), ms(350));
+        assert_eq!(backoff.next(ms(350)), ms(350));
+        assert_eq!(backoff.next(Duration::MAX), ms(350));
+        let delays: Vec<Duration> = backoff.delays().take(4).collect();
+        assert_eq!(delays, [ms(100), ms(200), ms(350), ms(350)]);
+    }
+
+    #[test]
+    fn backoff_never_retries_without_a_delay() {
+        let backoff = Backoff::new(Duration::ZERO, Duration::ZERO);
+        assert_eq!(backoff.initial(), Backoff::MIN_DELAY);
+        assert_eq!(backoff.max(), Backoff::MIN_DELAY);
+        assert_eq!(backoff.next(backoff.initial()), Backoff::MIN_DELAY);
+    }
+
+    #[test]
+    fn backoff_raises_a_maximum_below_its_initial_delay() {
+        let backoff = Backoff::new(ms(500), ms(100));
+        assert_eq!(backoff.max(), ms(500));
+        assert_eq!(backoff.next(backoff.initial()), ms(500));
+    }
+
+    #[test]
+    fn the_default_backoff_runs_from_one_second_to_thirty() {
+        let backoff = Backoff::default();
+        assert_eq!(backoff.initial(), Duration::from_secs(1));
+        assert_eq!(backoff.max(), Duration::from_secs(30));
+    }
+}

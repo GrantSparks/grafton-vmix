@@ -1,0 +1,842 @@
+//! The simulator's public face: [`SimServer`], its builder, and the task
+//! that accepts connections.
+
+use std::{
+    fmt, io,
+    net::{Ipv4Addr, SocketAddr},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use tokio::{
+    net::TcpListener,
+    sync::{Mutex, MutexGuard, oneshot},
+    task::{JoinHandle, JoinSet},
+};
+
+use super::{
+    BASELINE_XML,
+    clock::{self, ClockMode},
+    connection,
+    faults::{ConnectFaults, Faults},
+    observation::ObservationDelay,
+    operator::{OperatorAction, ScheduleId, ScheduledOperatorAction},
+    records::{AppliedEffect, ConnectionId, Exchange},
+    switcher::{ExchangeHook, Signals, State},
+    timing::Variants,
+};
+
+/// How long the `wait_for_*` methods wait unless
+/// [`SimBuilder::wait_timeout`] sets another limit.
+pub const DEFAULT_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long the server waits before accepting again after a failed accept,
+/// such as when the process runs out of file descriptors.
+const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(50);
+
+/// A `wait_for_*` method did not see what it waited for within the
+/// simulator's wait timeout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WaitTimedOut {
+    timeout: Duration,
+}
+
+impl WaitTimedOut {
+    /// How long the method waited.
+    #[must_use]
+    pub fn timeout(&self) -> Duration {
+        self.timeout
+    }
+}
+
+impl fmt::Display for WaitTimedOut {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the simulator did not observe the awaited event within {:?}",
+            self.timeout
+        )
+    }
+}
+
+impl std::error::Error for WaitTimedOut {}
+
+/// Configures and starts a [`SimServer`].
+///
+/// By default the simulator serves [`BASELINE_XML`] on `127.0.0.1` at a port
+/// the system chooses, with a [`ClockMode::RealTime`] clock whose epoch is
+/// the moment it starts, the default [`Variants`], a recorded transcript,
+/// and a [`DEFAULT_WAIT_TIMEOUT`].
+///
+/// ```
+/// use std::time::Duration;
+///
+/// use grafton_vmix::sim::{ClockMode, Document, OperatorAction, SimServer};
+///
+/// # #[tokio::main(flavor = "current_thread")]
+/// # async fn main() -> std::io::Result<()> {
+/// let xml = Document::new().input("Colour", "A").input("Colour", "B").to_xml();
+/// let sim = SimServer::builder()
+///     .xml(xml)
+///     .clock(ClockMode::Manual)
+///     .start()
+///     .await?;
+///
+/// let duration = Duration::from_secs(1);
+/// sim.operate(OperatorAction::Transition { input: 2, duration }).await;
+/// assert!(sim.xml().await.contains("<active>1</active>"));
+/// sim.advance(duration).await;
+/// assert!(sim.xml().await.contains("<active>2</active>"));
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Clone)]
+#[must_use = "a builder does nothing until it is started"]
+pub struct SimBuilder {
+    /// The document to serve; [`BASELINE_XML`] when `None`.
+    xml: Option<String>,
+    bind: SocketAddr,
+    clock: ClockMode,
+    epoch: Option<Instant>,
+    variants: Variants,
+    wait_timeout: Duration,
+    record_transcript: bool,
+    on_exchange: Option<ExchangeHook>,
+}
+
+impl Default for SimBuilder {
+    fn default() -> Self {
+        Self {
+            xml: None,
+            bind: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            clock: ClockMode::RealTime,
+            epoch: None,
+            variants: Variants::default(),
+            wait_timeout: DEFAULT_WAIT_TIMEOUT,
+            record_transcript: true,
+            on_exchange: None,
+        }
+    }
+}
+
+impl fmt::Debug for SimBuilder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SimBuilder")
+            .field("xml", &self.xml.as_ref().map(String::len))
+            .field("bind", &self.bind)
+            .field("clock", &self.clock)
+            .field("epoch", &self.epoch)
+            .field("variants", &self.variants)
+            .field("wait_timeout", &self.wait_timeout)
+            .field("record_transcript", &self.record_transcript)
+            .field("on_exchange", &self.on_exchange.is_some())
+            .finish()
+    }
+}
+
+impl SimBuilder {
+    /// Serve `xml`, a vMix state document, instead of [`BASELINE_XML`].
+    ///
+    /// The document is stored as vMix sends it: a leading UTF-8 byte order
+    /// mark and surrounding whitespace are dropped, and CRLF ends it. It is
+    /// then served byte for byte until a command changes it, so a captured
+    /// `XML` body round-trips exactly.
+    pub fn xml(mut self, xml: impl Into<String>) -> Self {
+        self.xml = Some(xml.into());
+        self
+    }
+
+    /// Listen on `address` instead of `127.0.0.1` at a port the system
+    /// chooses. Port 0 still lets the system choose:
+    /// [`SimServer::local_addr`] reports the port.
+    pub fn bind(mut self, address: SocketAddr) -> Self {
+        self.bind = address;
+        self
+    }
+
+    /// Run the simulator's clock in `mode`.
+    pub fn clock(mut self, mode: ClockMode) -> Self {
+        self.clock = mode;
+        self
+    }
+
+    /// Measure every recorded time from `epoch` instead of from the moment
+    /// the simulator starts.
+    ///
+    /// In real time, simulators started with one epoch record directly
+    /// comparable times. A manual clock reads zero at the epoch and moves only
+    /// through [`SimServer::advance`].
+    pub fn epoch(mut self, epoch: Instant) -> Self {
+        self.epoch = Some(epoch);
+        self
+    }
+
+    /// Select the captured alternative for each request whose captures
+    /// differ.
+    pub fn variants(mut self, variants: Variants) -> Self {
+        self.variants = variants;
+        self
+    }
+
+    /// Give up the `wait_for_*` methods after `timeout` instead of
+    /// [`DEFAULT_WAIT_TIMEOUT`].
+    pub fn wait_timeout(mut self, timeout: Duration) -> Self {
+        self.wait_timeout = timeout;
+        self
+    }
+
+    /// Keep transcript rows for [`SimServer::transcript`] and
+    /// [`SimServer::wait_for_exchange`]; on by default.
+    ///
+    /// The transcript holds a copy of every byte exchanged, so it grows
+    /// without bound: a client polling `XML` ten times a second adds about a
+    /// quarter of a gigabyte an hour against the baseline document. Turn it
+    /// off for a long-running server, and use
+    /// [`on_exchange`](Self::on_exchange) to see the rows. Commands and
+    /// applied effects are recorded either way.
+    pub fn record_transcript(mut self, record: bool) -> Self {
+        self.record_transcript = record;
+        self
+    }
+
+    /// Call `hook` with every transcript row as it is recorded, kept or not.
+    ///
+    /// Rows arrive in sequence order. The hook runs on the server's tasks
+    /// while the simulator's state is locked, so it must be quick and must
+    /// not block; it cannot call back into the simulator. To act on a row,
+    /// send it to another task or thread.
+    pub fn on_exchange(mut self, hook: impl Fn(&Exchange) + Send + Sync + 'static) -> Self {
+        self.on_exchange = Some(Arc::new(hook));
+        self
+    }
+
+    /// Start the simulator. It must be started inside a Tokio runtime.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`io::ErrorKind::InvalidData`] when the document does not
+    /// start with `<vmix>`, or with the error binding the listener.
+    pub async fn start(self) -> io::Result<SimServer> {
+        let xml = served_document(self.xml.as_deref().unwrap_or(BASELINE_XML))?;
+        let listener = TcpListener::bind(self.bind).await?;
+        let address = listener.local_addr()?;
+        let mut state = State::new(xml);
+        state.variants = self.variants;
+        state.record_transcript = self.record_transcript;
+        state.on_exchange = self.on_exchange;
+        let inner = Arc::new(Inner {
+            signals: state.signals.clone(),
+            state: Mutex::new(state),
+            epoch: self.epoch.unwrap_or_else(Instant::now),
+            mode: self.clock,
+            wait_timeout: self.wait_timeout,
+        });
+        let task = tokio::spawn(accept(listener, Arc::clone(&inner)));
+        let clock = (self.clock == ClockMode::RealTime)
+            .then(|| tokio::spawn(clock::run_realtime(Arc::clone(&inner))));
+        Ok(SimServer {
+            address,
+            inner,
+            task,
+            clock,
+        })
+    }
+}
+
+/// `xml` as the simulator stores it: without a byte order mark or
+/// surrounding whitespace, and ending in CRLF.
+fn served_document(xml: &str) -> io::Result<String> {
+    let xml = xml.trim_start_matches('\u{feff}').trim();
+    if !xml.starts_with("<vmix>") {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "expected a vMix state document, which starts with <vmix>",
+        ));
+    }
+    Ok(format!("{xml}\r\n"))
+}
+
+/// The state every task of one simulator shares.
+pub(super) struct Inner {
+    /// The switcher, its clock and its records.
+    pub(super) state: Mutex<State>,
+    /// The same handles the state holds, for use without its lock.
+    pub(super) signals: Signals,
+    /// Zero of every recorded time.
+    pub(super) epoch: Instant,
+    /// How the clock advances.
+    pub(super) mode: ClockMode,
+    /// How long the `wait_for_*` methods wait.
+    wait_timeout: Duration,
+}
+
+impl Inner {
+    /// Bring a real-time clock up to the wall clock, applying the work that
+    /// fell due on the way.
+    fn synchronize(&self, state: &mut State) {
+        if self.mode == ClockMode::RealTime {
+            state.step_to(self.epoch.elapsed());
+        }
+    }
+
+    /// Lock the state, first bringing a real-time clock up to the wall
+    /// clock.
+    pub(super) async fn synchronized(&self) -> MutexGuard<'_, State> {
+        let mut state = self.state.lock().await;
+        self.synchronize(&mut state);
+        state
+    }
+
+    /// The time a transcript row records: on a manual clock, `at` for a push
+    /// the switcher sent earlier, or else the clock; in real time, the wall
+    /// clock.
+    pub(super) fn transcript_time(&self, state: &State, at: Option<Duration>) -> Duration {
+        match self.mode {
+            ClockMode::Manual => at.unwrap_or(state.time),
+            ClockMode::RealTime => self.epoch.elapsed(),
+        }
+    }
+
+    /// Wait until `check` finds what it looks for, checking again after
+    /// every change the waiters are told of.
+    async fn wait_until<T>(
+        &self,
+        mut check: impl FnMut(&mut State) -> Option<T>,
+    ) -> Result<T, WaitTimedOut> {
+        tokio::time::timeout(self.wait_timeout, async {
+            loop {
+                // Registered before the check, so no change is missed.
+                let changed = self.signals.changed.notified();
+                if let Some(found) = check(&mut *self.state.lock().await) {
+                    return found;
+                }
+                changed.await;
+            }
+        })
+        .await
+        .map_err(|_| WaitTimedOut {
+            timeout: self.wait_timeout,
+        })
+    }
+
+    /// Change the state with `change`, then apply the work that fell due and
+    /// wake a real-time clock to the new deadlines.
+    async fn change<T>(&self, change: impl FnOnce(&mut State) -> T) -> T {
+        let result = {
+            let mut state = self.synchronized().await;
+            let result = change(&mut state);
+            state.apply_due();
+            result
+        };
+        self.signals.clock.notify_one();
+        result
+    }
+}
+
+/// Accept connections until the server stops this task, serving each on its
+/// own task.
+async fn accept(listener: TcpListener, inner: Arc<Inner>) {
+    let mut next = ConnectionId::FIRST;
+    let mut connections = JoinSet::new();
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => {
+                let Ok((stream, _)) = accepted else {
+                    // A failed accept, such as when the process is out of
+                    // file descriptors, passes: try again shortly rather than
+                    // stop serving.
+                    tokio::time::sleep(ACCEPT_RETRY_DELAY).await;
+                    continue;
+                };
+                let id = next;
+                next = next.next();
+                {
+                    let mut state = inner.state.lock().await;
+                    state.connections.insert(id);
+                    state.faults.accepted(id);
+                }
+                let inner = Arc::clone(&inner);
+                connections.spawn(async move {
+                    let _ = connection::serve(stream, Arc::clone(&inner), id).await;
+                    let mut state = inner.state.lock().await;
+                    state.connections.remove(&id);
+                    state.subscribed.remove(&id);
+                    state.faults.connections.remove(&id);
+                    inner.signals.changed.notify_waiters();
+                });
+            }
+            _ = connections.join_next(), if !connections.is_empty() => {}
+        }
+    }
+}
+
+/// A reply the simulator withholds until this is released or dropped.
+#[derive(Debug)]
+#[must_use = "dropping a hold releases the reply at once"]
+pub struct Hold {
+    release: oneshot::Sender<()>,
+}
+
+impl Hold {
+    /// Release the withheld reply.
+    pub fn release(self) {
+        let _ = self.release.send(());
+    }
+}
+
+/// A running vMix simulator.
+///
+/// Dropping it closes the listener and every connection and stops its
+/// clock. See the [module documentation](super) for an overview.
+pub struct SimServer {
+    address: SocketAddr,
+    inner: Arc<Inner>,
+    /// Accepts connections and owns their tasks.
+    task: JoinHandle<()>,
+    /// Performs queued and scheduled work in real time; absent in manual
+    /// mode.
+    clock: Option<JoinHandle<()>>,
+}
+
+impl fmt::Debug for SimServer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SimServer")
+            .field("address", &self.address)
+            .field("clock", &self.inner.mode)
+            .field("epoch", &self.inner.epoch)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for SimServer {
+    fn drop(&mut self) {
+        self.task.abort();
+        if let Some(clock) = &self.clock {
+            clock.abort();
+        }
+    }
+}
+
+/// Starting, addressing and reading the records.
+impl SimServer {
+    /// A builder that chooses the document, the address, the clock, the
+    /// variants and the records.
+    pub fn builder() -> SimBuilder {
+        SimBuilder::default()
+    }
+
+    /// Start a simulator with the defaults of [`SimBuilder`]: shorthand for
+    /// `SimServer::builder().start()`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the loopback listener cannot be bound.
+    pub async fn start() -> io::Result<Self> {
+        Self::builder().start().await
+    }
+
+    /// The address the simulator listens on, with the port the system
+    /// chose when it was asked to choose.
+    #[must_use]
+    pub fn local_addr(&self) -> SocketAddr {
+        self.address
+    }
+
+    /// Zero of every time the simulator records.
+    #[must_use]
+    pub fn epoch(&self) -> Instant {
+        self.inner.epoch
+    }
+
+    /// The current state document, including effects that clients have not
+    /// observed yet.
+    pub async fn xml(&self) -> String {
+        self.inner.state.lock().await.xml.clone()
+    }
+
+    /// Every command line received, on any connection, in order of receipt
+    /// and without its line ending.
+    pub async fn commands(&self) -> Vec<String> {
+        self.inner.state.lock().await.commands.clone()
+    }
+
+    /// The received commands that start with `FUNCTION`.
+    pub async fn function_commands(&self) -> Vec<String> {
+        self.inner
+            .state
+            .lock()
+            .await
+            .commands
+            .iter()
+            .filter(|command| command.starts_with("FUNCTION"))
+            .cloned()
+            .collect()
+    }
+
+    /// Every byte received and sent, in order, one row per command line or
+    /// write. Empty when [`SimBuilder::record_transcript`] turned recording
+    /// off.
+    pub async fn transcript(&self) -> Vec<Exchange> {
+        self.inner.state.lock().await.transcript.clone()
+    }
+
+    /// Every effect applied so far, in order.
+    pub async fn applied_effects(&self) -> Vec<AppliedEffect> {
+        self.inner.state.lock().await.applied.clone()
+    }
+
+    /// The open connections, in the order they were accepted.
+    pub async fn connections(&self) -> Vec<ConnectionId> {
+        let state = self.inner.state.lock().await;
+        state.connections.iter().copied().collect()
+    }
+
+    /// Requests the captures do not characterise, sorted and without
+    /// duplicates: the names of unmodelled functions, and descriptions,
+    /// without their values, of uncaptured cases of modelled ones.
+    ///
+    /// Such a FUNCTION receives the reply vMix gave for an unknown function
+    /// and changes nothing, so a test that passes while this list is not
+    /// empty relied on behaviour that was not captured. The
+    /// [module documentation](super#uncharacterised-requests) lists the
+    /// common cases.
+    pub async fn uncharacterised(&self) -> Vec<String> {
+        let state = self.inner.state.lock().await;
+        state.uncharacterised_requests.iter().cloned().collect()
+    }
+}
+
+/// Waiting. Each method checks what has already happened first, then waits
+/// for changes until the wait timeout, [`DEFAULT_WAIT_TIMEOUT`] unless
+/// [`SimBuilder::wait_timeout`] set another.
+impl SimServer {
+    /// Wait for a received command line matching `predicate` and return it.
+    /// Commands received before the call count.
+    ///
+    /// # Errors
+    ///
+    /// [`WaitTimedOut`] when none arrives in time.
+    pub async fn wait_for_command<F: Fn(&str) -> bool>(
+        &self,
+        predicate: F,
+    ) -> Result<String, WaitTimedOut> {
+        self.inner
+            .wait_until(|state| {
+                state
+                    .commands
+                    .iter()
+                    .find(|command| predicate(command))
+                    .cloned()
+            })
+            .await
+    }
+
+    /// Wait for a transcript row matching `predicate` and return it. Rows
+    /// recorded before the call count.
+    ///
+    /// It reads the kept transcript, so it times out when
+    /// [`SimBuilder::record_transcript`] turned recording off.
+    ///
+    /// # Errors
+    ///
+    /// [`WaitTimedOut`] when none is recorded in time.
+    pub async fn wait_for_exchange<F: Fn(&Exchange) -> bool>(
+        &self,
+        predicate: F,
+    ) -> Result<Exchange, WaitTimedOut> {
+        self.inner
+            .wait_until(|state| state.transcript.iter().find(|row| predicate(row)).cloned())
+            .await
+    }
+
+    /// Wait for an applied effect matching `predicate` and return it.
+    /// Effects applied before the call count.
+    ///
+    /// A real-time clock applies effects as their time comes, and each check
+    /// first applies those whose time has come. A manual clock applies
+    /// effects only when another task [advances](Self::advance) it.
+    ///
+    /// # Errors
+    ///
+    /// [`WaitTimedOut`] when none applies in time.
+    pub async fn wait_for_effect<F: Fn(&AppliedEffect) -> bool>(
+        &self,
+        predicate: F,
+    ) -> Result<AppliedEffect, WaitTimedOut> {
+        self.inner
+            .wait_until(|state| {
+                self.inner.synchronize(state);
+                state
+                    .applied
+                    .iter()
+                    .find(|effect| predicate(effect))
+                    .cloned()
+            })
+            .await
+    }
+
+    /// Wait until `connection` is closed. A connection that already closed
+    /// returns at once.
+    ///
+    /// # Errors
+    ///
+    /// [`WaitTimedOut`] when it is still open in time.
+    pub async fn wait_for_connection_closed(
+        &self,
+        connection: ConnectionId,
+    ) -> Result<(), WaitTimedOut> {
+        self.inner
+            .wait_until(|state| (!state.connections.contains(&connection)).then_some(()))
+            .await
+    }
+}
+
+/// The clock and delayed observation.
+impl SimServer {
+    /// Move a [`ClockMode::Manual`] clock forward by `duration`, stopping at
+    /// every queued effect, scheduled action and observation release on the
+    /// way, so that each applies and is recorded at the instant it is due.
+    ///
+    /// A real-time clock follows the wall clock instead: it only applies the
+    /// work whose time has come.
+    pub async fn advance(&self, duration: Duration) {
+        let mut state = self.inner.synchronized().await;
+        if self.inner.mode == ClockMode::Manual {
+            let target = state.time.saturating_add(duration);
+            state.step_to(target);
+        }
+    }
+
+    /// Delay when clients observe effects applied from now on; see
+    /// [`ObservationDelay`].
+    ///
+    /// [`ObservationDelay::Immediate`] releases every held effect at once.
+    pub async fn set_observation_delay(&self, delay: ObservationDelay) {
+        self.inner
+            .change(|state| state.set_observation_delay(delay))
+            .await;
+    }
+}
+
+/// A person at the console. Their actions change the switcher and push
+/// events without a TCP command, and their effects carry
+/// [`EffectOrigin::Console`](super::EffectOrigin::Console).
+impl SimServer {
+    /// Perform `action` now. Effects it queues for later, such as a
+    /// transition's completion, wait for the clock.
+    pub async fn operate(&self, action: OperatorAction) {
+        self.inner.change(|state| state.operate(action, None)).await;
+    }
+
+    /// Perform `action` at `offset` after [`epoch`](Self::epoch), and return
+    /// its identity.
+    ///
+    /// The switcher performs it when its clock reaches the offset: in real
+    /// time from its own task, in manual time when [`advance`](Self::advance)
+    /// crosses the offset, and in both before any later command. Its effects
+    /// record the identity and the offset in
+    /// [`AppliedEffect::schedule`]. Effects of protocol commands due at the
+    /// same instant apply first. An offset that has already passed is
+    /// performed at once.
+    pub async fn schedule(&self, offset: Duration, action: OperatorAction) -> ScheduleId {
+        self.inner
+            .change(|state| state.schedule(offset, action))
+            .await
+    }
+
+    /// Withdraw a scheduled action that has not been performed; report
+    /// whether it was still pending.
+    pub async fn cancel(&self, id: ScheduleId) -> bool {
+        self.inner.change(|state| state.cancel(id)).await
+    }
+
+    /// Scheduled actions not yet performed, in the order they will be
+    /// performed. A transition that has started is no longer listed while
+    /// it runs.
+    pub async fn scheduled(&self) -> Vec<ScheduledOperatorAction> {
+        self.inner.synchronized().await.scheduled.clone()
+    }
+}
+
+/// Test controls: faults, held replies, injected pushes and a replaced
+/// document. None of them is vMix behaviour; each acts on the wire or the
+/// records as its documentation says.
+impl SimServer {
+    /// Replace the faults of connections accepted from now on.
+    pub async fn set_connect_faults(&self, faults: ConnectFaults) {
+        self.inner.state.lock().await.faults.connect = faults;
+    }
+
+    /// Replace the command faults of every connection without its own.
+    /// [`SimServer::set_next_connection_faults`] gives a connection not yet
+    /// accepted its own.
+    pub async fn set_faults(&self, faults: Faults) {
+        self.inner.state.lock().await.faults.server = faults;
+    }
+
+    /// Give the open connection `connection` its own command faults, which
+    /// it uses instead of the server-wide ones until it closes. Returns
+    /// whether the connection was open: faults for one that is not are
+    /// discarded. [`SimServer::set_next_connection_faults`] gives the next
+    /// connection accepted its own.
+    pub async fn set_connection_faults(&self, connection: ConnectionId, faults: Faults) -> bool {
+        let mut state = self.inner.state.lock().await;
+        let open = state.connections.contains(&connection);
+        if open {
+            state.faults.connections.insert(connection, faults);
+        }
+        open
+    }
+
+    /// Give the next connection accepted its own command faults, exactly as
+    /// if [`SimServer::set_connection_faults`] were called for it as it is
+    /// accepted, before its banner. That accept consumes them; a second call
+    /// before it replaces them. Open connections are unaffected.
+    pub async fn set_next_connection_faults(&self, faults: Faults) {
+        self.inner.state.lock().await.faults.next_connection = Some(faults);
+    }
+
+    /// Delay the next FUNCTION, its effects and its reply, until the
+    /// returned [`Hold`] is released or dropped.
+    pub async fn hold_next_function(&self) -> Hold {
+        let (release, hold) = oneshot::channel();
+        self.inner.state.lock().await.function_hold = Some(hold);
+        Hold { release }
+    }
+
+    /// Perform the next FUNCTION at once, but withhold its reply until the
+    /// returned [`Hold`] is released or dropped.
+    ///
+    /// The command and its effects are recorded, and its effects apply at
+    /// their usual delays, counted from the moment it is performed rather
+    /// than from the reply; their pushes reach subscribers, its own
+    /// connection included, before the reply. The FUNCTION counts as
+    /// acknowledged, for [`ObservationDelay::AfterNextFunction`], once the
+    /// reply is written.
+    pub async fn hold_next_function_reply(&self) -> Hold {
+        let (release, hold) = oneshot::channel();
+        self.inner.state.lock().await.function_reply_hold = Some(hold);
+        Hold { release }
+    }
+
+    /// Withhold the reply to the next `XML` query until the returned [`Hold`]
+    /// is released or dropped. Pushes sent meanwhile precede the reply.
+    pub async fn hold_next_xml_response(&self) -> Hold {
+        let (release, hold) = oneshot::channel();
+        self.inner.state.lock().await.xml_hold = Some(hold);
+        Hold { release }
+    }
+
+    /// Push one unsolicited line, such as `TALLY OK 0120` or
+    /// `ACTS OK Input 1 1`, to every client subscribed to its `TALLY` or
+    /// `ACTS` prefix. The line ending is normalised to CRLF. The switcher is
+    /// unchanged, and the line is sent whatever the observation delay.
+    pub async fn inject_event(&self, event: &str) {
+        let line = format!("{}\r\n", event.trim_end());
+        self.inner.state.lock().await.send_now(vec![line]);
+    }
+
+    /// Serve `xml` from now on: the switcher's state changes with no
+    /// notification, as when the operator loads a project.
+    ///
+    /// The document is validated and stored as [`SimBuilder::xml`] stores
+    /// one. No effect is recorded, nothing is pushed, and nothing is listed
+    /// as uncharacterised. Queued effects and scheduled actions stay pending
+    /// and apply to the new document; the rest of the switcher's state, such
+    /// as a running transition or a configured stinger, is kept. Queries
+    /// report the new document at once, whatever the
+    /// [`ObservationDelay`]; effects still held keep their pushes.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`io::ErrorKind::InvalidData`] when the document does not
+    /// start with `<vmix>`, and then changes nothing.
+    pub async fn replace_document(&self, xml: impl Into<String>) -> io::Result<()> {
+        let xml = served_document(&xml.into())?;
+        self.inner.synchronized().await.replace_document(xml);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const XML: &str = "<vmix><inputs><input key=\"a\" number=\"1\" type=\"NDI\" title=\"A\" shortTitle=\"A\" /><input key=\"b\" number=\"2\" type=\"NDI\" title=\"B\" shortTitle=\"B\" /></inputs><overlays><overlay number=\"1\" /></overlays><preview>2</preview><active>1</active></vmix>\r\n";
+
+    async fn real_time() -> SimServer {
+        SimServer::builder()
+            .xml(XML)
+            .start()
+            .await
+            .expect("real-time simulator")
+    }
+
+    /// Wait until nothing but `weak` holds the simulator's shared state.
+    async fn released(weak: std::sync::Weak<Inner>, deadline: Duration) {
+        tokio::time::timeout(deadline, async {
+            while weak.upgrade().is_some() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("dropping the server releases its tasks");
+    }
+
+    #[tokio::test]
+    async fn console_clock_advances_and_a_pending_transition_releases_a_dropped_server() {
+        let simulator = real_time().await;
+        let before = simulator.inner.epoch.elapsed();
+        simulator.operate(OperatorAction::Preview(2)).await;
+        assert!(simulator.applied_effects().await[0].elapsed >= before);
+
+        let transition = OperatorAction::Transition {
+            input: 2,
+            duration: Duration::from_secs(3600),
+        };
+        simulator.operate(transition).await;
+        let weak = Arc::downgrade(&simulator.inner);
+        drop(simulator);
+        released(weak, Duration::from_secs(1)).await;
+    }
+
+    #[tokio::test]
+    async fn dropping_the_server_stops_scheduled_actions_and_held_observations() {
+        let simulator = real_time().await;
+        simulator
+            .set_observation_delay(ObservationDelay::After(Duration::from_secs(3600)))
+            .await;
+        simulator.operate(OperatorAction::Preview(1)).await;
+        simulator
+            .schedule(Duration::from_secs(3600), OperatorAction::Cut(2))
+            .await;
+        assert_eq!(simulator.scheduled().await.len(), 1);
+        assert_eq!(simulator.inner.state.lock().await.held.len(), 1);
+        let weak = Arc::downgrade(&simulator.inner);
+        drop(simulator);
+        released(weak, Duration::from_secs(10)).await;
+    }
+
+    #[tokio::test]
+    async fn advance_leaves_a_real_time_clock_on_the_wall_clock() {
+        let simulator = real_time().await;
+        simulator.advance(Duration::from_secs(3600)).await;
+        let time = simulator.inner.state.lock().await.time;
+        assert!(time < Duration::from_secs(3600), "{time:?}");
+        assert!(simulator.inner.epoch.elapsed() >= time);
+    }
+
+    #[test]
+    fn a_served_document_drops_a_byte_order_mark_and_surrounding_whitespace() {
+        let served = served_document("\u{feff} \r\n<vmix></vmix>\n\n").expect("a vMix document");
+        assert_eq!(served, "<vmix></vmix>\r\n");
+        assert_eq!(
+            served_document("<vmix></vmix>\r\n").expect("a captured document"),
+            "<vmix></vmix>\r\n"
+        );
+        for rejected in ["", "<?xml version=\"1.0\"?><vmix />", "<html></html>"] {
+            let error = served_document(rejected).expect_err(rejected);
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        }
+    }
+}

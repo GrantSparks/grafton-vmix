@@ -1,0 +1,5 @@
+# Test code, unit and integration tests alike (clippy runs with --all-targets),
+# may unwrap, expect and panic; library code may not (see [lints] in Cargo.toml).
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true

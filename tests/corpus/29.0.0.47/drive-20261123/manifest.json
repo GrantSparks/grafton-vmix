@@ -1,0 +1,329 @@
+{
+  "schemaVersion": 1,
+  "mode": "drive",
+  "host": "vmix.example",
+  "port": 8099,
+  "scenarios": [
+    {
+      "name": "unknown-function",
+      "function": "UnknownCaptureProbe",
+      "parameters": "",
+      "reply": "FUNCTION OK Completed",
+      "snapshots": [
+        {
+          "file": "unknown-function-0.xml",
+          "elapsedNs": 3213961
+        },
+        {
+          "file": "unknown-function-1.xml",
+          "elapsedNs": 55225867
+        },
+        {
+          "file": "unknown-function-2.xml",
+          "elapsedNs": 257870544
+        },
+        {
+          "file": "unknown-function-3.xml",
+          "elapsedNs": 1260163198
+        },
+        {
+          "file": "unknown-function-4.xml",
+          "elapsedNs": 2361893439
+        }
+      ],
+      "restored": true
+    },
+    {
+      "name": "missing-preview-input",
+      "function": "PreviewInput",
+      "parameters": "Input=99",
+      "reply": "FUNCTION OK Completed",
+      "snapshots": [
+        {
+          "file": "missing-preview-input-0.xml",
+          "elapsedNs": 2434432
+        },
+        {
+          "file": "missing-preview-input-1.xml",
+          "elapsedNs": 54337118
+        },
+        {
+          "file": "missing-preview-input-2.xml",
+          "elapsedNs": 256121041
+        },
+        {
+          "file": "missing-preview-input-3.xml",
+          "elapsedNs": 1258111258
+        },
+        {
+          "file": "missing-preview-input-4.xml",
+          "elapsedNs": 2360148774
+        }
+      ],
+      "restored": true
+    },
+    {
+      "name": "preview",
+      "function": "PreviewInput",
+      "parameters": "Input=3",
+      "reply": "FUNCTION OK Completed",
+      "snapshots": [
+        {
+          "file": "preview-0.xml",
+          "elapsedNs": 2286304
+        },
+        {
+          "file": "preview-1.xml",
+          "elapsedNs": 53745483
+        },
+        {
+          "file": "preview-2.xml",
+          "elapsedNs": 255472455
+        },
+        {
+          "file": "preview-3.xml",
+          "elapsedNs": 1257284154
+        },
+        {
+          "file": "preview-4.xml",
+          "elapsedNs": 2358918362
+        }
+      ],
+      "restored": true
+    },
+    {
+      "name": "cut",
+      "function": "CutDirect",
+      "parameters": "Input=3",
+      "reply": "FUNCTION OK Completed",
+      "snapshots": [
+        {
+          "file": "cut-0.xml",
+          "elapsedNs": 1809784
+        },
+        {
+          "file": "cut-1.xml",
+          "elapsedNs": 53414958
+        },
+        {
+          "file": "cut-2.xml",
+          "elapsedNs": 255295583
+        },
+        {
+          "file": "cut-3.xml",
+          "elapsedNs": 1257106311
+        },
+        {
+          "file": "cut-4.xml",
+          "elapsedNs": 2360296325
+        }
+      ],
+      "restored": true
+    },
+    {
+      "name": "fade",
+      "function": "Fade",
+      "parameters": "Input=3&Duration=2000",
+      "reply": "FUNCTION OK Completed",
+      "snapshots": [
+        {
+          "file": "fade-0.xml",
+          "elapsedNs": 1696518
+        },
+        {
+          "file": "fade-1.xml",
+          "elapsedNs": 53440481
+        },
+        {
+          "file": "fade-2.xml",
+          "elapsedNs": 255197227
+        },
+        {
+          "file": "fade-3.xml",
+          "elapsedNs": 1257209333
+        },
+        {
+          "file": "fade-4.xml",
+          "elapsedNs": 2359033318
+        }
+      ],
+      "restored": true
+    },
+    {
+      "name": "merge",
+      "function": "Merge",
+      "parameters": "Input=3&Duration=200",
+      "reply": "FUNCTION OK Completed",
+      "snapshots": [
+        {
+          "file": "merge-0.xml",
+          "elapsedNs": 3818791
+        },
+        {
+          "file": "merge-1.xml",
+          "elapsedNs": 55346293
+        },
+        {
+          "file": "merge-2.xml",
+          "elapsedNs": 256958446
+        },
+        {
+          "file": "merge-3.xml",
+          "elapsedNs": 1258864304
+        },
+        {
+          "file": "merge-4.xml",
+          "elapsedNs": 2360480890
+        }
+      ],
+      "restored": true
+    },
+    {
+      "name": "zoom",
+      "function": "Zoom",
+      "parameters": "Input=3&Duration=200",
+      "reply": "FUNCTION OK Completed",
+      "snapshots": [
+        {
+          "file": "zoom-0.xml",
+          "elapsedNs": 1978319
+        },
+        {
+          "file": "zoom-1.xml",
+          "elapsedNs": 54130309
+        },
+        {
+          "file": "zoom-2.xml",
+          "elapsedNs": 255497243
+        },
+        {
+          "file": "zoom-3.xml",
+          "elapsedNs": 1257779281
+        },
+        {
+          "file": "zoom-4.xml",
+          "elapsedNs": 2359519285
+        }
+      ],
+      "restored": true
+    },
+    {
+      "name": "wipe",
+      "function": "Wipe",
+      "parameters": "Input=3&Duration=200",
+      "reply": "FUNCTION OK Completed",
+      "snapshots": [
+        {
+          "file": "wipe-0.xml",
+          "elapsedNs": 1654323
+        },
+        {
+          "file": "wipe-1.xml",
+          "elapsedNs": 54614638
+        },
+        {
+          "file": "wipe-2.xml",
+          "elapsedNs": 256372750
+        },
+        {
+          "file": "wipe-3.xml",
+          "elapsedNs": 1258056107
+        },
+        {
+          "file": "wipe-4.xml",
+          "elapsedNs": 2359734720
+        }
+      ],
+      "restored": true
+    },
+    {
+      "name": "slide",
+      "function": "Slide",
+      "parameters": "Input=3&Duration=200",
+      "reply": "FUNCTION OK Completed",
+      "snapshots": [
+        {
+          "file": "slide-0.xml",
+          "elapsedNs": 1858231
+        },
+        {
+          "file": "slide-1.xml",
+          "elapsedNs": 53782419
+        },
+        {
+          "file": "slide-2.xml",
+          "elapsedNs": 255525459
+        },
+        {
+          "file": "slide-3.xml",
+          "elapsedNs": 1257284215
+        },
+        {
+          "file": "slide-4.xml",
+          "elapsedNs": 2358986069
+        }
+      ],
+      "restored": true
+    },
+    {
+      "name": "slot-ignores-parameters",
+      "function": "Transition2",
+      "parameters": "Input=3&Duration=2000",
+      "reply": "FUNCTION OK Completed",
+      "snapshots": [
+        {
+          "file": "slot-ignores-parameters-0.xml",
+          "elapsedNs": 2456969
+        },
+        {
+          "file": "slot-ignores-parameters-1.xml",
+          "elapsedNs": 54936880
+        },
+        {
+          "file": "slot-ignores-parameters-2.xml",
+          "elapsedNs": 256689456
+        },
+        {
+          "file": "slot-ignores-parameters-3.xml",
+          "elapsedNs": 1259487087
+        },
+        {
+          "file": "slot-ignores-parameters-4.xml",
+          "elapsedNs": 2361183902
+        }
+      ],
+      "restored": true
+    },
+    {
+      "name": "stinger-unconfigured",
+      "function": "Stinger1",
+      "parameters": "Input=3",
+      "reply": "FUNCTION OK Completed",
+      "snapshots": [
+        {
+          "file": "stinger-unconfigured-0.xml",
+          "elapsedNs": 2990290
+        },
+        {
+          "file": "stinger-unconfigured-1.xml",
+          "elapsedNs": 54502000
+        },
+        {
+          "file": "stinger-unconfigured-2.xml",
+          "elapsedNs": 256025251
+        },
+        {
+          "file": "stinger-unconfigured-3.xml",
+          "elapsedNs": 1258243474
+        },
+        {
+          "file": "stinger-unconfigured-4.xml",
+          "elapsedNs": 2360339879
+        }
+      ],
+      "restored": true
+    }
+  ],
+  "completed": false,
+  "restored": false
+}

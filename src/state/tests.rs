@@ -1,0 +1,1186 @@
+use std::time::Duration;
+
+use super::*;
+use crate::function::{AudioBus, TransitionButton};
+
+const SAMPLE: &str = r#"<vmix><version>29.0.0.47</version><edition>Max</edition><preset>C:\Shows\show.vmix</preset><inputs><input key="k1" number="1" type="NDI" title="Cam 1" shortTitle="Cam 1" state="Running" position="0" duration="0" loop="False" muted="False" volume="6.25" balance="0" solo="False" soloPFL="False" audiobusses="MA" meterF1="0.5" meterF2="0.25" gainDb="3" selectedIndex="0">Cam 1</input><input key="k2" number="2" type="Colour" title="Black" shortTitle="Black" state="Paused" position="1500" duration="60000" loop="True">Black</input><input key="k3" number="3" type="GT" title="Lower third" shortTitle="Lower third" state="Running" position="0" duration="0" loop="False">lower.gtzip<text index="0" name="Headline.Text">Hello</text><color index="0" name="Backdrop.Fill.Color">#173E5A</color><text index="1" name="Sub.Text">World</text></input></inputs><outputs><output type="fullscreen" number="1" source="Output" /><output type="output" number="1" source="Output" ndi="True" /></outputs><overlays><overlay number="1" /><overlay number="2">3</overlay></overlays><preview>2</preview><active>1</active><fadeToBlack>False</fadeToBlack><transitions><transition number="1" effect="Fade" duration="500" /><transition number="2" effect="CubeZoom" duration="1000" /></transitions><recording>True</recording><external>False</external><streaming>False</streaming><playList>False</playList><multiCorder>False</multiCorder><fullscreen>False</fullscreen><audio><master volume="31.64063" muted="True" meterF1="0.1" meterF2="0.2" headphonesVolume="100" /></audio><dynamic><input1>k1</input1><input2></input2><input3></input3><input4></input4><value1>x</value1><value2></value2><value3></value3><value4></value4></dynamic></vmix>"#;
+
+#[test]
+fn parses_the_top_level_document() {
+    let state = State::parse(SAMPLE).unwrap();
+    assert_eq!(state.version, "29.0.0.47");
+    assert_eq!(state.edition, "Max");
+    assert_eq!(state.preset.as_deref(), Some(r"C:\Shows\show.vmix"));
+    assert_eq!(state.program, Some(1));
+    assert_eq!(state.preview, Some(2));
+    assert_eq!(state.recording, Some(true));
+    assert_eq!(
+        (state.streaming, state.fade_to_black, state.multi_corder),
+        (Some(false), Some(false), Some(false))
+    );
+    assert_eq!(
+        state.program_input().map(|input| input.title.as_str()),
+        Some("Cam 1")
+    );
+    assert_eq!(state.preview_input().map(|input| input.number), Some(2));
+}
+
+#[test]
+fn parses_inputs_with_audio_and_playback() {
+    let state = State::parse(SAMPLE).unwrap();
+    let camera = &state.inputs[0];
+    assert_eq!(camera.kind(), InputKind::Ndi);
+    assert_eq!(camera.state, InputState::Running);
+    assert_eq!(camera.text, "Cam 1");
+    let audio = camera.audio.as_ref().unwrap();
+    assert_eq!(audio.muted, Some(false));
+    assert_eq!(audio.volume, Some(6.25));
+    assert_eq!(audio.level(), Some(50.0));
+    assert_eq!(audio.gain_db, Some(3.0));
+    assert!(
+        audio.routed_to(MixBus::Master)
+            && audio.routed_to(AudioBus::A)
+            && !audio.routed_to(AudioBus::B)
+    );
+    assert_eq!(camera.selected_index, Some(0));
+
+    let colour = &state.inputs[1];
+    assert_eq!(colour.kind(), InputKind::Colour);
+    assert_eq!(colour.state, InputState::Paused);
+    assert_eq!(colour.position, Some(Duration::from_millis(1500)));
+    assert_eq!(colour.duration, Some(Duration::from_secs(60)));
+    assert_eq!(colour.looping, Some(true));
+    assert_eq!(colour.audio, None);
+}
+
+#[test]
+fn keeps_title_fields_in_document_order_and_the_element_text() {
+    let state = State::parse(SAMPLE).unwrap();
+    let title = &state.inputs[2];
+    assert_eq!(title.kind(), InputKind::Gt);
+    assert_eq!(title.text, "lower.gtzip");
+    let fields: Vec<_> = title
+        .fields
+        .iter()
+        .map(|field| {
+            (
+                field.kind,
+                field.index,
+                field.name.as_str(),
+                field.value.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            (TitleFieldKind::Text, 0, "Headline.Text", "Hello"),
+            (TitleFieldKind::Color, 0, "Backdrop.Fill.Color", "#173E5A"),
+            (TitleFieldKind::Text, 1, "Sub.Text", "World"),
+        ]
+    );
+}
+
+#[test]
+fn parses_overlays_transitions_outputs_audio_and_dynamic_slots() {
+    let state = State::parse(SAMPLE).unwrap();
+    assert_eq!(state.overlay(1).map(|overlay| overlay.input), Some(None));
+    assert_eq!(state.overlay(2).map(|overlay| overlay.input), Some(Some(3)));
+    let cube = state.transition(TransitionButton::Two).unwrap();
+    assert_eq!(cube.effect, "CubeZoom");
+    assert_eq!(cube.duration, Some(Duration::from_secs(1)));
+    assert_eq!(state.outputs.len(), 2);
+    // vMix writes `ndi` only on outputs sent over NDI.
+    assert_eq!(
+        (state.outputs[0].ndi, state.outputs[1].ndi),
+        (None, Some(true))
+    );
+    let master = state.audio.master.unwrap();
+    assert_eq!(master.muted, Some(true));
+    assert_eq!(master.level(), Some(75.0));
+    assert_eq!(master.headphones_level(), Some(100.0));
+    assert_eq!(state.dynamic.inputs[0], "k1");
+    assert_eq!(state.dynamic.values[0], "x");
+}
+
+#[test]
+fn an_unreadable_value_never_fails_the_document() {
+    let odd = SAMPLE
+        .replace(
+            r#"muted="False" volume="6.25""#,
+            r#"muted="maybe" volume="loud""#,
+        )
+        .replace("<active>1</active>", "<active>one</active>")
+        .replace(
+            r#"number="1" effect="Fade" duration="500""#,
+            r#"number="1" effect="Fade" duration="-5""#,
+        );
+    let state = State::parse(&odd).unwrap();
+    assert_eq!(state.program, None);
+    let audio = state.inputs[0].audio.as_ref().unwrap();
+    assert_eq!(
+        (audio.muted, audio.volume, audio.level()),
+        (None, None, None)
+    );
+    // The input's other values still read.
+    assert_eq!(audio.balance, Some(0.0));
+    assert_eq!(audio.gain_db, Some(3.0));
+    assert_eq!(
+        state.transition(TransitionButton::One).unwrap().duration,
+        None
+    );
+    assert_eq!(
+        state.transition(TransitionButton::Two).unwrap().duration,
+        Some(Duration::from_secs(1))
+    );
+}
+
+#[test]
+fn missing_elements_read_as_absent_or_default() {
+    let state = State::parse("<vmix><version>29</version><inputs/></vmix>").unwrap();
+    assert_eq!(state.preset, None);
+    assert_eq!(state.program, None);
+    assert_eq!(state.preview, None);
+    assert!(state.inputs.is_empty() && state.transitions.is_empty());
+    assert_eq!(state.audio.master, None);
+    assert!(state.audio.buses.is_empty() && state.mixes.is_empty());
+    assert!(state.tally().is_empty());
+    assert_eq!(
+        [
+            state.fade_to_black,
+            state.recording,
+            state.streaming,
+            state.external,
+            state.playlist,
+            state.multi_corder,
+            state.fullscreen,
+        ],
+        [None; 7]
+    );
+}
+
+#[test]
+fn zero_bus_numbers_mean_no_input() {
+    let state = State::parse("<vmix><active>0</active><preview>0</preview></vmix>").unwrap();
+    assert_eq!((state.program, state.preview), (None, None));
+}
+
+#[test]
+fn unknown_elements_and_attributes_are_skipped() {
+    let state = State::parse(
+        r#"<vmix><future a="b"><nested/></future><inputs><input key="k" number="1" type="Video" title="T" novel="x"><position x="1"/>T</input></inputs><audio><busH volume="1"/><bus volume="1"/><future/></audio></vmix>"#,
+    )
+    .unwrap();
+    assert_eq!(state.inputs[0].kind(), InputKind::Other);
+    assert_eq!(state.inputs[0].input_type, "Video");
+    assert_eq!(state.inputs[0].text, "T");
+    assert!(state.inputs[0].fields.is_empty());
+    assert!(state.audio.buses.is_empty() && state.audio.master.is_none());
+}
+
+#[test]
+fn malformed_xml_fails() {
+    assert!(State::parse("not xml at all <").is_err());
+    assert!(State::parse("<vmix><inputs></vmix>").is_err());
+    let error = State::parse("").unwrap_err();
+    assert_eq!(error.message(), "no root element");
+    assert_eq!(error.to_string(), error.message());
+}
+
+#[test]
+fn a_root_other_than_vmix_fails() {
+    for document in [
+        "<XML><Version>9</Version></XML>",
+        "<state><active>1</active></state>",
+        "<VMIX/>",
+    ] {
+        let error = State::parse(document).unwrap_err();
+        assert!(error.message().contains("not <vmix>"), "{error}");
+    }
+    assert!(State::parse("<?xml version=\"1.0\"?>\r\n<vmix/>").is_ok());
+}
+
+#[test]
+fn parses_through_from_str() {
+    let state: State = SAMPLE.parse().unwrap();
+    assert_eq!(state, State::parse(SAMPLE).unwrap());
+    assert_eq!(
+        "<XML/>".parse::<State>().unwrap_err(),
+        State::parse("<XML/>").unwrap_err()
+    );
+}
+
+/// The number of the input `find_input` selects for `input`.
+fn selected(state: &State, input: impl Into<InputRef>) -> Option<u32> {
+    state.find_input(&input.into()).map(|input| input.number)
+}
+
+#[test]
+fn finds_inputs_the_way_an_input_parameter_selects_them() {
+    let state = State::parse(SAMPLE).unwrap();
+    assert_eq!(
+        state
+            .find_input(&InputRef::Number(2))
+            .map(|input| input.key.as_str()),
+        Some("k2")
+    );
+    assert_eq!(selected(&state, InputRef::Key("k3".into())), Some(3));
+    assert_eq!(selected(&state, InputRef::Title("Black".into())), Some(2));
+    assert_eq!(selected(&state, 9), None);
+    // Keys and titles match exactly.
+    assert_eq!(selected(&state, InputRef::Key("K3".into())), None);
+    assert_eq!(selected(&state, InputRef::Title("black".into())), None);
+    assert_eq!(selected(&state, InputRef::Title(String::new())), None);
+}
+
+#[test]
+fn find_input_matches_one_namespace_and_takes_the_first_match() {
+    let state = State::parse(
+        r#"<vmix><inputs><input key="k1" number="1" title="Same"/><input key="Same" number="2" title="3"/><input key="k3" number="3" title="Same"/><input key="" number="4" title="k1"/></inputs></vmix>"#,
+    )
+    .unwrap();
+    // The variant does not matter, only the token it renders.
+    assert_eq!(selected(&state, InputRef::Title("k1".into())), Some(1));
+    assert_eq!(selected(&state, InputRef::Key("Same".into())), Some(1));
+    assert_eq!(selected(&state, InputRef::Title("Same".into())), Some(1));
+    // A token that is a number and a title selects whichever comes first.
+    assert_eq!(selected(&state, InputRef::Title("3".into())), Some(2));
+    assert_eq!(selected(&state, 3), Some(2));
+    // A number selects only in its decimal form.
+    assert_eq!(selected(&state, InputRef::Title("01".into())), None);
+    assert_eq!(selected(&state, InputRef::Title("+1".into())), None);
+    assert_eq!(selected(&state, 0), None);
+}
+
+#[test]
+fn an_input_converts_to_its_key_or_else_its_number() {
+    let state = State::parse(
+        r#"<vmix><inputs><input key="k1" number="1" title="A"/><input number="2" title="B"/></inputs></vmix>"#,
+    )
+    .unwrap();
+    assert_eq!(InputRef::from(&state.inputs[0]), InputRef::Key("k1".into()));
+    assert_eq!(InputRef::from(&state.inputs[1]), InputRef::Number(2));
+    for input in &state.inputs {
+        assert_eq!(state.find_input(&input.into()), Some(input));
+    }
+}
+
+#[test]
+fn tally_comes_from_the_same_document() {
+    let state = State::parse(SAMPLE).unwrap();
+    // Input 3 is on overlay channel 2, so it is on air.
+    assert_eq!(state.tally().as_str(), "121");
+}
+
+#[test]
+fn tally_reports_program_overlays_and_preview() {
+    let tally = |active: &str, preview: &str, overlays: &str| {
+        State::parse(&format!(
+            r#"<vmix><inputs><input key="a" number="1"/><input key="b" number="2"/><input key="c" number="3"/></inputs><overlays>{overlays}</overlays><active>{active}</active><preview>{preview}</preview></vmix>"#
+        ))
+        .unwrap()
+        .tally()
+        .to_string()
+    };
+    assert_eq!(tally("1", "2", ""), "120");
+    // An overlay input is Program, and Program wins over Preview.
+    assert_eq!(tally("1", "2", r#"<overlay number="1">2</overlay>"#), "110");
+    assert_eq!(tally("1", "2", r#"<overlay number="9">3</overlay>"#), "121");
+    // The same input on both buses is Program.
+    assert_eq!(tally("2", "2", ""), "010");
+    assert_eq!(tally("0", "0", ""), "000");
+    // Inputs a bus or an overlay names past the listed ones are covered.
+    assert_eq!(tally("1", "4", ""), "1002");
+    assert_eq!(
+        tally("1", "0", r#"<overlay number="1">5</overlay>"#),
+        "10001"
+    );
+}
+
+#[test]
+fn level_conversion_matches_the_vmix_fader() {
+    for (gain, level) in [
+        (100.0, 100.0),
+        (31.64063, 75.0),
+        (6.25, 50.0),
+        (0.390625, 25.0),
+        (0.01, 10.0),
+        (0.0, 0.0),
+    ] {
+        assert_eq!(gain_to_level(gain), level, "gain {gain}");
+    }
+}
+
+#[test]
+fn level_conversion_clamps_the_gain() {
+    for (gain, level) in [
+        (150.0, 100.0),
+        (100.01, 100.0),
+        (f64::INFINITY, 100.0),
+        (-5.0, 0.0),
+        (f64::NEG_INFINITY, 0.0),
+        (f64::NAN, 0.0),
+    ] {
+        assert_eq!(gain_to_level(gain), level, "gain {gain}");
+    }
+}
+
+/// A trimmed document shaped like a vMix 29.0.0.47 capture: the same element
+/// order, attribute order and trailing CRLF, with generic titles and keys.
+const CAPTURED_SHAPE: &str = concat!(
+    r#"<vmix><version>29.0.0.47</version><edition>Max</edition><preset>C:\Shows\show.vmix</preset><inputs>"#,
+    r#"<input key="00000000-0000-4000-8000-000000000001" number="1" type="NDI" title="Camera 1" shortTitle="Camera 1" state="Running" position="0" duration="0" loop="False" muted="False" volume="100" balance="0" solo="False" soloPFL="False" audiobusses="M" meterF1="0.0001592154" meterF2="0.0001657033" gainDb="0" selectedIndex="0">Camera 1</input>"#,
+    r#"<input key="00000000-0000-4000-8000-000000000002" number="2" type="NDI" title="Camera 2" shortTitle="Camera 2" state="Running" position="0" duration="0" loop="False" muted="True" volume="100" balance="0" solo="False" soloPFL="False" audiobusses="M" meterF1="0" meterF2="0" gainDb="0" selectedIndex="0">Camera 2</input>"#,
+    r#"<input key="00000000-0000-4000-8000-000000000003" number="3" type="Virtual" title="PTZ - Camera 1" shortTitle="Camera 1" state="Paused" position="0" duration="0" loop="False">PTZ - Camera 1</input>"#,
+    r#"<input key="00000000-0000-4000-8000-000000000004" number="4" type="Colour" title="Colour" shortTitle="Colour" state="Paused" position="0" duration="0" loop="False">Colour</input>"#,
+    r#"<input key="00000000-0000-4000-8000-000000000005" number="5" type="GT" title="title.gtzip" shortTitle="title.gtzip" state="Running" position="0" duration="0" loop="False" selectedIndex="0">title.gtzip<text index="0" name="Headline.Text">Headline</text><color index="0" name="Backdrop.Fill.Color">#173E5A</color></input>"#,
+    r#"</inputs><outputs><output type="fullscreen" number="1" source="Output" /><output type="fullscreen" number="2" source="Output" /><output type="output" number="1" source="Output" ndi="True" /><output type="output" number="2" source="Output" /></outputs>"#,
+    r#"<overlays><overlay number="1" /><overlay number="2">5</overlay><overlay number="3" /><overlay number="4" /></overlays>"#,
+    r#"<preview>2</preview><active>1</active><fadeToBlack>False</fadeToBlack>"#,
+    r#"<transitions><transition number="1" effect="Fade" duration="500" /><transition number="2" effect="Merge" duration="1000" /><transition number="3" effect="Wipe" duration="1000" /><transition number="4" effect="CubeZoom" duration="1000" /></transitions>"#,
+    r#"<recording>False</recording><external>False</external><streaming>False</streaming><playList>False</playList><multiCorder>False</multiCorder><fullscreen>False</fullscreen>"#,
+    r#"<audio><master volume="100" muted="False" meterF1="0.0002262056" meterF2="0.0002545964" headphonesVolume="100" /></audio>"#,
+    r#"<dynamic><input1></input1><input2></input2><input3></input3><input4></input4><value1></value1><value2></value2><value3></value3><value4></value4></dynamic></vmix>"#,
+    "\r\n",
+);
+
+#[test]
+fn the_captured_shape_parses_in_full() {
+    let state = State::parse(CAPTURED_SHAPE).unwrap();
+    assert_eq!(state.inputs.len(), 5);
+    assert_eq!((state.program, state.preview), (Some(1), Some(2)));
+    assert_eq!(state.tally().as_str(), "12001");
+    assert_eq!(state.overlay(2).and_then(|overlay| overlay.input), Some(5));
+    assert_eq!(state.inputs[4].fields.len(), 2);
+    assert_eq!(state.dynamic, Dynamic::default());
+}
+
+#[test]
+fn every_prefix_returns_without_panicking() {
+    const STEPS: usize = 64;
+    let mut errors = 0;
+    for step in 0..=STEPS {
+        let mut end = CAPTURED_SHAPE.len() * step / STEPS;
+        while !CAPTURED_SHAPE.is_char_boundary(end) {
+            end -= 1;
+        }
+        if State::parse(&CAPTURED_SHAPE[..end]).is_err() {
+            errors += 1;
+        }
+    }
+    // Only the whole document closes `<vmix>`; a prefix that stops inside
+    // the trailing CRLF would parse too, but no step lands there.
+    assert_eq!(errors, STEPS, "{errors} of {STEPS} prefixes failed");
+    assert!(State::parse(&CAPTURED_SHAPE[..0]).is_err());
+}
+
+#[test]
+fn entities_decode_in_titles_and_text() {
+    let state = State::parse(
+        r#"<vmix><inputs><input key="k" number="1" type="GT" title="Camera &amp; &quot;1&quot; &#x2713;" shortTitle="A&amp;B">t &amp; u<text index="0" name="Name&#46;Text">Caf&#xE9; &#x2713; &amp; &quot;q&quot;</text></input></inputs></vmix>"#,
+    )
+    .unwrap();
+    let input = &state.inputs[0];
+    assert_eq!(input.title, "Camera & \"1\" \u{2713}");
+    assert_eq!(input.short_title, "A&B");
+    assert_eq!(input.text, "t & u");
+    assert_eq!(input.fields[0].name, "Name.Text");
+    assert_eq!(input.fields[0].value, "Caf\u{e9} \u{2713} & \"q\"");
+}
+
+#[test]
+fn out_of_range_and_non_finite_numbers_read_as_absent_or_default() {
+    let state = State::parse(
+        r#"<vmix><active>4294967296</active><preview>-1</preview><inputs><input key="k" number="-3" type="NDI" position="-1" duration="18446744073709551616" selectedIndex="99999999999" muted="False" volume="NaN" balance="inf" meterF1="-inf" meterF2="1e999" gainDb="nan"><text index="-1" name="a">b</text></input></inputs><overlays><overlay number="1">4294967296</overlay></overlays><transitions><transition number="1" effect="Fade" duration="-500"/></transitions><audio><master volume="NaN" headphonesVolume="inf" meterF1="-1e999"/></audio></vmix>"#,
+    )
+    .unwrap();
+    assert_eq!((state.program, state.preview), (None, None));
+    let input = &state.inputs[0];
+    assert_eq!(input.number, 0);
+    assert_eq!((input.position, input.duration), (None, None));
+    assert_eq!(input.selected_index, None);
+    assert_eq!(input.fields[0].index, 0);
+    let audio = input.audio.as_ref().unwrap();
+    assert_eq!(
+        [
+            audio.volume,
+            audio.balance,
+            audio.meter_left,
+            audio.meter_right,
+            audio.gain_db
+        ],
+        [None; 5]
+    );
+    assert_eq!(audio.muted, Some(false));
+    assert_eq!(state.overlay(1).unwrap().input, None);
+    assert_eq!(
+        state.transition(TransitionButton::One).unwrap().duration,
+        None
+    );
+    let master = state.audio.master.unwrap();
+    assert_eq!(
+        [
+            master.volume,
+            master.headphones_volume,
+            master.meter_left,
+            master.meter_right
+        ],
+        [None; 4]
+    );
+    assert_eq!((master.level(), master.headphones_level()), (None, None));
+    assert!(state.tally().is_empty());
+}
+
+#[test]
+fn values_are_read_through_surrounding_whitespace() {
+    let state = State::parse(
+        "<vmix><version>\t29.0.0.47 \r\n</version><active> \t3\r\n</active><preview>\n2 </preview><fadeToBlack>\n true \n</fadeToBlack><recording> FALSE</recording><inputs><input key=\"k\" number=\" 3 \" type=\"NDI\" title=\" Camera 1 \" position=\" 1500\" loop=\"\ttrue\" muted=\" True \" volume=\" 6.25 \" audiobusses=\" MA \"> Camera 1 </input></inputs><overlays><overlay number=\"1\"> 3 </overlay></overlays></vmix>",
+    )
+    .unwrap();
+    assert_eq!(state.version, "29.0.0.47");
+    assert_eq!((state.program, state.preview), (Some(3), Some(2)));
+    assert_eq!(
+        (state.fade_to_black, state.recording),
+        (Some(true), Some(false))
+    );
+    let input = &state.inputs[0];
+    assert_eq!(input.number, 3);
+    assert_eq!(input.position, Some(Duration::from_millis(1500)));
+    assert_eq!(input.looping, Some(true));
+    // Strings are kept as written.
+    assert_eq!(input.title, " Camera 1 ");
+    assert_eq!(input.text, " Camera 1 ");
+    let audio = input.audio.as_ref().unwrap();
+    assert_eq!(audio.muted, Some(true));
+    assert_eq!(audio.volume, Some(6.25));
+    assert_eq!(audio.buses, [MixBus::Master, MixBus::Aux(AudioBus::A)]);
+    assert_eq!(state.overlay(1).unwrap().input, Some(3));
+}
+
+#[test]
+fn the_first_of_repeated_elements_wins() {
+    let state = State::parse(
+        r#"<vmix><active>1</active><preview>3</preview><active>2</active><version>29</version><version>30</version><inputs><input key="a" number="1"/></inputs><inputs><input key="b" number="2"/></inputs><audio><master volume="100"/></audio><audio><master volume="0"/></audio><dynamic><input1>first</input1><input1>second</input1></dynamic><dynamic><value1>later</value1></dynamic><fadeToBlack>True</fadeToBlack><fadeToBlack>False</fadeToBlack></vmix>"#,
+    )
+    .unwrap();
+    assert_eq!((state.program, state.preview), (Some(1), Some(3)));
+    assert_eq!(state.version, "29");
+    assert_eq!(state.inputs.len(), 1);
+    assert_eq!(state.inputs[0].key, "a");
+    assert_eq!(state.audio.master.unwrap().volume, Some(100.0));
+    assert_eq!(state.dynamic.inputs[0], "first");
+    assert_eq!(state.dynamic.values[0], "");
+    assert_eq!(state.fade_to_black, Some(true));
+}
+
+#[test]
+fn markup_where_a_value_belongs_never_fails_the_document() {
+    let state = State::parse(
+        r#"<vmix><active><b/></active><preview a="x">2<i>9</i></preview><edition><b>Max</b></edition><inputs><input key="k" number="1" type="GT">part<text index="0" name="a">v</text>two</input></inputs></vmix>"#,
+    )
+    .unwrap();
+    assert_eq!((state.program, state.preview), (None, Some(2)));
+    assert_eq!(state.edition, "");
+    assert_eq!(state.inputs[0].text, "parttwo");
+    assert_eq!(state.inputs[0].fields.len(), 1);
+}
+
+#[test]
+fn crlf_line_endings_parse_like_the_compact_document() {
+    let compact = State::parse(SAMPLE).unwrap();
+    let crlf = SAMPLE.replace("><", ">\r\n<") + "\r\n";
+    assert_eq!(State::parse(&crlf).unwrap(), compact);
+    let shape = CAPTURED_SHAPE.replace("><", ">\r\n<");
+    assert_eq!(
+        State::parse(&shape).unwrap(),
+        State::parse(CAPTURED_SHAPE).unwrap()
+    );
+}
+
+#[test]
+fn a_byte_order_mark_is_skipped() {
+    let with_bom = format!("\u{feff}{SAMPLE}");
+    assert_eq!(
+        State::parse(&with_bom).unwrap(),
+        State::parse(SAMPLE).unwrap()
+    );
+}
+
+fn buses_of(attribute: &str) -> Vec<MixBus> {
+    let state = State::parse(&format!(
+        r#"<vmix><inputs><input key="k" number="1" type="NDI" audiobusses="{attribute}"/></inputs></vmix>"#
+    ))
+    .unwrap();
+    state.inputs[0].audio.as_ref().unwrap().buses.clone()
+}
+
+#[test]
+fn audio_buses_are_read_from_a_comma_separated_list() {
+    let buses = buses_of("M,A,C");
+    assert_eq!(
+        buses,
+        [
+            MixBus::Master,
+            MixBus::Aux(AudioBus::A),
+            MixBus::Aux(AudioBus::C)
+        ]
+    );
+    let audio = InputAudio {
+        buses,
+        ..InputAudio::default()
+    };
+    assert!(audio.routed_to(MixBus::Master) && audio.routed_to(AudioBus::C));
+    assert!(!audio.routed_to(AudioBus::B));
+    assert!(buses_of(" , ").is_empty());
+}
+
+#[test]
+fn unknown_bus_letters_are_dropped() {
+    assert_eq!(
+        buses_of("A,X,7,g"),
+        [MixBus::Aux(AudioBus::A), MixBus::Aux(AudioBus::G)]
+    );
+}
+
+#[test]
+fn repeated_buses_keep_their_first_position() {
+    assert_eq!(
+        buses_of("B,M,B,M,A"),
+        [
+            MixBus::Aux(AudioBus::B),
+            MixBus::Master,
+            MixBus::Aux(AudioBus::A)
+        ]
+    );
+}
+
+/// Auxiliary buses in the shape of the vMix document format: the corpus has
+/// none, because the captured productions use only the master bus.
+const BUSES: &str = r#"<vmix><audio><master volume="100" muted="False" meterF1="0.1" meterF2="0.2" headphonesVolume="31.64063" /><busB volume="6.25" muted="True" meterF1="0.5" meterF2="0.25" solo="True" sendToMaster="False" /><busA volume="100" muted="False" meterF1="0" meterF2="0" solo="False" sendToMaster="True" /><busB volume="0" muted="False" /></audio></vmix>"#;
+
+#[test]
+fn parses_auxiliary_buses_in_document_order() {
+    let state = State::parse(BUSES).unwrap();
+    let audio = &state.audio;
+    assert_eq!(
+        audio.buses.iter().map(|bus| bus.bus).collect::<Vec<_>>(),
+        [AudioBus::B, AudioBus::A]
+    );
+    let b = audio.bus(AudioBus::B).unwrap();
+    assert_eq!(b.volume, Some(6.25));
+    assert_eq!(b.level(), Some(50.0));
+    assert_eq!(
+        (b.muted, b.solo, b.send_to_master),
+        (Some(true), Some(true), Some(false))
+    );
+    assert_eq!((b.meter_left, b.meter_right), (Some(0.5), Some(0.25)));
+    let a = audio.bus(AudioBus::A).unwrap();
+    assert_eq!(a.level(), Some(100.0));
+    assert_eq!(
+        (a.muted, a.solo, a.send_to_master),
+        (Some(false), Some(false), Some(true))
+    );
+    assert_eq!(audio.bus(AudioBus::C), None);
+    // The master is still read alongside the buses.
+    let master = audio.master.unwrap();
+    assert_eq!(master.headphones_level(), Some(75.0));
+    assert_eq!(
+        (master.meter_left, master.meter_right),
+        (Some(0.1), Some(0.2))
+    );
+}
+
+#[test]
+fn unreadable_bus_values_read_as_none() {
+    let state = State::parse(
+        r#"<vmix><audio><busG volume="loud" muted="maybe" meterF1="NaN" solo="" sendToMaster=" TRUE "/></audio></vmix>"#,
+    )
+    .unwrap();
+    let g = state.audio.bus(AudioBus::G).unwrap();
+    assert_eq!([g.volume, g.meter_left, g.meter_right], [None; 3]);
+    assert_eq!(g.level(), None);
+    assert_eq!(
+        (g.muted, g.solo, g.send_to_master),
+        (None, None, Some(true))
+    );
+}
+
+#[test]
+fn parses_image_title_fields() {
+    let state = State::parse(
+        r#"<vmix><inputs><input key="k" number="1" type="GT"><text index="0" name="Name.Text">Ann</text><image index="0" name="Logo.Source"> C:\logo.png </image><image index="1" name="Photo.Source"></image></input></inputs></vmix>"#,
+    )
+    .unwrap();
+    let fields: Vec<_> = state.inputs[0]
+        .fields
+        .iter()
+        .map(|field| {
+            (
+                field.kind,
+                field.index,
+                field.name.as_str(),
+                field.value.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            (TitleFieldKind::Text, 0, "Name.Text", "Ann"),
+            (TitleFieldKind::Image, 0, "Logo.Source", r" C:\logo.png "),
+            (TitleFieldKind::Image, 1, "Photo.Source", ""),
+        ]
+    );
+}
+
+#[test]
+fn parses_the_other_mixes() {
+    let state = State::parse(
+        r#"<vmix><active>1</active><preview>2</preview><mix number="2"><active>3</active><preview>0</preview></mix><mix number="3"><active> 4 </active><preview>1</preview><active>5</active></mix><mix><preview>x</preview></mix></vmix>"#,
+    )
+    .unwrap();
+    assert_eq!((state.program, state.preview), (Some(1), Some(2)));
+    assert_eq!(
+        state.mixes,
+        [
+            Mix {
+                number: 2,
+                program: Some(3),
+                preview: None
+            },
+            Mix {
+                number: 3,
+                program: Some(4),
+                preview: Some(1)
+            },
+            Mix {
+                number: 0,
+                program: None,
+                preview: None
+            },
+        ]
+    );
+    assert_eq!(state.mix(3).and_then(|mix| mix.program), Some(4));
+    assert_eq!(state.mix(4), None);
+}
+
+#[test]
+fn input_states_read_through_whitespace_and_case() {
+    for (text, expected) in [
+        ("Running", InputState::Running),
+        ("running", InputState::Running),
+        (" Paused", InputState::Paused),
+        ("PAUSED\t", InputState::Paused),
+        ("Completed", InputState::Other("Completed".into())),
+        (" Stopped ", InputState::Other("Stopped".into())),
+        ("", InputState::Unknown),
+        ("  ", InputState::Unknown),
+    ] {
+        assert_eq!(InputState::from(text.to_owned()), expected, "{text:?}");
+    }
+    let state = State::parse(
+        r#"<vmix><inputs><input key="a" number="1" state="Completed"/><input key="b" number="2"/><input key="c" number="3" state=" running "/></inputs></vmix>"#,
+    )
+    .unwrap();
+    let states: Vec<_> = state
+        .inputs
+        .iter()
+        .map(|input| input.state.clone())
+        .collect();
+    assert_eq!(
+        states,
+        [
+            InputState::Other("Completed".into()),
+            InputState::Unknown,
+            InputState::Running
+        ]
+    );
+}
+
+#[test]
+fn any_audio_attribute_gives_an_input_audio_even_unreadable() {
+    let audio_of = |attributes: &str| {
+        State::parse(&format!(
+            r#"<vmix><inputs><input key="k" number="1" {attributes}/></inputs></vmix>"#
+        ))
+        .unwrap()
+        .inputs[0]
+            .audio
+            .clone()
+    };
+    assert_eq!(
+        audio_of(r#"muted="x" volume="NaN""#),
+        Some(InputAudio::default())
+    );
+    for attribute in [
+        "muted",
+        "volume",
+        "balance",
+        "solo",
+        "soloPFL",
+        "audiobusses",
+        "meterF1",
+        "meterF2",
+        "gainDb",
+    ] {
+        assert!(
+            audio_of(&format!(r#"{attribute}="""#)).is_some(),
+            "{attribute}"
+        );
+    }
+    assert_eq!(audio_of(r#"type="Colour" loop="True""#), None);
+}
+
+#[test]
+fn identifiers_are_trimmed_and_free_text_is_kept() {
+    let state = State::parse(
+        r#"<vmix><version> 29 </version><edition>
+Max
+</edition><preset>  </preset><inputs><input key=" k1 " number="1" type=" gt " title=" T " shortTitle=" S " state=" Paused ">  text  <text index=" 0 " name=" Headline.Text "> Hello </text></input></inputs><transitions><transition number="1" effect=" Fade " duration=" 500 "/></transitions><outputs><output type=" output " number=" 1 " source=" Preview " ndi=" true "/></outputs><dynamic><input1> k1 </input1><value1> a  b </value1><value2>   </value2></dynamic></vmix>"#,
+    )
+    .unwrap();
+    assert_eq!(
+        (state.version.as_str(), state.edition.as_str()),
+        ("29", "Max")
+    );
+    assert_eq!(state.preset, None);
+    let input = &state.inputs[0];
+    assert_eq!(input.key, "k1");
+    assert_eq!(input.input_type, "gt");
+    assert_eq!(input.kind(), InputKind::Gt);
+    assert_eq!(input.state, InputState::Paused);
+    assert_eq!(
+        (input.title.as_str(), input.short_title.as_str()),
+        (" T ", " S ")
+    );
+    assert_eq!(input.text, "  text  ");
+    assert_eq!(input.fields[0].name, "Headline.Text");
+    assert_eq!(input.fields[0].value, " Hello ");
+    let transition = state.transition(TransitionButton::One).unwrap();
+    assert_eq!(transition.effect, "Fade");
+    assert_eq!(transition.duration, Some(Duration::from_millis(500)));
+    let output = &state.outputs[0];
+    assert_eq!(
+        (
+            output.output_type.as_str(),
+            output.source.as_str(),
+            output.ndi
+        ),
+        ("output", "Preview", Some(true))
+    );
+    assert_eq!(state.dynamic.inputs[0], " k1 ");
+    assert_eq!(state.dynamic.values[0], " a  b ");
+    // Element text that is only whitespace is dropped by the XML reader.
+    assert_eq!(state.dynamic.values[1], "");
+}
+
+#[test]
+fn markup_inside_a_value_reads_as_the_direct_text() {
+    let state = State::parse(
+        r#"<vmix><inputs><input key="k" number="1" type="GT"><text index="0" name="a">x<b>ignored</b>y</text><color index="0" name="c"><i/></color></input></inputs><overlays><overlay number="1">1<b>9</b></overlay></overlays><dynamic><value1>a<b/>c</value1><input1><b>k</b></input1></dynamic><version>2<b/>9</version></vmix>"#,
+    )
+    .unwrap();
+    let fields = &state.inputs[0].fields;
+    assert_eq!(
+        (fields[0].value.as_str(), fields[1].value.as_str()),
+        ("xy", "")
+    );
+    assert_eq!(state.overlay(1).unwrap().input, Some(1));
+    assert_eq!(state.dynamic.values[0], "ac");
+    assert_eq!(state.dynamic.inputs[0], "");
+    assert_eq!(state.version, "29");
+}
+
+#[test]
+fn master_is_copy() {
+    let state = State::parse(SAMPLE).unwrap();
+    let master: Master = state.audio.master.unwrap();
+    let copy = master;
+    assert_eq!(copy, master);
+}
+
+/// A document with every value the model reads as an `Option` set to
+/// `value`: the top-level flags, an input's playback and audio, a
+/// transition's duration, an output's NDI flag, the master and bus A.
+fn every_reported_value(value: &str) -> State {
+    State::parse(&format!(
+        r#"<vmix><inputs><input key="k" number="1" type="NDI" position="{value}" duration="{value}" loop="{value}" muted="{value}" volume="{value}" balance="{value}" solo="{value}" soloPFL="{value}" meterF1="{value}" meterF2="{value}" gainDb="{value}">Cam</input></inputs><transitions><transition number="1" effect="Fade" duration="{value}"/></transitions><outputs><output type="output" number="1" source="Output" ndi="{value}"/></outputs><fadeToBlack>{value}</fadeToBlack><recording>{value}</recording><streaming>{value}</streaming><external>{value}</external><playList>{value}</playList><multiCorder>{value}</multiCorder><fullscreen>{value}</fullscreen><audio><master volume="{value}" muted="{value}" meterF1="{value}" meterF2="{value}" headphonesVolume="{value}"/><busA volume="{value}" muted="{value}" meterF1="{value}" meterF2="{value}" solo="{value}" sendToMaster="{value}"/></audio></vmix>"#
+    ))
+    .unwrap()
+}
+
+/// The flags of `state`, in a fixed order: the seven top-level flags, then
+/// the input's loop, muted, solo and soloPFL, the output's NDI flag, the
+/// master's mute, and bus A's mute, solo and send to master.
+fn flags_of(state: &State) -> Vec<Option<bool>> {
+    let input = &state.inputs[0];
+    let audio = input.audio.as_ref().unwrap();
+    let master = state.audio.master.unwrap();
+    let bus = state.audio.bus(AudioBus::A).unwrap();
+    vec![
+        state.fade_to_black,
+        state.recording,
+        state.streaming,
+        state.external,
+        state.playlist,
+        state.multi_corder,
+        state.fullscreen,
+        input.looping,
+        audio.muted,
+        audio.solo,
+        audio.solo_pfl,
+        state.outputs[0].ndi,
+        master.muted,
+        bus.muted,
+        bus.solo,
+        bus.send_to_master,
+    ]
+}
+
+/// The gains, meters and other reals of `state`, then each level helper.
+fn reals_of(state: &State) -> Vec<Option<f64>> {
+    let audio = state.inputs[0].audio.as_ref().unwrap();
+    let master = state.audio.master.unwrap();
+    let bus = state.audio.bus(AudioBus::A).unwrap();
+    vec![
+        audio.volume,
+        audio.balance,
+        audio.meter_left,
+        audio.meter_right,
+        audio.gain_db,
+        audio.level(),
+        master.volume,
+        master.headphones_volume,
+        master.meter_left,
+        master.meter_right,
+        master.level(),
+        master.headphones_level(),
+        bus.volume,
+        bus.meter_left,
+        bus.meter_right,
+        bus.level(),
+    ]
+}
+
+/// The input's position and duration, then the transition's duration.
+fn durations_of(state: &State) -> Vec<Option<Duration>> {
+    let input = &state.inputs[0];
+    vec![
+        input.position,
+        input.duration,
+        state.transition(TransitionButton::One).unwrap().duration,
+    ]
+}
+
+#[test]
+fn absent_flags_levels_and_durations_read_as_none() {
+    let state = State::parse(
+        r#"<vmix><inputs><input key="k" number="1" type="NDI" audiobusses="M">Cam</input></inputs><transitions><transition number="1" effect="Fade"/></transitions><outputs><output type="output" number="1" source="Output"/></outputs><audio><master/><busA/></audio></vmix>"#,
+    )
+    .unwrap();
+    // `audiobusses` alone gives the input its audio; every other value is
+    // absent.
+    let audio = state.inputs[0].audio.as_ref().unwrap();
+    assert_eq!(audio.buses, [MixBus::Master]);
+    assert_eq!(flags_of(&state), [None; 16]);
+    assert_eq!(reals_of(&state), [None; 16]);
+    assert_eq!(durations_of(&state), [None; 3]);
+    // The identity fields keep their values.
+    assert_eq!(state.inputs[0].number, 1);
+    assert_eq!(state.transitions[0].effect, "Fade");
+    assert_eq!(state.outputs[0].source, "Output");
+}
+
+#[test]
+fn unreadable_values_read_as_none() {
+    for value in ["maybe", "NaN", "inf", "-inf", "12abc", "", " "] {
+        let state = every_reported_value(value);
+        assert_eq!(flags_of(&state), [None; 16], "{value:?}");
+        assert_eq!(reals_of(&state), [None; 16], "{value:?}");
+        assert_eq!(durations_of(&state), [None; 3], "{value:?}");
+        // One odd value costs only itself.
+        assert_eq!(state.inputs[0].key, "k", "{value:?}");
+        assert_eq!(state.inputs[0].text, "Cam", "{value:?}");
+    }
+}
+
+#[test]
+fn present_values_read_as_some() {
+    let state = every_reported_value("True");
+    assert_eq!(flags_of(&state), [Some(true); 16]);
+    let state = every_reported_value(" false ");
+    assert_eq!(flags_of(&state), [Some(false); 16]);
+
+    let state = every_reported_value("6.25");
+    let reals = reals_of(&state);
+    // The gains, meters and balance read as written; each level helper is
+    // the fader position of a 6.25 gain.
+    for (index, expected) in [
+        6.25, 6.25, 6.25, 6.25, 6.25, 50.0, 6.25, 6.25, 6.25, 6.25, 50.0, 50.0, 6.25, 6.25, 6.25,
+        50.0,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(reals[index], Some(expected), "real {index}");
+    }
+
+    let state = every_reported_value("0");
+    assert_eq!(reals_of(&state), [Some(0.0); 16]);
+    assert_eq!(durations_of(&state), [Some(Duration::ZERO); 3]);
+    let state = every_reported_value("1500");
+    assert_eq!(durations_of(&state), [Some(Duration::from_millis(1500)); 3]);
+}
+
+#[test]
+fn level_is_none_without_a_gain() {
+    assert_eq!(InputAudio::default().level(), None);
+    let master = Master::default();
+    assert_eq!((master.level(), master.headphones_level()), (None, None));
+    assert_eq!(Bus::new(AudioBus::A).level(), None);
+
+    let audio = InputAudio {
+        volume: Some(6.25),
+        ..InputAudio::default()
+    };
+    assert_eq!(audio.level(), Some(50.0));
+    let master = Master {
+        headphones_volume: Some(31.64063),
+        ..Master::default()
+    };
+    assert_eq!(
+        (master.level(), master.headphones_level()),
+        (None, Some(75.0))
+    );
+    let mut bus = Bus::new(AudioBus::A);
+    // The helpers keep the clamping of `gain_to_level`.
+    bus.volume = Some(150.0);
+    assert_eq!(bus.level(), Some(100.0));
+}
+
+#[test]
+fn input_states_spell_as_vmix_does() {
+    for (state, spelled) in [
+        (InputState::Running, Some("Running")),
+        (InputState::Paused, Some("Paused")),
+        (InputState::Other("Completed".into()), Some("Completed")),
+        (InputState::Unknown, None),
+    ] {
+        assert_eq!(state.as_str(), spelled, "{state:?}");
+    }
+    // A state read from the document spells the way vMix does, whatever
+    // case it was written in.
+    assert_eq!(
+        InputState::from(" running ".to_owned()).as_str(),
+        Some("Running")
+    );
+}
+
+#[test]
+fn constructors_start_with_every_value_absent() {
+    let bus = Bus::new(AudioBus::C);
+    assert_eq!(bus.bus, AudioBus::C);
+    assert_eq!([bus.muted, bus.solo, bus.send_to_master], [None; 3]);
+    assert_eq!([bus.volume, bus.meter_left, bus.meter_right], [None; 3]);
+    let field = TitleField::new(TitleFieldKind::Image);
+    assert_eq!(
+        (
+            field.kind,
+            field.index,
+            field.name.as_str(),
+            field.value.as_str()
+        ),
+        (TitleFieldKind::Image, 0, "", "")
+    );
+    assert_eq!(Master::default().muted, None);
+    assert_eq!(Output::default().ndi, None);
+    assert_eq!(Transition::default().duration, None);
+    let input = Input::default();
+    assert_eq!(
+        (input.position, input.duration, input.looping, input.audio),
+        (None, None, None, None)
+    );
+    assert_eq!(State::default().recording, None);
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn absent_values_serialize_as_null() {
+    let state = State::parse(
+        r#"<vmix><inputs><input key="k" number="1" type="NDI" audiobusses="M">Cam</input></inputs><transitions><transition number="1" effect="Fade"/></transitions><outputs><output type="output" number="1" source="Output"/></outputs><audio><master/><busA/></audio></vmix>"#,
+    )
+    .unwrap();
+    let json = serde_json::to_value(&state).unwrap();
+    let null = serde_json::Value::Null;
+    for key in [
+        "fadeToBlack",
+        "recording",
+        "streaming",
+        "external",
+        "playlist",
+        "multiCorder",
+        "fullscreen",
+    ] {
+        assert_eq!(json[key], null, "{key}");
+    }
+    let input = &json["inputs"][0];
+    for key in ["position", "duration", "looping"] {
+        assert_eq!(input.get(key), Some(&null), "{key}");
+    }
+    for key in [
+        "muted",
+        "volume",
+        "balance",
+        "solo",
+        "soloPfl",
+        "meterLeft",
+        "meterRight",
+        "gainDb",
+    ] {
+        assert_eq!(input["audio"].get(key), Some(&null), "{key}");
+    }
+    assert_eq!(json["transitions"][0].get("duration"), Some(&null));
+    assert_eq!(json["outputs"][0].get("ndi"), Some(&null));
+    for key in [
+        "volume",
+        "muted",
+        "headphonesVolume",
+        "meterLeft",
+        "meterRight",
+    ] {
+        assert_eq!(json["audio"]["master"].get(key), Some(&null), "{key}");
+    }
+    for key in [
+        "volume",
+        "muted",
+        "meterLeft",
+        "meterRight",
+        "solo",
+        "sendToMaster",
+    ] {
+        assert_eq!(json["audio"]["buses"][0].get(key), Some(&null), "{key}");
+    }
+    let back: State = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(back, state);
+
+    // A missing key reads as `None`, as it does for every `Option`.
+    let mut trimmed = json;
+    for key in ["position", "duration", "looping"] {
+        trimmed["inputs"][0].as_object_mut().unwrap().remove(key);
+    }
+    trimmed["transitions"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("duration");
+    let back: State = serde_json::from_value(trimmed).unwrap();
+    assert_eq!(back, state);
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn serde_field_names_are_camel_case() {
+    let mut state = State::parse(SAMPLE).unwrap();
+    state.audio.buses = State::parse(BUSES).unwrap().audio.buses;
+    state.mixes = vec![Mix {
+        number: 2,
+        program: Some(1),
+        preview: None,
+    }];
+    let json = serde_json::to_value(&state).unwrap();
+    let keys = |value: &serde_json::Value| {
+        let mut keys: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        keys
+    };
+    assert_eq!(
+        keys(&json),
+        [
+            "audio",
+            "dynamic",
+            "edition",
+            "external",
+            "fadeToBlack",
+            "fullscreen",
+            "inputs",
+            "mixes",
+            "multiCorder",
+            "outputs",
+            "overlays",
+            "playlist",
+            "preset",
+            "preview",
+            "program",
+            "recording",
+            "streaming",
+            "transitions",
+            "version"
+        ]
+    );
+    assert_eq!(
+        keys(&json["inputs"][0]),
+        [
+            "audio",
+            "duration",
+            "fields",
+            "inputType",
+            "key",
+            "looping",
+            "number",
+            "position",
+            "selectedIndex",
+            "shortTitle",
+            "state",
+            "text",
+            "title"
+        ]
+    );
+    assert_eq!(
+        keys(&json["inputs"][0]["audio"]),
+        [
+            "balance",
+            "buses",
+            "gainDb",
+            "meterLeft",
+            "meterRight",
+            "muted",
+            "solo",
+            "soloPfl",
+            "volume"
+        ]
+    );
+    assert_eq!(
+        keys(&json["audio"]["master"]),
+        [
+            "headphonesVolume",
+            "meterLeft",
+            "meterRight",
+            "muted",
+            "volume"
+        ]
+    );
+    assert_eq!(
+        keys(&json["audio"]["buses"][0]),
+        [
+            "bus",
+            "meterLeft",
+            "meterRight",
+            "muted",
+            "sendToMaster",
+            "solo",
+            "volume"
+        ]
+    );
+    assert_eq!(json["audio"]["buses"][0]["bus"], "B");
+    assert_eq!(
+        keys(&json["outputs"][0]),
+        ["ndi", "number", "outputType", "source"]
+    );
+    assert_eq!(keys(&json["mixes"][0]), ["number", "preview", "program"]);
+    assert_eq!(json["inputs"][2]["fields"][1]["kind"], "color");
+    assert_eq!(json["inputs"][0]["state"], "running");
+    assert_eq!(json["inputs"][1]["position"], 1500);
+    assert_eq!(json["transitions"][1]["duration"], 1000);
+    assert_eq!(json["recording"], true);
+    let back: State = serde_json::from_value(json).unwrap();
+    assert_eq!(back, state);
+}

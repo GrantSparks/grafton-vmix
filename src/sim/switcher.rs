@@ -1,0 +1,1204 @@
+//! The simulated switcher: its state, the actions that change it, the pushes
+//! they produce and the tally it reports.
+
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    sync::Arc,
+    time::Duration,
+};
+
+use tokio::sync::{Notify, broadcast, oneshot};
+
+use super::{
+    clock::{PendingEffect, Step},
+    fade::VolumeFade,
+    faults::FaultTable,
+    observation::{Observation, ObservationDelay, Push, Snapshot},
+    operator::{Schedule, ScheduledOperatorAction},
+    records::{
+        AppliedEffect, ConnectionId, EffectKind, EffectOrigin, Exchange, GtStingerPhase, Sequence,
+    },
+    timing::Variants,
+    xml::{self, OVERLAY_CHANNELS, attr},
+};
+
+/// How many pushes a connection may fall behind before it misses some.
+const PUSH_CAPACITY: usize = 1024;
+
+/// The overlay channel a configured GT stinger plays its source on: channel 9
+/// in `media-title-stinger-20261123`, `media-title-stinger-repeat-20261123`
+/// and `media-stinger-target-20261123`.
+const GT_STINGER_OVERLAY: u32 = 9;
+
+/// The fewest inputs vMix lists: removing an input from a project with two
+/// adds a Blank placeholder, as `capture-gap.json` in
+/// `disposable-catalog-20261123` records.
+const MINIMUM_INPUTS: u32 = 2;
+
+/// TALLY pushes before the ACTS events of `OverlayInputAllOff`: sixteen in
+/// `events-20261123`, as many as there are overlay channels.
+const ALL_OVERLAYS_OFF_TALLY_PUSHES: usize = 16;
+
+/// Receives every transcript row as it is recorded.
+pub(super) type ExchangeHook = Arc<dyn Fn(&Exchange) + Send + Sync>;
+
+/// The handles through which the switcher reaches tasks outside its lock.
+#[derive(Clone)]
+pub(super) struct Signals {
+    /// Unsolicited lines for subscribed connections.
+    pub(super) pushes: broadcast::Sender<Push>,
+    /// Wakes the real-time clock task after a change to its deadlines.
+    pub(super) clock: Arc<Notify>,
+    /// Wakes the `wait_for_*` helpers after a change they may wait for.
+    pub(super) changed: Arc<Notify>,
+}
+
+/// Everything the simulator knows, behind the server's lock.
+pub(super) struct State {
+    // The switcher.
+    /// The state document, edited in place. It ends in CRLF, as vMix sends
+    /// it.
+    pub(super) xml: String,
+    /// Documents saved with `SavePreset`, by path.
+    presets: BTreeMap<String, String>,
+    /// The last number used in a generated input key.
+    next_input_id: u64,
+    /// GT sources configured with `SetStingerGTInput<slot>`, by slot.
+    pub(super) stinger_gt_inputs: BTreeMap<u32, u32>,
+    /// The configured GT stinger that is running.
+    pub(super) gt_stinger: Option<GtStinger>,
+    /// The `SetVolumeFade`s moving a fader, by input.
+    pub(super) volume_fades: BTreeMap<u32, VolumeFade>,
+    /// The volume fades begun so far, which numbers them.
+    pub(super) volume_fade_count: u64,
+    /// Counts Program takes; a queued take of an older generation is
+    /// superseded and does nothing.
+    cut_generation: u64,
+    /// The input a running transition is taking to Program.
+    transitioning: Option<u32>,
+    /// The capture variants in force.
+    pub(super) variants: Variants,
+
+    // The clock.
+    /// Time since the epoch on the simulator's clock.
+    pub(super) time: Duration,
+    /// Effects waiting for the clock, in due order.
+    pub(super) pending: VecDeque<PendingEffect>,
+    /// Operator actions not yet performed, in offset then scheduling order.
+    pub(super) scheduled: Vec<ScheduledOperatorAction>,
+    /// The last number used in a [`ScheduleId`](super::ScheduleId).
+    pub(super) next_schedule: u64,
+
+    // Observation.
+    /// When clients observe applied effects.
+    pub(super) observation_delay: ObservationDelay,
+    /// Held effects, oldest first.
+    pub(super) held: VecDeque<Observation>,
+    /// The switcher as clients observe it while effects are held.
+    pub(super) observed: Option<Snapshot>,
+    /// Receipt sequence of the latest acknowledged FUNCTION command.
+    pub(super) acknowledged_function: Option<Sequence>,
+
+    // Records.
+    /// The last number in the sequence transcript rows and effects share.
+    pub(super) sequence: Sequence,
+    /// Every applied effect, in order.
+    pub(super) applied: Vec<AppliedEffect>,
+    /// Every received command line, without its line ending.
+    pub(super) commands: Vec<String>,
+    /// Every byte received and sent, while recording.
+    pub(super) transcript: Vec<Exchange>,
+    /// Whether transcript rows are kept.
+    pub(super) record_transcript: bool,
+    /// Receives every transcript row, kept or not.
+    pub(super) on_exchange: Option<ExchangeHook>,
+    /// Connections that are open, in accept order.
+    pub(super) connections: BTreeSet<ConnectionId>,
+    /// Open connections subscribed to `TALLY` or `ACTS` pushes, which can
+    /// observe the pushes of a change.
+    pub(super) subscribed: BTreeSet<ConnectionId>,
+    /// Requested behaviour the captures do not characterise.
+    pub(super) uncharacterised_requests: BTreeSet<String>,
+
+    // Test controls.
+    /// The faults in force.
+    pub(super) faults: FaultTable,
+    /// Withholds the next FUNCTION, its effects and its reply, until it
+    /// resolves.
+    pub(super) function_hold: Option<oneshot::Receiver<()>>,
+    /// Withholds only the reply to the next FUNCTION until it resolves.
+    pub(super) function_reply_hold: Option<oneshot::Receiver<()>>,
+    /// Withholds the next `XML` reply until it resolves.
+    pub(super) xml_hold: Option<oneshot::Receiver<()>>,
+
+    /// Handles to the tasks outside the lock.
+    pub(super) signals: Signals,
+}
+
+/// A change to the switcher, applied when the clock reaches it.
+pub(super) enum Action {
+    /// Select `input` on Preview.
+    Preview { input: u32 },
+    /// Stage `input` on Preview with a TALLY push that already shows the take starting.
+    TransitionPreview { input: u32 },
+    /// Cut `input` to Program, unless a later take superseded `generation`.
+    Cut { input: u32, generation: u64 },
+    /// Mark `input` as transitioning to Program.
+    TransitionStarted { input: u32 },
+    /// Complete a transition: `input` to Program and `original` to Preview,
+    /// unless a later take superseded `generation`.
+    Transition {
+        input: u32,
+        original: u32,
+        generation: u64,
+    },
+    /// Put `input` on overlay `channel`, or clear it with `None`, after
+    /// `tally_pushes` TALLY pushes.
+    Overlay {
+        channel: u32,
+        input: Option<u32>,
+        tally_pushes: u8,
+    },
+    /// Set `input`'s fader to `level`, 0 to 100.
+    Volume {
+        input: u32,
+        level: f64,
+        event: AudioEvent,
+    },
+    /// Mute or unmute `input`.
+    Mute {
+        input: u32,
+        muted: bool,
+        event: AudioEvent,
+    },
+    /// Solo `input`, or stop soloing it.
+    Solo {
+        input: u32,
+        on: bool,
+        event: AudioEvent,
+    },
+    /// Turn `input`'s solo PFL on or off, whichever it is not.
+    SoloPfl { input: u32 },
+    /// Set one of the master bus's levels.
+    MasterLevel { which: MasterLevel, level: f64 },
+    /// Mute or unmute the master bus.
+    MasterMute { muted: bool },
+    /// Send the ACTS event `event`, without its line ending, and change
+    /// nothing.
+    Event(String),
+    /// Publish the fader level of `input` that volume fade `fade` has
+    /// reached, and queue the next publish until the fade ends.
+    VolumeFadePublish { input: u32, fade: u64 },
+    /// Turn Fade to Black on or off.
+    ToggleBlack,
+    /// Retitle `input`.
+    Rename { input: u32, title: String },
+    /// Set the text field `name` of `input`.
+    Text {
+        input: u32,
+        name: String,
+        value: String,
+    },
+    /// Configure `input` as the GT source of stinger `slot`.
+    StingerGtInput { slot: u32, input: u32 },
+    /// One phase of a configured GT stinger whose source is `source`, after
+    /// `tally_pushes` TALLY pushes.
+    GtStinger {
+        source: u32,
+        phase: GtStingerPhase,
+        tally_pushes: u8,
+    },
+    /// Remove `input`.
+    Remove { input: u32 },
+    /// Add a Colour input.
+    AddColour,
+    /// Save the document as preset `path`.
+    SavePreset { path: String },
+    /// Reopen preset `path`.
+    OpenPreset { path: String },
+    /// Clear every overlay channel.
+    ClearOverlays,
+    /// Streaming reports that it stopped.
+    StreamingStopped,
+}
+
+/// A level of the master audio bus.
+#[derive(Clone, Copy)]
+pub(super) enum MasterLevel {
+    /// The master volume, set by `SetMasterVolume`.
+    Volume,
+    /// The headphones volume, set by `SetHeadphonesVolume`.
+    Headphones,
+}
+
+impl MasterLevel {
+    /// The attribute of `<master>` that records it.
+    fn attribute(self) -> &'static str {
+        match self {
+            Self::Volume => "volume",
+            Self::Headphones => "headphonesVolume",
+        }
+    }
+
+    /// The name of the ACTS event that reports it.
+    fn event(self) -> &'static str {
+        match self {
+            Self::Volume => "MasterVolume",
+            Self::Headphones => "MasterHeadphones",
+        }
+    }
+}
+
+/// The ACTS event an audio change sends.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AudioEvent {
+    /// The event the FUNCTION requesting the change sends, when the change
+    /// changes something (the audio scenarios of `gaps-20261206`).
+    Sent,
+    /// None: the FUNCTION sent its event before the change applied
+    /// (`SoloAllOff`).
+    Preceded,
+    /// Unknown: an operator's change, which no capture observed.
+    Uncaptured,
+}
+
+/// The configured GT stinger that is running.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct GtStinger {
+    /// The GT input it plays.
+    source: u32,
+    /// Whether the source has joined the Program tally.
+    on_air: bool,
+}
+
+/// Program and Preview, as the document names them.
+#[derive(Clone, Copy)]
+struct Buses {
+    program: Option<u32>,
+    preview: Option<u32>,
+}
+
+impl Buses {
+    /// The buses `xml` records.
+    fn of(xml: &str) -> Self {
+        Self {
+            program: xml::program(xml),
+            preview: xml::preview(xml),
+        }
+    }
+}
+
+/// The lines an applied action pushes to subscribers, in order.
+struct Pushes {
+    /// TALLY pushes before the events.
+    tally_before: usize,
+    /// ACTS events, without line endings.
+    events: Vec<String>,
+    /// Whether one TALLY push follows the events.
+    tally_after: bool,
+}
+
+impl Pushes {
+    /// `events` followed by one TALLY push: what most changes send.
+    fn events(events: impl IntoIterator<Item = String>) -> Self {
+        Self {
+            tally_before: 0,
+            events: events.into_iter().collect(),
+            tally_after: true,
+        }
+    }
+
+    /// `events` alone: what audio changes send.
+    fn acts(events: impl IntoIterator<Item = String>) -> Self {
+        Self {
+            tally_after: false,
+            ..Self::events(events)
+        }
+    }
+
+    /// No pushes at all.
+    fn none() -> Self {
+        Self {
+            tally_before: 0,
+            events: Vec::new(),
+            tally_after: false,
+        }
+    }
+
+    /// The lines, each ending in CRLF, with `tally` as the TALLY digits.
+    fn lines(self, tally: &str) -> Vec<String> {
+        let push = format!("TALLY OK {tally}\r\n");
+        let mut lines = vec![push.clone(); self.tally_before];
+        lines.extend(self.events.into_iter().map(|event| format!("{event}\r\n")));
+        if self.tally_after {
+            lines.push(push);
+        }
+        lines
+    }
+}
+
+/// The share of full gain that a fader at `level`, 0 to 100, passes: the
+/// fourth power of `level / 100`. vMix raises the single-precision share to
+/// the power in double precision and keeps the result in single: that
+/// reproduces 44 of the 53 levels the fades of `volume-fades-20261206`
+/// published on their way, where a single-precision power reproduces 37.
+/// Level 50 passes 0.0625 (`volume` in `gaps-20261206`).
+pub(super) fn fraction(level: f64) -> f32 {
+    let share = level as f32 / 100.0;
+    f64::from(share).powi(4) as f32
+}
+
+/// Whether setting master level `which` to fader `level` changes the
+/// document `xml`.
+pub(super) fn changes_master_level(xml: &str, which: MasterLevel, level: f64) -> bool {
+    xml::master_attr(xml, which.attribute()).is_some_and(|gain| gain != gain_text(fraction(level)))
+}
+
+/// The ACTS event that reports master level `which` at fader `level`.
+pub(super) fn master_level_event(which: MasterLevel, level: f64) -> String {
+    format!("ACTS OK {} {}", which.event(), gain_event(fraction(level)))
+}
+
+/// The gain the document writes for the share `fraction`: a percentage,
+/// rounded to single precision. Level 50 is 6.25
+/// (`drive-20261123-corrected`).
+fn gain_text(fraction: f32) -> String {
+    g7((f64::from(fraction) * 100.0) as f32)
+}
+
+/// The share `fraction` as an ACTS volume event writes it: level 50 is
+/// `ACTS OK InputVolume 1 0.0625` (`volume` in `gaps-20261206`).
+fn gain_event(fraction: f32) -> String {
+    g7(fraction)
+}
+
+/// `value` as vMix writes a single-precision number, with .NET's `G7`
+/// format: seven significant digits without trailing zeros, in scientific
+/// notation when the exponent is below -4 or above 6. The captures show
+/// 6.25, 48.22529 and 11.57889 in documents, and 0.0625, 0.4822529,
+/// 0.1157889 and 1 in events.
+fn g7(value: f32) -> String {
+    if value == 0.0 {
+        return "0".to_owned();
+    }
+    // Seven significant digits of the exact value, as `d.dddddde<exp>`.
+    let scientific = format!("{:.6e}", f64::from(value));
+    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
+    let exponent: i32 = exponent.parse().unwrap_or(0);
+    let sign = if mantissa.starts_with('-') { "-" } else { "" };
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let digits = digits.trim_end_matches('0');
+    if !(-4..=6).contains(&exponent) {
+        let (first, rest) = digits.split_at(1);
+        let point = if rest.is_empty() { "" } else { "." };
+        let exponent_sign = if exponent < 0 { '-' } else { '+' };
+        return format!(
+            "{sign}{first}{point}{rest}E{exponent_sign}{:02}",
+            exponent.unsigned_abs()
+        );
+    }
+    let digits_before_point = usize::try_from(exponent + 1).unwrap_or(0);
+    if digits_before_point == 0 {
+        let zeros = "0".repeat(exponent.unsigned_abs() as usize - 1);
+        return format!("{sign}0.{zeros}{digits}");
+    }
+    if digits.len() <= digits_before_point {
+        let zeros = "0".repeat(digits_before_point - digits.len());
+        return format!("{sign}{digits}{zeros}");
+    }
+    let (whole, fraction) = digits.split_at(digits_before_point);
+    format!("{sign}{whole}.{fraction}")
+}
+
+/// The fader level of the document's `gain`, a percentage: the inverse of
+/// [`fraction`] and [`gain_text`].
+pub(super) fn level(gain: f64) -> f64 {
+    100.0 * (gain / 100.0).powf(0.25)
+}
+
+impl State {
+    /// A switcher serving `xml`, at time zero, with nothing recorded.
+    pub(super) fn new(xml: String) -> Self {
+        Self {
+            xml,
+            presets: BTreeMap::new(),
+            next_input_id: 0,
+            stinger_gt_inputs: BTreeMap::new(),
+            gt_stinger: None,
+            volume_fades: BTreeMap::new(),
+            volume_fade_count: 0,
+            cut_generation: 0,
+            transitioning: None,
+            variants: Variants::default(),
+            time: Duration::ZERO,
+            pending: VecDeque::new(),
+            scheduled: Vec::new(),
+            next_schedule: 0,
+            observation_delay: ObservationDelay::Immediate,
+            held: VecDeque::new(),
+            observed: None,
+            acknowledged_function: None,
+            sequence: Sequence::START,
+            applied: Vec::new(),
+            commands: Vec::new(),
+            transcript: Vec::new(),
+            record_transcript: true,
+            on_exchange: None,
+            connections: BTreeSet::new(),
+            subscribed: BTreeSet::new(),
+            uncharacterised_requests: BTreeSet::new(),
+            faults: FaultTable::default(),
+            function_hold: None,
+            function_reply_hold: None,
+            xml_hold: None,
+            signals: Signals {
+                pushes: broadcast::channel(PUSH_CAPACITY).0,
+                clock: Arc::new(Notify::new()),
+                changed: Arc::new(Notify::new()),
+            },
+        }
+    }
+
+    /// Serve `xml`, already validated and normalised, from now on, as a test
+    /// control: nothing is recorded or pushed, queued effects and scheduled
+    /// actions stay pending and apply to it, and the rest of the switcher's
+    /// state is kept. Clients observe it at once, whatever the observation
+    /// delay.
+    pub(super) fn replace_document(&mut self, xml: String) {
+        self.xml = xml;
+        self.observe_current_document();
+    }
+
+    /// Record that the captures do not characterise `request`.
+    pub(super) fn uncharacterised(&mut self, request: impl Into<String>) {
+        self.uncharacterised_requests.insert(request.into());
+        self.signals.changed.notify_waiters();
+    }
+
+    /// The pushes of a change no subscribed session captured: none are
+    /// sent, and while a connection is subscribed, and so could observe
+    /// them, `what` is recorded as uncharacterised.
+    fn uncaptured_pushes(&mut self, what: &str) -> Pushes {
+        if !self.subscribed.is_empty() {
+            self.uncharacterised(format!("notifications of {what}"));
+        }
+        Pushes::none()
+    }
+
+    /// The pushes of an audio change that sends `event`, `line`, unless it
+    /// changed nothing: whether vMix sends an event then is unknown, so none
+    /// is sent and `what` is recorded as uncharacterised while a connection
+    /// is subscribed.
+    fn audio_pushes(
+        &mut self,
+        event: AudioEvent,
+        changed: bool,
+        line: String,
+        what: &str,
+    ) -> Pushes {
+        match event {
+            AudioEvent::Sent if changed => Pushes::acts([line]),
+            AudioEvent::Sent => self.uncaptured_pushes(&format!("{what} that changes nothing")),
+            AudioEvent::Preceded => Pushes::none(),
+            AudioEvent::Uncaptured => self.uncaptured_pushes(what),
+        }
+    }
+
+    /// Set attribute `key` of input `number` to `value`, and report whether
+    /// that changed it.
+    fn set_input_attr(&mut self, number: u32, key: &str, value: &str) -> bool {
+        let before = xml::input(&self.xml, number).and_then(|header| attr(&header, key));
+        xml::set_attr(&mut self.xml, number, key, value);
+        before.is_some_and(|before| before != value)
+    }
+
+    /// Set attribute `key` of the master bus to `value`, and report whether
+    /// that changed it.
+    fn set_master_attr(&mut self, key: &str, value: &str) -> bool {
+        let before = xml::master_attr(&self.xml, key);
+        xml::set_named_attr(&mut self.xml, "master", key, value);
+        before.is_some_and(|before| before != value)
+    }
+
+    /// Start a new Program take, superseding any queued one.
+    pub(super) fn next_cut_generation(&mut self) -> u64 {
+        self.cut_generation += 1;
+        self.cut_generation
+    }
+
+    /// The steps of a transition of `input` to Program lasting `duration`:
+    /// select it on Preview unless it is there, mark it as transitioning,
+    /// and swap the buses when the duration has passed. It supersedes any
+    /// pending take.
+    pub(super) fn transition(&mut self, input: u32, duration: Duration) -> Vec<Step> {
+        self.transition_with_started_tally(input, duration, false)
+    }
+
+    /// Select whether the staged Preview's TALLY push shows the take starting.
+    pub(super) fn transition_with_started_tally(
+        &mut self,
+        input: u32,
+        duration: Duration,
+        started_tally: bool,
+    ) -> Vec<Step> {
+        let buses = Buses::of(&self.xml);
+        let generation = self.next_cut_generation();
+        let mut steps = Vec::with_capacity(3);
+        if buses.preview != Some(input) {
+            let stage = if started_tally {
+                Action::TransitionPreview { input }
+            } else {
+                Action::Preview { input }
+            };
+            steps.push((Duration::ZERO, stage));
+        }
+        steps.push((Duration::ZERO, Action::TransitionStarted { input }));
+        let complete = Action::Transition {
+            input,
+            original: buses.program.unwrap_or(0),
+            generation,
+        };
+        steps.push((duration, complete));
+        steps
+    }
+
+    /// Apply `action` now, record it, and publish its pushes. A superseded
+    /// take, a phase of a GT stinger that is no longer running, or a
+    /// reopened project the captures do not characterise does nothing.
+    pub(super) fn apply(
+        &mut self,
+        action: Action,
+        origin: EffectOrigin,
+        schedule: Option<Schedule>,
+    ) {
+        let action = match action {
+            Action::VolumeFadePublish { input, fade } => {
+                let Some(publish) = self.publish_volume_fade(input, fade) else {
+                    return;
+                };
+                if let Some(next) = publish.next {
+                    let delay = next.saturating_sub(self.time);
+                    let next = Action::VolumeFadePublish { input, fade };
+                    self.queue_steps(vec![(delay, next)], &origin, schedule);
+                    // A real-time clock waits for the next publish too.
+                    self.signals.clock.notify_one();
+                }
+                let Some(level) = publish.level else {
+                    return;
+                };
+                let level = f64::from(level);
+                let event = AudioEvent::Sent;
+                Action::Volume {
+                    input,
+                    level,
+                    event,
+                }
+            }
+            action => action,
+        };
+        let before = Buses::of(&self.xml);
+        let unobserved = self.unobserved();
+        if let Action::Event(event) = action {
+            // An event changes nothing, so no effect is recorded.
+            let tally = self.tally();
+            self.publish(vec![format!("{event}\r\n")], tally, unobserved);
+            return;
+        }
+        let staged_transition = match &action {
+            Action::TransitionPreview { input } => Some(*input),
+            _ => None,
+        };
+        let Some((kind, pushes)) = self.perform(action, before) else {
+            return;
+        };
+        let sequence = self.next_sequence();
+        let after = Buses::of(&self.xml);
+        self.applied.push(AppliedEffect {
+            sequence,
+            elapsed: self.time,
+            origin,
+            kind,
+            before_program: before.program,
+            before_preview: before.preview,
+            program: after.program,
+            preview: after.preview,
+            schedule,
+        });
+        self.signals.changed.notify_waiters();
+        let tally = self.tally();
+        let lines = match staged_transition {
+            Some(input) => pushes.lines(&self.tally_with_transition(Some(input))),
+            None => pushes.lines(&tally),
+        };
+        self.publish(lines, tally, unobserved);
+    }
+
+    /// Change the switcher as `action` asks, and return what changed and
+    /// what it pushes; `None` when it does nothing. `before` holds the buses
+    /// before it.
+    fn perform(&mut self, action: Action, before: Buses) -> Option<(EffectKind, Pushes)> {
+        let performed = match action {
+            Action::Preview { input } | Action::TransitionPreview { input } => {
+                let old = before.preview.unwrap_or(0);
+                xml::set_preview(&mut self.xml, input);
+                let pushes = Pushes::events([
+                    format!("ACTS OK InputPreview {old} 0"),
+                    format!("ACTS OK InputPreview {input} 1"),
+                ]);
+                (EffectKind::Preview { input }, pushes)
+            }
+            Action::Cut { input, generation } => {
+                if generation != self.cut_generation {
+                    return None;
+                }
+                let old = before.program.unwrap_or(0);
+                self.transitioning = None;
+                xml::set_program(&mut self.xml, input);
+                let pushes = Pushes::events([
+                    format!("ACTS OK Input {old} 0"),
+                    format!("ACTS OK Input {input} 1"),
+                ]);
+                (EffectKind::Cut { input }, pushes)
+            }
+            Action::TransitionStarted { input } => {
+                self.transitioning = Some(input);
+                (EffectKind::TransitionStarted { input }, Pushes::events([]))
+            }
+            Action::Transition {
+                input,
+                original,
+                generation,
+            } => {
+                if generation != self.cut_generation {
+                    return None;
+                }
+                self.transitioning = None;
+                xml::set_program(&mut self.xml, input);
+                xml::set_preview(&mut self.xml, original);
+                let pushes = Pushes::events([
+                    format!("ACTS OK Input {original} 0"),
+                    format!("ACTS OK Input {input} 1"),
+                    format!("ACTS OK InputPreview {input} 0"),
+                    format!("ACTS OK InputPreview {original} 1"),
+                ]);
+                (EffectKind::TransitionCompleted { input }, pushes)
+            }
+            Action::Overlay {
+                channel,
+                input,
+                tally_pushes,
+            } => {
+                let previous = xml::overlay(&self.xml, channel);
+                xml::put_overlay(&mut self.xml, channel, input);
+                let event = match input {
+                    Some(input) => Some(format!("ACTS OK Overlay{channel} {input} 1")),
+                    None => {
+                        previous.map(|previous| format!("ACTS OK Overlay{channel} {previous} 0"))
+                    }
+                };
+                let pushes = Pushes {
+                    tally_before: usize::from(tally_pushes),
+                    ..Pushes::events(event)
+                };
+                (EffectKind::Overlay { channel, input }, pushes)
+            }
+            // `apply` publishes a fade's level as a `Volume`.
+            Action::VolumeFadePublish { .. } => return None,
+            Action::Volume {
+                input,
+                level,
+                event,
+            } => {
+                let fraction = fraction(level);
+                let changed = self.set_input_attr(input, "volume", &gain_text(fraction));
+                let line = format!("ACTS OK InputVolume {input} {}", gain_event(fraction));
+                let pushes = self.audio_pushes(event, changed, line, "an input volume change");
+                (EffectKind::Volume { input, level }, pushes)
+            }
+            Action::Mute {
+                input,
+                muted,
+                event,
+            } => {
+                let changed = self.set_input_attr(input, "muted", xml::boolean(muted));
+                let line = format!("ACTS OK InputAudio {input} {}", u8::from(!muted));
+                let pushes = self.audio_pushes(event, changed, line, "an input mute change");
+                (EffectKind::Mute { input, muted }, pushes)
+            }
+            Action::Solo { input, on, event } => {
+                let changed = self.set_input_attr(input, "solo", xml::boolean(on));
+                let line = format!("ACTS OK InputSolo {input} {}", u8::from(on));
+                let pushes = self.audio_pushes(event, changed, line, "an input solo change");
+                (EffectKind::Solo { input, on }, pushes)
+            }
+            Action::SoloPfl { input } => {
+                let on = xml::input_flag(&self.xml, input, "soloPFL") != Some(true);
+                xml::set_attr(&mut self.xml, input, "soloPFL", xml::boolean(on));
+                // `solo-pfl` in `gaps-20261206` sent no event.
+                (EffectKind::SoloPfl { input, on }, Pushes::none())
+            }
+            Action::MasterLevel { which, level } => {
+                let changed = self.set_master_attr(which.attribute(), &gain_text(fraction(level)));
+                let line = master_level_event(which, level);
+                let pushes =
+                    self.audio_pushes(AudioEvent::Sent, changed, line, "a master level change");
+                let kind = match which {
+                    MasterLevel::Volume => EffectKind::MasterVolume { level },
+                    MasterLevel::Headphones => EffectKind::HeadphonesVolume { level },
+                };
+                (kind, pushes)
+            }
+            Action::MasterMute { muted } => {
+                let changed = self.set_master_attr("muted", xml::boolean(muted));
+                let line = format!("ACTS OK MasterAudio {}", u8::from(!muted));
+                let pushes =
+                    self.audio_pushes(AudioEvent::Sent, changed, line, "a master mute change");
+                (EffectKind::MasterMute { muted }, pushes)
+            }
+            Action::Event(_) => return None,
+            Action::ToggleBlack => {
+                let on = xml::flag(&self.xml, "fadeToBlack") != Some(true);
+                let value = if on { "True" } else { "False" };
+                xml::put_element(&mut self.xml, "fadeToBlack", value);
+                // One TALLY push precedes the event when Fade to Black turns
+                // on, none when it turns off (`fade-black-on` and
+                // `fade-black-off` in the output captures).
+                let pushes = Pushes {
+                    tally_before: usize::from(on),
+                    events: vec![format!("ACTS OK FadeToBlack {}", u8::from(on))],
+                    tally_after: false,
+                };
+                (EffectKind::FadeToBlack { on }, pushes)
+            }
+            Action::ClearOverlays => {
+                let mut events = Vec::new();
+                for channel in 1..=OVERLAY_CHANNELS {
+                    if let Some(input) = xml::overlay(&self.xml, channel) {
+                        events.push(format!("ACTS OK Overlay{channel} {input} 0"));
+                    }
+                    xml::put_overlay(&mut self.xml, channel, None);
+                }
+                let pushes = Pushes {
+                    tally_before: ALL_OVERLAYS_OFF_TALLY_PUSHES,
+                    ..Pushes::events(events)
+                };
+                (EffectKind::ClearOverlays, pushes)
+            }
+            Action::Rename { input, title } => {
+                let escaped = xml::escape(&title);
+                xml::set_attr(&mut self.xml, input, "title", &escaped);
+                xml::set_attr(&mut self.xml, input, "shortTitle", &escaped);
+                xml::set_input_body(&mut self.xml, input, &escaped);
+                (EffectKind::Rename { input, title }, Pushes::none())
+            }
+            Action::Text { input, name, value } => {
+                xml::set_text(&mut self.xml, input, &name, &value);
+                (EffectKind::Text { input, name, value }, Pushes::none())
+            }
+            Action::StingerGtInput { slot, input } => {
+                self.stinger_gt_inputs.insert(slot, input);
+                (EffectKind::StingerGtInput { slot, input }, Pushes::none())
+            }
+            Action::GtStinger {
+                source,
+                phase,
+                tally_pushes,
+            } => {
+                let pushes = self.gt_stinger_phase(source, phase)?;
+                let pushes = Pushes {
+                    tally_before: usize::from(tally_pushes),
+                    ..pushes
+                };
+                (EffectKind::GtStinger { source, phase }, pushes)
+            }
+            Action::Remove { input } => {
+                self.remove_input(input);
+                let pushes = Pushes::events([format!("ACTS OK InputPlaying {input} 0")]);
+                (EffectKind::Remove { input }, pushes)
+            }
+            Action::AddColour => {
+                let number = xml::next_colour_number(&self.xml);
+                let element = self.new_input(number, "Colour");
+                if let Some(range) = xml::input_range(&self.xml, number) {
+                    self.xml.replace_range(range, &element);
+                } else if let Some(at) = self.xml.find("</inputs>") {
+                    self.xml.insert_str(at, &element);
+                }
+                (EffectKind::AddColour { input: number }, Pushes::events([]))
+            }
+            Action::SavePreset { path } => {
+                xml::put_preset(&mut self.xml, &path);
+                self.presets.insert(path.clone(), self.xml.clone());
+                let pushes = self.uncaptured_pushes("SavePreset");
+                (EffectKind::SavePreset { path }, pushes)
+            }
+            Action::OpenPreset { path } => {
+                let pushes = self.open_preset(&path, before)?;
+                (EffectKind::OpenPreset { path }, pushes)
+            }
+            Action::StreamingStopped => {
+                xml::put_element(&mut self.xml, "streaming", "False");
+                // No TALLY push follows (`streaming-start-unconfigured`).
+                let pushes = Pushes {
+                    tally_after: false,
+                    ..Pushes::events(["ACTS OK Streaming 0".to_owned()])
+                };
+                (EffectKind::StreamingStopped, pushes)
+            }
+        };
+        Some(performed)
+    }
+
+    /// Run one phase of the GT stinger of `source`, and return its pushes
+    /// apart from TALLY pushes before them. Every phase but the start does
+    /// nothing unless that stinger is running.
+    fn gt_stinger_phase(&mut self, source: u32, phase: GtStingerPhase) -> Option<Pushes> {
+        if phase != GtStingerPhase::Started
+            && self.gt_stinger.map(|stinger| stinger.source) != Some(source)
+        {
+            return None;
+        }
+        let pushes = match phase {
+            GtStingerPhase::Started => {
+                self.gt_stinger = Some(GtStinger {
+                    source,
+                    on_air: false,
+                });
+                xml::put_overlay(&mut self.xml, GT_STINGER_OVERLAY, Some(source));
+                Pushes::none()
+            }
+            GtStingerPhase::Playing => Pushes {
+                events: vec![format!("ACTS OK InputPlaying {source} 1")],
+                ..Pushes::none()
+            },
+            GtStingerPhase::Running => {
+                xml::set_attr(&mut self.xml, source, "state", "Running");
+                Pushes::none()
+            }
+            GtStingerPhase::OnAir => {
+                self.gt_stinger = Some(GtStinger {
+                    source,
+                    on_air: true,
+                });
+                Pushes::events([])
+            }
+            GtStingerPhase::Stopped => {
+                self.gt_stinger = None;
+                xml::put_overlay(&mut self.xml, GT_STINGER_OVERLAY, None);
+                xml::set_attr(&mut self.xml, source, "state", "Paused");
+                Pushes {
+                    events: vec![format!("ACTS OK InputPlaying {source} 0")],
+                    ..Pushes::none()
+                }
+            }
+        };
+        Some(pushes)
+    }
+
+    /// Remove input `number` and renumber the inputs after it, keeping at
+    /// least [`MINIMUM_INPUTS`] listed with Blank placeholders.
+    fn remove_input(&mut self, number: u32) {
+        let Some(range) = xml::input_range(&self.xml, number) else {
+            return;
+        };
+        self.xml.replace_range(range, "");
+        xml::renumber_inputs(&mut self.xml);
+        let listed = u32::try_from(xml::inputs(&self.xml).len()).unwrap_or(u32::MAX);
+        for number in listed.saturating_add(1)..=MINIMUM_INPUTS {
+            let blank = self.new_input(number, "Blank");
+            if let Some(at) = self.xml.find("</inputs>") {
+                self.xml.insert_str(at, &blank);
+            }
+        }
+    }
+
+    /// A new input element of type `kind` numbered `number`, titled after
+    /// its type as vMix titles it, with a key the document does not use yet.
+    fn new_input(&mut self, number: u32, kind: &str) -> String {
+        let key = loop {
+            self.next_input_id += 1;
+            let candidate = xml::generated_key(self.next_input_id);
+            if !self.xml.contains(&candidate) {
+                break candidate;
+            }
+        };
+        xml::input_element(&key, number, kind, kind)
+    }
+
+    /// Reopen the document saved as preset `path`, and return its pushes:
+    /// `None`, with the request recorded, when the captures do not
+    /// characterise the reopen. `before` holds the buses before it.
+    ///
+    /// Two projects are characterised. The GT title fixture of the media
+    /// captures, a Colour, a Colour and a GT input, reopened from Program 2
+    /// and Preview 1, sends the notifications those captures record. Two
+    /// Colour inputs, reopened in `project-colour-20261123`, replace the
+    /// document; that session subscribed to nothing, so its notifications are
+    /// unknown: none are sent, and the gap is recorded when a connection is
+    /// subscribed.
+    fn open_preset(&mut self, path: &str, before: Buses) -> Option<Pushes> {
+        let Some(saved) = self.presets.get(path).cloned() else {
+            self.uncharacterised("OpenPreset of a project not saved in this session");
+            return None;
+        };
+        let list = xml::inputs(&saved);
+        let kinds: Vec<_> = list
+            .iter()
+            .filter_map(|input| attr(input, "type"))
+            .collect();
+        let after = Buses::of(&saved);
+        let buses = |buses: Buses| (buses.program, buses.preview);
+        let gt_fixture = kinds == ["Colour", "Colour", "GT"]
+            && buses(before) == (Some(2), Some(1))
+            && buses(after) == (Some(1), Some(2));
+        let colour_pair = kinds == ["Colour", "Colour"];
+        if !gt_fixture && !colour_pair {
+            self.uncharacterised("OpenPreset of a project unlike the captured ones");
+            return None;
+        }
+        self.xml = saved;
+        self.pending.clear();
+        self.volume_fades.clear();
+        self.cut_generation += 1;
+        self.transitioning = None;
+        self.gt_stinger = None;
+        if colour_pair {
+            return Some(self.uncaptured_pushes("OpenPreset of a Colour project"));
+        }
+        let mut events = vec!["ACTS OK Fullscreen 0".to_owned()];
+        for input in &list {
+            if let Some(number) = attr(input, "number") {
+                events.push(format!("ACTS OK InputPlaying {number} 0"));
+            }
+        }
+        for which in [MasterLevel::Volume, MasterLevel::Headphones] {
+            if let Some(gain) = xml::master_attr(&self.xml, which.attribute())
+                .and_then(|value| value.parse::<f32>().ok())
+            {
+                // The project's document holds the gain, not the level.
+                events.push(format!("ACTS OK {} {}", which.event(), g7(gain / 100.0)));
+            }
+        }
+        events.extend([
+            "ACTS OK Input 2 0".to_owned(),
+            "ACTS OK Input 1 1".to_owned(),
+            "ACTS OK InputPreview 1 0".to_owned(),
+            "ACTS OK InputPreview 2 1".to_owned(),
+        ]);
+        Some(Pushes::events(events))
+    }
+
+    /// The tally digits, one per input number: `1` for inputs on air (on
+    /// Program, fading in, on an overlay channel, or the source of a virtual
+    /// input on air), `2` for inputs on Preview, `0` for the rest.
+    pub(super) fn tally(&self) -> String {
+        self.tally_with_transition(self.transitioning)
+    }
+
+    fn tally_with_transition(&self, transitioning: Option<u32>) -> String {
+        let list = xml::inputs(&self.xml);
+        let highest = xml::highest_number(&list);
+        let buses = Buses::of(&self.xml);
+        let mut program: BTreeSet<u32> = buses.program.into_iter().collect();
+        if let Some(incoming) = transitioning {
+            program.insert(incoming);
+        }
+        for channel in 1..=OVERLAY_CHANNELS {
+            if let Some(input) = xml::overlay(&self.xml, channel) {
+                // A GT stinger's source joins Program only once it is on air.
+                let waiting = GtStinger {
+                    source: input,
+                    on_air: false,
+                };
+                if channel == GT_STINGER_OVERLAY && self.gt_stinger == Some(waiting) {
+                    continue;
+                }
+                program.insert(input);
+            }
+        }
+        let mut preview: BTreeSet<u32> = buses.preview.into_iter().collect();
+        // A virtual input shares its tally with the NDI input its short
+        // title names.
+        for input in &list {
+            let Some(number) = attr(input, "number").and_then(|value| value.parse::<u32>().ok())
+            else {
+                continue;
+            };
+            if attr(input, "type").as_deref() != Some("Virtual") {
+                continue;
+            }
+            let title = attr(input, "shortTitle");
+            let source = list
+                .iter()
+                .find(|other| {
+                    attr(other, "title") == title && attr(other, "type").as_deref() == Some("NDI")
+                })
+                .and_then(|other| attr(other, "number"))
+                .and_then(|value| value.parse::<u32>().ok());
+            if let Some(source) = source {
+                if program.contains(&number) {
+                    program.insert(source);
+                }
+                if preview.contains(&number) {
+                    preview.insert(source);
+                }
+            }
+        }
+        (1..=highest)
+            .map(|number| {
+                if program.contains(&number) {
+                    '1'
+                } else if preview.contains(&number) {
+                    '2'
+                } else {
+                    '0'
+                }
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two NDI inputs with audio, one virtual view of the second, and two
+    /// overlay channels: Program 1, Preview 2.
+    const XML: &str = "<vmix><inputs>\
+        <input key=\"a\" number=\"1\" type=\"NDI\" title=\"A\" shortTitle=\"A\" muted=\"False\" volume=\"100\">A</input>\
+        <input key=\"b\" number=\"2\" type=\"NDI\" title=\"B\" shortTitle=\"B\" muted=\"False\" volume=\"100\">B</input>\
+        <input key=\"c\" number=\"3\" type=\"Virtual\" title=\"B view\" shortTitle=\"B\">B view</input>\
+        </inputs><overlays><overlay number=\"1\" /><overlay number=\"9\" /></overlays>\
+        <preview>2</preview><active>1</active><fadeToBlack>False</fadeToBlack>\
+        <audio><master volume=\"100\" headphonesVolume=\"100\" /></audio></vmix>\r\n";
+
+    fn console(state: &mut State, action: Action) {
+        state.apply(action, EffectOrigin::Console, None);
+    }
+
+    #[test]
+    fn a_virtual_input_shares_its_sources_tally() {
+        let mut state = State::new(XML.to_owned());
+        assert_eq!(state.tally(), "120");
+        console(&mut state, Action::Preview { input: 3 });
+        assert_eq!(state.tally(), "122");
+        console(&mut state, Action::Preview { input: 1 });
+        assert_eq!(state.tally(), "100");
+    }
+
+    #[test]
+    fn a_gt_source_joins_program_only_on_air() {
+        let mut state = State::new(XML.to_owned());
+        let mut receiver = state.signals.pushes.subscribe();
+        let phase = |phase, tally_pushes| Action::GtStinger {
+            source: 2,
+            phase,
+            tally_pushes,
+        };
+        console(&mut state, phase(GtStingerPhase::Running, 0));
+        assert!(state.applied.is_empty(), "no stinger is running");
+        console(&mut state, phase(GtStingerPhase::Started, 1));
+        assert_eq!(state.tally(), "120");
+        console(&mut state, phase(GtStingerPhase::OnAir, 0));
+        assert_eq!(state.tally(), "110");
+        console(&mut state, phase(GtStingerPhase::Stopped, 2));
+        assert_eq!(state.tally(), "120");
+        assert!(state.xml.contains("<overlay number=\"9\" />"));
+        let lines: Vec<_> = std::iter::from_fn(|| receiver.try_recv().ok())
+            .map(|push| push.line)
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "TALLY OK 120\r\n",
+                "TALLY OK 110\r\n",
+                "TALLY OK 120\r\n",
+                "TALLY OK 120\r\n",
+                "ACTS OK InputPlaying 2 0\r\n",
+            ]
+        );
+        let kinds: Vec<_> = state.applied.iter().map(|effect| &effect.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                GtStingerPhase::Started,
+                GtStingerPhase::OnAir,
+                GtStingerPhase::Stopped
+            ]
+            .map(|phase| EffectKind::GtStinger { source: 2, phase })
+            .iter()
+            .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn fader_levels_and_gains_are_inverse() {
+        assert_eq!(gain_text(fraction(50.0)), "6.25");
+        assert!((level(6.25) - 50.0).abs() < 1e-9);
+        let mut state = State::new(XML.to_owned());
+        let action = Action::MasterLevel {
+            which: MasterLevel::Headphones,
+            level: 50.0,
+        };
+        console(&mut state, action);
+        assert!(
+            state
+                .xml
+                .contains("<master volume=\"100\" headphonesVolume=\"6.25\" />")
+        );
+        assert_eq!(
+            state.applied[0].kind,
+            EffectKind::HeadphonesVolume { level: 50.0 }
+        );
+    }
+
+    #[test]
+    fn gains_are_written_as_vmix_writes_single_precision_numbers() {
+        for (value, text) in [
+            (6.25, "6.25"),
+            (100.0, "100"),
+            (1.0, "1"),
+            (0.0625, "0.0625"),
+            (0.0, "0"),
+            (0.0001, "0.0001"),
+            (0.000_01, "1E-05"),
+            (1_234_567.0, "1234567"),
+            (12_345_678.0, "1.234568E+07"),
+            (-2.5, "-2.5"),
+        ] {
+            assert_eq!(g7(value), text, "{value}");
+        }
+        assert_eq!(gain_event(fraction(50.0)), "0.0625");
+        assert_eq!(gain_event(fraction(100.0)), "1");
+        // The fade to 0 of `volume-fades-20261206` published 0.001600003
+        // from the level 20.00000762939453 that twelve steps of -6.666666507720947
+        // left, and a document gain of 0.1600003, where the share in percent
+        // rounds to 0.1600002 in single precision.
+        let level = f64::from(20.000_008_f32);
+        assert_eq!(gain_event(fraction(level)), "0.001600003");
+        assert_eq!(gain_text(fraction(level)), "0.1600002");
+    }
+
+    #[test]
+    fn a_superseded_take_does_nothing() {
+        let mut state = State::new(XML.to_owned());
+        let stale = state.next_cut_generation();
+        state.next_cut_generation();
+        let action = Action::Cut {
+            input: 2,
+            generation: stale,
+        };
+        console(&mut state, action);
+        assert!(state.applied.is_empty());
+        assert_eq!(xml::program(&state.xml), Some(1));
+    }
+
+    #[test]
+    fn a_document_without_buses_records_none() {
+        let mut state = State::new("<vmix><inputs /></vmix>\r\n".to_owned());
+        assert_eq!(state.tally(), "");
+        console(&mut state, Action::StreamingStopped);
+        let effect = &state.applied[0];
+        assert_eq!((effect.before_program, effect.before_preview), (None, None));
+    }
+}

@@ -1,0 +1,1089 @@
+//! The simulator through its public methods and a loopback TCP client, where
+//! a test also needs the module's internals.
+
+use std::time::{Duration, Instant};
+
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::TcpStream,
+};
+
+use super::{timing::GT_STINGER_STOP, *};
+
+/// Two NDI inputs with audio and one overlay channel: Program 1, Preview 2,
+/// tally `12`.
+const XML: &str = "<vmix><version>29.0.0.47</version><preset>test</preset><inputs><input key=\"a\" number=\"1\" type=\"NDI\" title=\"A\" shortTitle=\"A\" muted=\"False\" volume=\"100\" /><input key=\"b\" number=\"2\" type=\"NDI\" title=\"B &amp; C\" shortTitle=\"B &amp; C\" muted=\"False\" volume=\"100\" /></inputs><overlays><overlay number=\"1\" /></overlays><preview>2</preview><active>1</active><transitions><transition number=\"1\" effect=\"Fade\" duration=\"500\" /></transitions><unknown preserved=\"yes\" /></vmix>\r\n";
+
+const OK: &str = "FUNCTION OK Completed\r\n";
+
+fn ms(milliseconds: u64) -> Duration {
+    Duration::from_millis(milliseconds)
+}
+
+async fn manual(xml: &str) -> SimServer {
+    SimServer::builder()
+        .xml(xml)
+        .clock(ClockMode::Manual)
+        .start()
+        .await
+        .expect("manual simulator")
+}
+
+/// Connect and read the banner.
+async fn connect(sim: &SimServer) -> BufReader<TcpStream> {
+    let mut stream = BufReader::new(
+        TcpStream::connect(sim.local_addr())
+            .await
+            .expect("connection"),
+    );
+    assert_eq!(line(&mut stream).await, "VERSION OK 29.0.0.47\r\n");
+    stream
+}
+
+/// The next line, failing the test when none arrives in time.
+async fn line(stream: &mut BufReader<TcpStream>) -> String {
+    let mut line = String::new();
+    tokio::time::timeout(DEFAULT_WAIT_TIMEOUT, stream.read_line(&mut line))
+        .await
+        .expect("a line in time")
+        .expect("line");
+    line
+}
+
+async fn send(stream: &mut BufReader<TcpStream>, command: &str) {
+    stream
+        .get_mut()
+        .write_all(format!("{command}\r\n").as_bytes())
+        .await
+        .expect("command");
+}
+
+async fn request(stream: &mut BufReader<TcpStream>, command: &str) -> String {
+    send(stream, command).await;
+    line(stream).await
+}
+
+/// Subscribe to TALLY and ACTS and return the initial tally push.
+async fn subscribe(stream: &mut BufReader<TcpStream>) -> String {
+    assert_eq!(
+        request(stream, "SUBSCRIBE TALLY").await,
+        "SUBSCRIBE OK TALLY Subscribed\r\n"
+    );
+    let tally = line(stream).await;
+    assert_eq!(
+        request(stream, "SUBSCRIBE ACTS").await,
+        "SUBSCRIBE OK ACTS Subscribed\r\n"
+    );
+    tally
+}
+
+/// Send `XML` and return the reply's body.
+async fn xml_query(stream: &mut BufReader<TcpStream>) -> Vec<u8> {
+    let header = request(stream, "XML").await;
+    let length = header
+        .strip_prefix("XML ")
+        .and_then(|length| length.trim().parse::<usize>().ok())
+        .expect("XML header");
+    let mut body = vec![0; length];
+    stream.read_exact(&mut body).await.expect("XML body");
+    body
+}
+
+async fn program(sim: &SimServer) -> Option<u32> {
+    xml::program(&sim.xml().await)
+}
+
+/// The identity of the connection accepted last.
+async fn newest(sim: &SimServer) -> ConnectionId {
+    *sim.connections().await.last().expect("an open connection")
+}
+
+#[tokio::test]
+async fn xml_round_trip_is_exact() {
+    let sim = manual(XML).await;
+    assert_eq!(sim.xml().await, XML);
+    let mut stream = connect(&sim).await;
+    assert_eq!(xml_query(&mut stream).await, XML.as_bytes());
+}
+
+#[tokio::test]
+async fn the_builder_defaults_to_the_baseline_in_real_time_on_loopback() {
+    let builder = SimBuilder::default();
+    let debug = format!("{builder:?}");
+    assert!(debug.contains("RealTime") && debug.contains("127.0.0.1:0"));
+    let before = Instant::now();
+    let sim = builder.start().await.expect("default simulator");
+    assert_eq!(sim.xml().await, BASELINE_XML);
+    assert!(sim.local_addr().ip().is_loopback());
+    assert_ne!(sim.local_addr().port(), 0);
+    assert!(before <= sim.epoch() && sim.epoch() <= Instant::now());
+    assert!(format!("{sim:?}").contains("RealTime"));
+}
+
+#[tokio::test]
+async fn the_builder_stores_a_document_as_vmix_sends_it_and_rejects_others() {
+    let sim = SimServer::builder()
+        .xml("\u{feff}\n<vmix><inputs /></vmix>")
+        .start()
+        .await
+        .expect("a document with a byte order mark");
+    assert_eq!(sim.xml().await, "<vmix><inputs /></vmix>\r\n");
+    let error = SimServer::builder()
+        .xml("<html></html>")
+        .start()
+        .await
+        .expect_err("not a vMix document");
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+}
+
+#[tokio::test]
+async fn console_transition_and_catalog_actions_keep_their_origin() {
+    let sim = manual(XML).await;
+    let transition = OperatorAction::Transition {
+        input: 2,
+        duration: Duration::from_secs(2),
+    };
+    sim.operate(transition).await;
+    sim.advance(ms(1999)).await;
+    assert_eq!(program(&sim).await, Some(1));
+    sim.advance(ms(1)).await;
+    assert_eq!(program(&sim).await, Some(2));
+
+    let original = sim.xml().await;
+    sim.operate(OperatorAction::AddColour).await;
+    let added = sim
+        .applied_effects()
+        .await
+        .last()
+        .map(|effect| effect.kind.clone());
+    assert_eq!(added, Some(EffectKind::AddColour { input: 3 }));
+    assert!(sim.xml().await.contains("type=\"Colour\""));
+    sim.operate(OperatorAction::Remove(3)).await;
+    assert_eq!(sim.xml().await, original);
+
+    assert!(sim.commands().await.is_empty());
+    let effects = sim.applied_effects().await;
+    let kinds: Vec<_> = effects.iter().map(|effect| effect.kind.clone()).collect();
+    assert_eq!(
+        kinds,
+        [
+            EffectKind::TransitionStarted { input: 2 },
+            EffectKind::TransitionCompleted { input: 2 },
+            EffectKind::AddColour { input: 3 },
+            EffectKind::Remove { input: 3 },
+        ]
+    );
+    assert!(
+        effects
+            .iter()
+            .all(|effect| effect.origin == EffectOrigin::Console)
+    );
+}
+
+#[tokio::test]
+async fn colour_replaces_blank_and_removal_retains_the_other_placeholder() {
+    let original =
+        include_str!("../../tests/corpus/29.0.0.47/disposable-catalog-20261123/baseline.xml");
+    let sim = manual(original).await;
+    let original_inputs = xml::inputs(original);
+    let retained_key = xml::attr(&original_inputs[1], "key").expect("second blank key");
+
+    sim.operate(OperatorAction::AddColour).await;
+    let added = xml::inputs(&sim.xml().await);
+    assert_eq!(added.len(), 2);
+    assert_eq!(xml::attr(&added[0], "type").as_deref(), Some("Colour"));
+    assert_eq!(
+        xml::attr(&added[1], "key").as_deref(),
+        Some(retained_key.as_str())
+    );
+    let colour_key = xml::attr(&added[0], "key").expect("created colour key");
+
+    sim.operate(OperatorAction::Remove(1)).await;
+    let removed = xml::inputs(&sim.xml().await);
+    assert_eq!(removed.len(), 2);
+    assert_eq!(xml::attr(&removed[0], "number").as_deref(), Some("1"));
+    assert_eq!(
+        xml::attr(&removed[0], "key").as_deref(),
+        Some(retained_key.as_str())
+    );
+    assert_eq!(xml::attr(&removed[1], "number").as_deref(), Some("2"));
+    assert_eq!(xml::attr(&removed[1], "type").as_deref(), Some("Blank"));
+    let regenerated_key = xml::attr(&removed[1], "key").expect("regenerated placeholder key");
+    assert_ne!(regenerated_key, retained_key);
+    assert_ne!(regenerated_key, colour_key);
+    assert_eq!(program(&sim).await, Some(1));
+    assert_eq!(xml::preview(&sim.xml().await), Some(2));
+
+    sim.operate(OperatorAction::AddColour).await;
+    let readded = xml::inputs(&sim.xml().await);
+    assert_ne!(xml::attr(&readded[0], "key"), Some(colour_key));
+}
+
+#[tokio::test]
+async fn console_cut_supersedes_an_earlier_pending_take() {
+    let sim = manual(XML).await;
+    sim.operate(OperatorAction::AddColour).await;
+    let mut host = connect(&sim).await;
+    assert_eq!(request(&mut host, "FUNCTION CutDirect Input=2").await, OK);
+
+    sim.operate(OperatorAction::Cut(3)).await;
+    sim.advance(ms(100)).await;
+    assert_eq!(program(&sim).await, Some(3));
+    assert!(
+        sim.applied_effects()
+            .await
+            .iter()
+            .all(|effect| effect.origin == EffectOrigin::Console)
+    );
+}
+
+#[tokio::test]
+async fn built_documents_are_served_byte_for_byte_and_resolve_decoded_titles() {
+    let xml = Document::new()
+        .input("Colour", "A & <B>")
+        .input("GT", "Caf\u{e9} \"'")
+        .program(2)
+        .preview(1)
+        .to_xml();
+    let sim = manual(&xml).await;
+    assert_eq!(sim.xml().await, xml);
+    assert_eq!(xml::program(&xml), Some(2));
+    assert_eq!(xml::preview(&xml), Some(1));
+    assert_eq!(xml::resolve(&xml, "A & <B>"), Some(1));
+    let mut stream = connect(&sim).await;
+    assert_eq!(
+        request(&mut stream, "FUNCTION CutDirect Input=A%20%26%20%3CB%3E").await,
+        OK
+    );
+    sim.advance(ms(20)).await;
+    assert_eq!(program(&sim).await, Some(1));
+    assert!(sim.uncharacterised().await.is_empty());
+}
+
+#[tokio::test]
+async fn an_effect_records_the_command_that_caused_it_after_the_reply() {
+    let sim = manual(XML).await;
+    let mut stream = connect(&sim).await;
+    assert_eq!(
+        request(&mut stream, "FUNCTION PreviewInput Input=1").await,
+        OK
+    );
+    let transcript = sim.transcript().await;
+    let directions: Vec<_> = transcript.iter().map(|row| row.direction).collect();
+    assert_eq!(
+        directions,
+        [Direction::Sent, Direction::Received, Direction::Sent]
+    );
+    let (command, reply) = (&transcript[1], &transcript[2]);
+    assert_eq!(command.bytes, b"FUNCTION PreviewInput Input=1\r\n");
+    assert_eq!(reply.bytes, OK.as_bytes());
+    assert!(transcript.iter().all(|row| row.elapsed == Duration::ZERO));
+    let connection = newest(&sim).await;
+    assert!(transcript.iter().all(|row| row.connection == connection));
+
+    // A preview applies at the command's own instant, but after its reply.
+    let effects = sim.applied_effects().await;
+    assert_eq!(effects.len(), 1);
+    assert_eq!(
+        effects[0].origin,
+        EffectOrigin::Tcp {
+            connection,
+            sequence: command.sequence,
+            command: "FUNCTION PreviewInput Input=1".to_owned(),
+        }
+    );
+    assert_eq!(effects[0].kind, EffectKind::Preview { input: 1 });
+    assert!(effects[0].sequence > reply.sequence);
+    assert_eq!(effects[0].elapsed, Duration::ZERO);
+
+    sim.operate(OperatorAction::Preview(2)).await;
+    assert_eq!(sim.applied_effects().await[1].origin, EffectOrigin::Console);
+    assert_eq!(sim.commands().await.len(), 1);
+}
+
+#[tokio::test]
+async fn pushes_of_an_effect_follow_the_reply_of_its_command() {
+    let sim = manual(XML).await;
+    let mut stream = connect(&sim).await;
+    assert_eq!(subscribe(&mut stream).await, "TALLY OK 12\r\n");
+    send(&mut stream, "FUNCTION PreviewInput Input=1").await;
+    assert_eq!(line(&mut stream).await, OK);
+    assert_eq!(line(&mut stream).await, "ACTS OK InputPreview 2 0\r\n");
+    assert_eq!(line(&mut stream).await, "ACTS OK InputPreview 1 1\r\n");
+    assert_eq!(line(&mut stream).await, "TALLY OK 10\r\n");
+}
+
+#[tokio::test]
+async fn raw_replies_replace_replies_and_the_server_drop_closes_connections() {
+    let sim = manual(XML).await;
+    let mut stream = connect(&sim).await;
+    let faults = Faults {
+        raw_replies: [b"FUNCTION OKAY\r\n".to_vec(), b"BYE?\r\n".to_vec()].into(),
+        ..Faults::default()
+    };
+    sim.set_faults(faults).await;
+    assert_eq!(
+        request(&mut stream, "FUNCTION PreviewInput Input=1").await,
+        "FUNCTION OKAY\r\n"
+    );
+    // The replaced FUNCTION was not performed, and QUIT does not close.
+    sim.advance(Duration::from_secs(1)).await;
+    assert!(sim.applied_effects().await.is_empty());
+    assert_eq!(request(&mut stream, "QUIT").await, "BYE?\r\n");
+    assert_eq!(request(&mut stream, "TALLY").await, "TALLY OK 12\r\n");
+
+    drop(sim);
+    let mut line = String::new();
+    let length = tokio::time::timeout(Duration::from_secs(1), stream.read_line(&mut line))
+        .await
+        .expect("closed in time")
+        .expect("clean close");
+    assert_eq!(length, 0);
+}
+
+#[tokio::test]
+async fn connection_faults_apply_to_their_connection_until_it_closes() {
+    let sim = manual(XML).await;
+    let mut own = connect(&sim).await;
+    let own_id = newest(&sim).await;
+    let mut other = connect(&sim).await;
+    let faults = Faults {
+        raw_replies: [b"FIRST\r\n".to_vec(), b"SECOND\r\n".to_vec()].into(),
+        ..Faults::default()
+    };
+    assert!(sim.set_connection_faults(own_id, faults.clone()).await);
+    assert_eq!(
+        request(&mut other, "VERSION").await,
+        "VERSION OK 29.0.0.47\r\n"
+    );
+    assert_eq!(request(&mut own, "VERSION").await, "FIRST\r\n");
+    assert_eq!(request(&mut own, "TALLY").await, "SECOND\r\n");
+    assert_eq!(request(&mut own, "TALLY").await, "TALLY OK 12\r\n");
+
+    drop(own);
+    sim.wait_for_connection_closed(own_id)
+        .await
+        .expect("the client closed");
+    assert!(!sim.connections().await.contains(&own_id));
+    // Faults for a closed connection are discarded, not kept for later.
+    sim.set_connection_faults(own_id, faults).await;
+    assert_eq!(request(&mut other, "TALLY").await, "TALLY OK 12\r\n");
+}
+
+#[tokio::test]
+async fn a_function_error_is_taken_from_the_faults_its_connection_uses() {
+    let sim = manual(XML).await;
+    let faults = Faults {
+        next_function_error: Some("Server".into()),
+        ..Faults::default()
+    };
+    sim.set_faults(faults).await;
+    let mut own = connect(&sim).await;
+    let faults = Faults {
+        next_function_error: Some("Own".into()),
+        ..Faults::default()
+    };
+    sim.set_connection_faults(newest(&sim).await, faults).await;
+    let mut other = connect(&sim).await;
+    let preview = "FUNCTION PreviewInput Input=1";
+    assert_eq!(request(&mut own, preview).await, "FUNCTION ER Own\r\n");
+    // One-shot, and the server-wide fault does not apply to a connection
+    // with its own faults.
+    assert_eq!(request(&mut own, preview).await, OK);
+    assert_eq!(request(&mut other, preview).await, "FUNCTION ER Server\r\n");
+    assert_eq!(request(&mut other, preview).await, OK);
+    assert_eq!(sim.applied_effects().await.len(), 2, "only the accepted");
+}
+
+#[tokio::test]
+async fn an_xml_body_limit_truncates_the_reply_and_closes() {
+    let sim = manual(XML).await;
+    let faults = Faults {
+        xml_body_limit: Some(10),
+        ..Faults::default()
+    };
+    sim.set_faults(faults).await;
+    let mut stream = connect(&sim).await;
+    let id = newest(&sim).await;
+    assert_eq!(
+        request(&mut stream, "XML").await,
+        format!("XML {}\r\n", XML.len())
+    );
+    let mut rest = Vec::new();
+    stream.read_to_end(&mut rest).await.expect("truncated body");
+    assert_eq!(rest, &XML.as_bytes()[..10]);
+    sim.wait_for_connection_closed(id)
+        .await
+        .expect("closed by the fault");
+}
+
+#[tokio::test]
+async fn xml_and_banner_delays_hold_back_their_replies_on_the_wall_clock() {
+    let delay = ms(150);
+    let sim = manual(XML).await;
+    let connect_faults = ConnectFaults {
+        banner_delay: delay,
+        ..ConnectFaults::default()
+    };
+    sim.set_connect_faults(connect_faults).await;
+    let faults = Faults {
+        xml_delay: delay,
+        ..Faults::default()
+    };
+    sim.set_faults(faults).await;
+    let started = Instant::now();
+    let mut stream = connect(&sim).await;
+    assert!(started.elapsed() >= delay, "banner after {delay:?}");
+
+    let started = Instant::now();
+    assert_eq!(
+        request(&mut stream, "VERSION").await,
+        "VERSION OK 29.0.0.47\r\n"
+    );
+    assert!(started.elapsed() < delay, "only XML is delayed");
+    let started = Instant::now();
+    assert_eq!(xml_query(&mut stream).await, XML.as_bytes());
+    assert!(started.elapsed() >= delay, "XML after {delay:?}");
+    // The manual clock did not move.
+    assert!(
+        sim.transcript()
+            .await
+            .iter()
+            .all(|row| row.elapsed == Duration::ZERO)
+    );
+}
+
+#[tokio::test]
+async fn variants_select_each_captured_alternative() {
+    async fn start(variants: Variants) -> (SimServer, BufReader<TcpStream>) {
+        let sim = SimServer::builder()
+            .clock(ClockMode::Manual)
+            .variants(variants)
+            .start()
+            .await
+            .expect("simulator");
+        let host = connect(&sim).await;
+        (sim, host)
+    }
+    async fn took_at(sim: &SimServer, host: &mut BufReader<TcpStream>, command: &str) -> Duration {
+        assert_eq!(request(host, command).await, OK);
+        sim.advance(Duration::from_secs(1)).await;
+        sim.applied_effects()
+            .await
+            .last()
+            .expect("an effect")
+            .elapsed
+    }
+
+    let (sim, mut host) = start(Variants::default()).await;
+    assert_eq!(took_at(&sim, &mut host, "FUNCTION Cut").await, ms(20));
+    assert_eq!(program(&sim).await, Some(4));
+    let at = took_at(&sim, &mut host, "FUNCTION FadeToBlack").await;
+    assert_eq!(at, Duration::from_secs(1) + ms(20));
+    let at = took_at(&sim, &mut host, "FUNCTION StartStreaming").await;
+    assert_eq!(at, Duration::from_secs(2) + ms(575));
+
+    let variants = Variants {
+        bare_cut: BareCutTiming::Late,
+        fade_to_black_on: FadeToBlackOnTiming::Immediate,
+        unconfigured_streaming: UnconfiguredStreamingNotification::Silent,
+        ..Variants::default()
+    };
+    let (sim, mut host) = start(variants).await;
+    assert_eq!(took_at(&sim, &mut host, "FUNCTION Cut").await, ms(50));
+    let at = took_at(&sim, &mut host, "FUNCTION FadeToBlack").await;
+    assert_eq!(at, Duration::from_secs(1));
+    assert_eq!(request(&mut host, "FUNCTION StartStreaming").await, OK);
+    sim.advance(Duration::from_secs(1)).await;
+    assert_eq!(sim.applied_effects().await.len(), 2, "no streaming event");
+    assert!(sim.uncharacterised().await.is_empty());
+}
+
+#[tokio::test]
+async fn operator_overlay_changes_the_channel_and_pushes_its_event() {
+    let sim = manual(XML).await;
+    let mut observer = connect(&sim).await;
+    assert_eq!(subscribe(&mut observer).await, "TALLY OK 12\r\n");
+
+    let overlay = |input| OperatorAction::Overlay { channel: 1, input };
+    sim.operate(overlay(Some(2))).await;
+    assert!(
+        sim.xml()
+            .await
+            .contains("<overlay number=\"1\">2</overlay>")
+    );
+    assert_eq!(line(&mut observer).await, "ACTS OK Overlay1 2 1\r\n");
+    assert_eq!(line(&mut observer).await, "TALLY OK 11\r\n");
+
+    sim.operate(overlay(None)).await;
+    assert!(sim.xml().await.contains("<overlay number=\"1\" />"));
+    assert_eq!(line(&mut observer).await, "ACTS OK Overlay1 2 0\r\n");
+    assert_eq!(line(&mut observer).await, "TALLY OK 12\r\n");
+    assert_eq!(
+        request(&mut observer, "ACTS Overlay1").await,
+        "ACTS ER No Input\r\n"
+    );
+}
+
+#[tokio::test]
+async fn audio_events_precede_the_reply_of_their_function() {
+    let sim = manual(XML).await;
+    let mut stream = connect(&sim).await;
+    subscribe(&mut stream).await;
+    send(&mut stream, "FUNCTION SetVolume Input=1&Value=50").await;
+    assert_eq!(line(&mut stream).await, "ACTS OK InputVolume 1 0.0625\r\n");
+    assert_eq!(line(&mut stream).await, OK);
+
+    // A held reply waits; the event does not.
+    let hold = sim.hold_next_function_reply().await;
+    send(&mut stream, "FUNCTION AudioOff Input=1").await;
+    assert_eq!(line(&mut stream).await, "ACTS OK InputAudio 1 0\r\n");
+    hold.release();
+    assert_eq!(line(&mut stream).await, OK);
+
+    // Split writes keep the order.
+    let faults = Faults {
+        split_write_at: Some(4),
+        ..Faults::default()
+    };
+    sim.set_faults(faults).await;
+    send(&mut stream, "FUNCTION AudioOn Input=1").await;
+    assert_eq!(line(&mut stream).await, "ACTS OK InputAudio 1 1\r\n");
+    assert_eq!(line(&mut stream).await, OK);
+    assert!(sim.uncharacterised().await.is_empty());
+    let kinds: Vec<_> = sim
+        .applied_effects()
+        .await
+        .into_iter()
+        .map(|effect| effect.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            EffectKind::Volume {
+                input: 1,
+                level: 50.0
+            },
+            EffectKind::Mute {
+                input: 1,
+                muted: true
+            },
+            EffectKind::Mute {
+                input: 1,
+                muted: false
+            },
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_volume_fade_publishes_on_a_real_time_clock() {
+    let sim = SimServer::builder()
+        .xml(XML)
+        .start()
+        .await
+        .expect("simulator");
+    let mut stream = connect(&sim).await;
+    let subscribed = request(&mut stream, "SUBSCRIBE ACTS").await;
+    assert_eq!(subscribed, "SUBSCRIBE OK ACTS Subscribed\r\n");
+    let started = Instant::now();
+    send(&mut stream, "FUNCTION SetVolumeFade Input=1&Value=50%2C200").await;
+    assert_eq!(line(&mut stream).await, OK);
+    for value in ["0.4822529", "0.1157889", "0.0625"] {
+        let expected = format!("ACTS OK InputVolume 1 {value}\r\n");
+        assert_eq!(line(&mut stream).await, expected);
+    }
+    // The last publish is due 265 ms after the command.
+    assert!(started.elapsed() >= ms(265));
+    assert!(sim.uncharacterised().await.is_empty());
+}
+
+#[tokio::test]
+async fn operator_audio_changes_push_nothing_and_record_the_gap_only_when_observable() {
+    let sim = manual(XML).await;
+    let volume = |sim_xml: &str, input| {
+        let header = xml::input(sim_xml, input).expect("input");
+        xml::attr(&header, "volume")
+    };
+
+    // No connection is subscribed, so the missing pushes cannot be observed.
+    sim.operate(OperatorAction::Volume {
+        input: 1,
+        level: 50.0,
+    })
+    .await;
+    assert_eq!(volume(&sim.xml().await, 1).as_deref(), Some("6.25"));
+    assert!(sim.uncharacterised().await.is_empty());
+
+    // No capture observed an operator's audio change: nothing is pushed, and
+    // a subscribed connection makes the gap observable, so it is recorded.
+    let mut observer = connect(&sim).await;
+    subscribe(&mut observer).await;
+    sim.operate(OperatorAction::Volume {
+        input: 1,
+        level: 100.0,
+    })
+    .await;
+    assert_eq!(volume(&sim.xml().await, 1).as_deref(), Some("100"));
+    for muted in [true, false] {
+        sim.operate(OperatorAction::Mute { input: 2, muted }).await;
+        let header = xml::input(&sim.xml().await, 2).expect("input 2");
+        let expected = if muted { "True" } else { "False" };
+        assert_eq!(xml::attr(&header, "muted").as_deref(), Some(expected));
+    }
+    // The first line after the changes is the reply to a query.
+    assert_eq!(request(&mut observer, "TALLY").await, "TALLY OK 12\r\n");
+    assert_eq!(
+        sim.uncharacterised().await,
+        [
+            "notifications of an input mute change",
+            "notifications of an input volume change"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn injected_events_reach_only_subscribers_of_their_kind() {
+    let sim = manual(XML).await;
+    let mut acts = connect(&sim).await;
+    assert_eq!(
+        request(&mut acts, "SUBSCRIBE ACTS").await,
+        "SUBSCRIBE OK ACTS Subscribed\r\n"
+    );
+    sim.inject_event("TALLY OK 21").await;
+    sim.inject_event("ACTS OK Input 2 1\n").await;
+    assert_eq!(line(&mut acts).await, "ACTS OK Input 2 1\r\n");
+    assert_eq!(
+        request(&mut acts, "VERSION").await,
+        "VERSION OK 29.0.0.47\r\n",
+        "the TALLY push was not forwarded"
+    );
+}
+
+#[tokio::test]
+async fn xmltext_decodes_entities_and_records_that_no_capture_shows_one() {
+    let sim = manual(XML).await;
+    let mut stream = connect(&sim).await;
+    assert_eq!(
+        request(&mut stream, "XMLTEXT vmix/inputs/input[1]/@title").await,
+        "XMLTEXT OK A\r\n"
+    );
+    assert!(sim.uncharacterised().await.is_empty());
+    assert_eq!(
+        request(&mut stream, "XMLTEXT vmix/inputs/input[2]/@title").await,
+        "XMLTEXT OK B & C\r\n"
+    );
+    assert_eq!(
+        sim.uncharacterised().await,
+        ["XMLTEXT of a value with an XML entity"]
+    );
+}
+
+#[tokio::test]
+async fn wait_for_effect_sees_an_advance_from_another_task() {
+    let sim = std::sync::Arc::new(manual(XML).await);
+    let mut host = connect(&sim).await;
+    assert_eq!(request(&mut host, "FUNCTION CutDirect Input=2").await, OK);
+    let advancing = std::sync::Arc::clone(&sim);
+    let advance = tokio::spawn(async move {
+        tokio::task::yield_now().await;
+        advancing.advance(ms(20)).await;
+    });
+    let effect = sim
+        .wait_for_effect(|effect| effect.program == Some(2))
+        .await
+        .expect("the advance applies the cut");
+    assert_eq!(effect.elapsed, ms(20));
+    advance.await.expect("advance task");
+}
+
+#[tokio::test]
+async fn waits_give_up_after_the_configured_timeout() {
+    let timeout = ms(50);
+    let sim = SimServer::builder()
+        .clock(ClockMode::Manual)
+        .wait_timeout(timeout)
+        .start()
+        .await
+        .expect("simulator");
+    let started = Instant::now();
+    let error = sim.wait_for_effect(|_| true).await.expect_err("no effect");
+    assert!(started.elapsed() >= timeout);
+    assert_eq!(error.timeout(), timeout);
+    assert_eq!(
+        error.to_string(),
+        "the simulator did not observe the awaited event within 50ms"
+    );
+    assert!(sim.wait_for_command(|_| true).await.is_err());
+    assert!(sim.wait_for_exchange(|_| true).await.is_err());
+    assert_eq!(DEFAULT_WAIT_TIMEOUT, Duration::from_secs(5));
+}
+
+/// The configured GT stinger of the title fixture runs through its phases
+/// at the representative times the three GT traces agree on. The conformance
+/// replays of those traces check the same times against the wire.
+#[tokio::test]
+async fn a_configured_gt_stinger_runs_its_phases_at_the_captured_times() {
+    let baseline =
+        include_str!("../../tests/corpus/29.0.0.47/media-title-stinger-20261123/baseline.xml");
+    let sim = manual(baseline).await;
+    let mut host = connect(&sim).await;
+    assert_eq!(
+        request(&mut host, "FUNCTION SetStingerGTInput1 Input=3").await,
+        OK
+    );
+    assert_eq!(request(&mut host, "FUNCTION Stinger1 Input=2").await, OK);
+    sim.advance(Duration::from_secs(2)).await;
+    let phases: Vec<_> = sim
+        .applied_effects()
+        .await
+        .into_iter()
+        .skip(1)
+        .map(|effect| (effect.elapsed, effect.kind))
+        .collect();
+    let phase = |at, phase| (ms(at), EffectKind::GtStinger { source: 3, phase });
+    assert_eq!(
+        phases,
+        [
+            phase(0, GtStingerPhase::Started),
+            phase(1, GtStingerPhase::Playing),
+            phase(10, GtStingerPhase::Running),
+            phase(125, GtStingerPhase::OnAir),
+            (ms(400), EffectKind::TransitionCompleted { input: 2 }),
+            phase(1141, GtStingerPhase::Stopped),
+        ]
+    );
+    // After the last on-air TALLY reply of `media-stinger-target-20261123`
+    // and no later than the first stopped document requested in
+    // `media-title-stinger-repeat-20261123`.
+    assert!(Duration::from_micros(1_140_071) < GT_STINGER_STOP);
+    assert!(GT_STINGER_STOP <= Duration::from_micros(1_141_271));
+    assert!(sim.uncharacterised().await.is_empty());
+}
+
+#[tokio::test]
+async fn an_exchange_hook_sees_every_row_even_when_the_transcript_is_off() {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let sim = SimServer::builder()
+        .clock(ClockMode::Manual)
+        .record_transcript(false)
+        .on_exchange(move |row| {
+            let _ = sender.send(row.clone());
+        })
+        .start()
+        .await
+        .expect("simulator");
+    let mut stream = connect(&sim).await;
+    assert_eq!(
+        request(&mut stream, "VERSION").await,
+        "VERSION OK 29.0.0.47\r\n"
+    );
+    assert!(sim.transcript().await.is_empty());
+    assert_eq!(sim.commands().await, ["VERSION"]);
+    let rows: Vec<_> = receiver.try_iter().collect();
+    let bytes: Vec<_> = rows.iter().map(|row| row.bytes.as_slice()).collect();
+    assert_eq!(
+        bytes,
+        [
+            b"VERSION OK 29.0.0.47\r\n".as_slice(),
+            b"VERSION\r\n",
+            b"VERSION OK 29.0.0.47\r\n"
+        ]
+    );
+    assert!(
+        rows.windows(2)
+            .all(|pair| pair[0].sequence < pair[1].sequence)
+    );
+}
+
+#[tokio::test]
+async fn the_effects_of_a_tcp_function_carry_its_exact_command_line() {
+    let sim = manual(XML).await;
+    let mut stream = connect(&sim).await;
+    // Sent with a bare LF and an escaped input number, which the record
+    // keeps as received.
+    let command = "FUNCTION Fade Input=%32&Duration=500";
+    stream
+        .get_mut()
+        .write_all(format!("{command}\n").as_bytes())
+        .await
+        .expect("command");
+    assert_eq!(line(&mut stream).await, OK);
+    sim.advance(ms(500)).await;
+
+    let connection = newest(&sim).await;
+    let received = sim
+        .transcript()
+        .await
+        .into_iter()
+        .find(|row| row.direction == Direction::Received)
+        .expect("the command row");
+    let origin = EffectOrigin::Tcp {
+        connection,
+        sequence: received.sequence,
+        command: command.to_owned(),
+    };
+    let effects = sim.applied_effects().await;
+    let kinds: Vec<_> = effects.iter().map(|effect| effect.kind.clone()).collect();
+    assert_eq!(
+        kinds,
+        [
+            EffectKind::TransitionStarted { input: 2 },
+            EffectKind::TransitionCompleted { input: 2 },
+        ]
+    );
+    assert!(effects.iter().all(|effect| effect.origin == origin));
+    assert_eq!(sim.commands().await, [command]);
+}
+
+#[tokio::test]
+async fn a_dropped_function_reply_closes_the_connection_after_the_function_runs() {
+    let sim = manual(XML).await;
+    let faults = Faults {
+        drop_next_function_reply: true,
+        ..Faults::default()
+    };
+    sim.set_faults(faults).await;
+    let mut stream = connect(&sim).await;
+    let id = newest(&sim).await;
+    send(&mut stream, "FUNCTION CutDirect Input=2").await;
+
+    // The client sees the connection close with no reply.
+    let mut rest = Vec::new();
+    tokio::time::timeout(DEFAULT_WAIT_TIMEOUT, stream.read_to_end(&mut rest))
+        .await
+        .expect("closed in time")
+        .expect("clean close");
+    assert!(rest.is_empty(), "no reply: {rest:?}");
+    sim.wait_for_connection_closed(id)
+        .await
+        .expect("closed by the fault");
+
+    // The function ran: its cut applies at its usual time, and only the
+    // banner was sent.
+    sim.advance(ms(20)).await;
+    let effects = sim.applied_effects().await;
+    assert_eq!(effects.len(), 1);
+    assert_eq!(effects[0].kind, EffectKind::Cut { input: 2 });
+    assert_eq!(effects[0].elapsed, ms(20));
+    assert_eq!(
+        sim.function_commands().await,
+        ["FUNCTION CutDirect Input=2"]
+    );
+    let sent = sim
+        .transcript()
+        .await
+        .into_iter()
+        .filter(|row| row.direction == Direction::Sent)
+        .count();
+    assert_eq!(sent, 1, "only the banner");
+
+    // One-shot: the next FUNCTION is answered.
+    let mut next = connect(&sim).await;
+    assert_eq!(request(&mut next, "FUNCTION CutDirect Input=1").await, OK);
+}
+
+#[tokio::test]
+async fn an_ignored_function_is_acknowledged_and_changes_nothing() {
+    let sim = manual(XML).await;
+    let mut stream = connect(&sim).await;
+    let id = newest(&sim).await;
+    assert_eq!(subscribe(&mut stream).await, "TALLY OK 12\r\n");
+    let ignore = |name: &str| Faults {
+        ignore_next_function: Some(name.to_owned()),
+        ..Faults::default()
+    };
+    assert!(sim.set_connection_faults(id, ignore("CutDirect")).await);
+
+    // Another name passes through and leaves the fault in place.
+    assert_eq!(
+        request(&mut stream, "FUNCTION PreviewInput Input=1").await,
+        OK
+    );
+    for push in [
+        "ACTS OK InputPreview 2 0\r\n",
+        "ACTS OK InputPreview 1 1\r\n",
+        "TALLY OK 10\r\n",
+    ] {
+        assert_eq!(line(&mut stream).await, push);
+    }
+
+    // The named one is acknowledged, changes nothing and pushes nothing:
+    // the next line is the reply to a query.
+    assert_eq!(request(&mut stream, "FUNCTION CutDirect Input=2").await, OK);
+    sim.advance(Duration::from_secs(1)).await;
+    assert_eq!(request(&mut stream, "TALLY").await, "TALLY OK 10\r\n");
+    assert_eq!(program(&sim).await, Some(1));
+    assert_eq!(sim.applied_effects().await.len(), 1);
+
+    // One-shot: the same FUNCTION again is performed.
+    assert_eq!(request(&mut stream, "FUNCTION CutDirect Input=2").await, OK);
+    sim.advance(ms(20)).await;
+    assert_eq!(program(&sim).await, Some(2));
+    for push in [
+        "ACTS OK Input 1 0\r\n",
+        "ACTS OK Input 2 1\r\n",
+        "TALLY OK 21\r\n",
+    ] {
+        assert_eq!(line(&mut stream).await, push);
+    }
+
+    // An ignored function the simulator does not model is not
+    // uncharacterised, and every command is still recorded.
+    assert!(sim.set_connection_faults(id, ignore("PTZMoveUp")).await);
+    assert_eq!(request(&mut stream, "FUNCTION PTZMoveUp Input=1").await, OK);
+    assert!(sim.uncharacterised().await.is_empty());
+    assert_eq!(
+        sim.function_commands().await,
+        [
+            "FUNCTION PreviewInput Input=1",
+            "FUNCTION CutDirect Input=2",
+            "FUNCTION CutDirect Input=2",
+            "FUNCTION PTZMoveUp Input=1",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_tally_reply_is_written_verbatim_and_pushes_are_unaffected() {
+    let sim = manual(XML).await;
+    let faults = Faults {
+        tally_reply: Some("12x 9".into()),
+        ..Faults::default()
+    };
+    sim.set_faults(faults).await;
+    let mut stream = connect(&sim).await;
+    assert_eq!(request(&mut stream, "TALLY").await, "TALLY OK 12x 9\r\n");
+    assert_eq!(
+        request(&mut stream, "TALLY").await,
+        "TALLY OK 12x 9\r\n",
+        "lasting"
+    );
+
+    // The subscription's tally and the pushes report the switcher.
+    assert_eq!(subscribe(&mut stream).await, "TALLY OK 12\r\n");
+    sim.operate(OperatorAction::Preview(1)).await;
+    for push in [
+        "ACTS OK InputPreview 2 0\r\n",
+        "ACTS OK InputPreview 1 1\r\n",
+        "TALLY OK 10\r\n",
+    ] {
+        assert_eq!(line(&mut stream).await, push);
+    }
+    assert_eq!(request(&mut stream, "TALLY").await, "TALLY OK 12x 9\r\n");
+    sim.set_faults(Faults::default()).await;
+    assert_eq!(request(&mut stream, "TALLY").await, "TALLY OK 10\r\n");
+}
+
+#[tokio::test]
+async fn next_connection_faults_apply_to_the_next_connection_only() {
+    let sim = manual(XML).await;
+    let tally = |value: &str| Faults {
+        tally_reply: Some(value.to_owned()),
+        ..Faults::default()
+    };
+    sim.set_faults(tally("server")).await;
+    let mut open = connect(&sim).await;
+    sim.set_next_connection_faults(tally("replaced")).await;
+    // A second call before an accept replaces the first.
+    sim.set_next_connection_faults(tally("next")).await;
+    let mut next = connect(&sim).await;
+    let mut after = connect(&sim).await;
+    assert_eq!(request(&mut open, "TALLY").await, "TALLY OK server\r\n");
+    assert_eq!(request(&mut next, "TALLY").await, "TALLY OK next\r\n");
+    assert_eq!(request(&mut after, "TALLY").await, "TALLY OK server\r\n");
+
+    // They are the connection's own, so the server-wide faults do not apply
+    // to it.
+    sim.set_next_connection_faults(Faults::default()).await;
+    let mut own = connect(&sim).await;
+    assert_eq!(request(&mut own, "TALLY").await, "TALLY OK 12\r\n");
+    assert_eq!(request(&mut after, "TALLY").await, "TALLY OK server\r\n");
+}
+
+/// Program 3, Preview 1: tally `201`.
+fn replacement() -> String {
+    Document::new()
+        .input("Colour", "X")
+        .input("Colour", "Y")
+        .input("Colour", "Z")
+        .program(3)
+        .preview(1)
+        .to_xml()
+}
+
+#[tokio::test]
+async fn a_replaced_document_is_served_without_an_effect_or_a_push() {
+    let sim = manual(XML).await;
+    let mut observer = connect(&sim).await;
+    assert_eq!(subscribe(&mut observer).await, "TALLY OK 12\r\n");
+    sim.operate(OperatorAction::Preview(1)).await;
+    for push in [
+        "ACTS OK InputPreview 2 0\r\n",
+        "ACTS OK InputPreview 1 1\r\n",
+        "TALLY OK 10\r\n",
+    ] {
+        assert_eq!(line(&mut observer).await, push);
+    }
+    // A cut pending at 20 ms.
+    let mut host = connect(&sim).await;
+    assert_eq!(request(&mut host, "FUNCTION CutDirect Input=2").await, OK);
+    let effects = sim.applied_effects().await;
+
+    // Stored as the builder stores a document.
+    let replacement = replacement();
+    sim.replace_document(format!("\u{feff}\n{}\n", replacement.trim_end()))
+        .await
+        .expect("a vMix document");
+    assert_eq!(sim.xml().await, replacement);
+    assert_eq!(sim.applied_effects().await, effects);
+    assert!(sim.uncharacterised().await.is_empty());
+    // No push precedes the replies, which report the new document.
+    assert_eq!(request(&mut observer, "TALLY").await, "TALLY OK 201\r\n");
+    assert_eq!(xml_query(&mut observer).await, replacement.as_bytes());
+
+    // The pending cut applies to the new document.
+    sim.advance(ms(20)).await;
+    let cut = sim.applied_effects().await.pop().expect("the cut");
+    assert_eq!(cut.kind, EffectKind::Cut { input: 2 });
+    assert_eq!((cut.before_program, cut.program), (Some(3), Some(2)));
+    assert_eq!(line(&mut observer).await, "ACTS OK Input 3 0\r\n");
+
+    let served = sim.xml().await;
+    let error = sim
+        .replace_document("<html></html>")
+        .await
+        .expect_err("not a vMix document");
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    assert_eq!(sim.xml().await, served);
+}
+
+#[tokio::test]
+async fn a_replaced_document_is_observed_at_once_while_effects_are_held() {
+    let sim = manual(XML).await;
+    let mut observer = connect(&sim).await;
+    assert_eq!(subscribe(&mut observer).await, "TALLY OK 12\r\n");
+    sim.set_observation_delay(ObservationDelay::After(ms(100)))
+        .await;
+    sim.operate(OperatorAction::Preview(1)).await;
+    assert_eq!(request(&mut observer, "TALLY").await, "TALLY OK 12\r\n");
+
+    let replacement = replacement();
+    sim.replace_document(replacement.clone())
+        .await
+        .expect("a vMix document");
+    assert_eq!(request(&mut observer, "TALLY").await, "TALLY OK 201\r\n");
+    assert_eq!(xml_query(&mut observer).await, replacement.as_bytes());
+
+    // The held preview keeps its pushes, sent at its release; queries still
+    // report the replaced document.
+    sim.advance(ms(100)).await;
+    for push in [
+        "ACTS OK InputPreview 2 0\r\n",
+        "ACTS OK InputPreview 1 1\r\n",
+        "TALLY OK 10\r\n",
+    ] {
+        assert_eq!(line(&mut observer).await, push);
+    }
+    assert_eq!(request(&mut observer, "TALLY").await, "TALLY OK 201\r\n");
+}

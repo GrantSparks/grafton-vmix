@@ -1,0 +1,119 @@
+[package]
+name = "grafton-vmix"
+version = "1.0.0"
+edition = "2024"
+# The oldest compiler that builds and tests every feature. The code uses let
+# chains (1.88); quick-xml 0.42 needs 1.86. CI runs the full test suite on it.
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+description = "Async client, state model and captured-behaviour simulator for the vMix TCP API"
+repository = "https://github.com/GrantSparks/grafton-vmix"
+readme = "README.md"
+keywords = ["vmix", "broadcast", "video", "switcher", "tally"]
+categories = ["api-bindings", "multimedia::video", "network-programming"]
+# The package carries the library, its examples and the documents a user reads
+# offline. The captured corpus, the capture tool and the repository machinery
+# stay in the repository; CI checks the package file list.
+include = [
+    "/src/**",
+    "/examples/**",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/LICENSE-MIT",
+    "/LICENSE-APACHE",
+]
+
+[features]
+default = ["client"]
+# Async TCP client: connection, events, reconnection and gated send.
+client = ["dep:tokio"]
+# Captured-behaviour simulator. Independent of `client` by design: it is the
+# client's test oracle and shares no code with it (tests/sim_independence.rs).
+sim = ["dep:tokio"]
+# `Serialize`/`Deserialize` on every public data type.
+serde = []
+# `schemars::JsonSchema` on every type `serde` covers, describing its JSON form.
+schemars = ["serde", "dep:schemars"]
+# `ts_rs::TS` on every type `serde` covers, describing its JSON form.
+ts-rs = ["serde", "dep:ts-rs"]
+
+[dependencies]
+percent-encoding = "2.3.1"
+quick-xml = { version = "0.42", features = ["serialize", "overlapped-lists"] }
+schemars = { version = "1.2", optional = true }
+serde = { version = "1.0.194", features = ["derive"] }
+thiserror = "2.0"
+# The types whose serde form ts-rs cannot read (a `try_from`/`into` or a
+# `with` conversion) state their TypeScript type, and tests/typescript.rs
+# checks each, so the warnings for those serde attributes are noise.
+ts-rs = { version = "12.0.1", optional = true, features = ["no-serde-warnings"] }
+tokio = { version = "1.38", optional = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+
+[dev-dependencies]
+base64 = "0.23"
+flate2 = "1.0.28"
+jsonschema = { version = "0.64", default-features = false }
+serde_json = "1.0.127"
+tokio = { version = "1.38", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+
+[[bin]]
+name = "grafton-vmix-sim"
+required-features = ["sim"]
+
+[[example]]
+name = "state"
+required-features = ["client"]
+
+[[example]]
+name = "tally"
+required-features = ["client"]
+
+[[example]]
+name = "simulator"
+required-features = ["client", "sim"]
+
+[[test]]
+name = "client"
+required-features = ["client", "sim"]
+
+[[test]]
+name = "sim_conformance"
+required-features = ["sim"]
+
+[[test]]
+name = "sim_operator_timeline"
+required-features = ["sim"]
+
+[[test]]
+name = "sim_cli"
+required-features = ["sim"]
+
+[[test]]
+name = "json_schema"
+required-features = ["schemars"]
+
+[[test]]
+name = "typescript"
+required-features = ["ts-rs"]
+
+[[test]]
+name = "live"
+required-features = ["client"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+unreachable_pub = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs)"] }
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+dbg_macro = "deny"

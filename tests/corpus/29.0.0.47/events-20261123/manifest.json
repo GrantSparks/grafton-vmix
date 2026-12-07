@@ -1,0 +1,356 @@
+{
+  "schemaVersion": 1,
+  "mode": "driveEvents",
+  "host": "vmix.example",
+  "port": 8099,
+  "scenarios": [
+    {
+      "name": "preview-events",
+      "commands": [
+        "FUNCTION PreviewInput Input=3"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "preview-events-0.xml",
+          "elapsedNs": 1351587
+        },
+        {
+          "file": "preview-events-1.xml",
+          "elapsedNs": 53372564
+        },
+        {
+          "file": "preview-events-2.xml",
+          "elapsedNs": 255085622
+        },
+        {
+          "file": "preview-events-3.xml",
+          "elapsedNs": 1356905833
+        }
+      ],
+      "transcriptStart": 9,
+      "transcriptEnd": 54,
+      "restored": true
+    },
+    {
+      "name": "cut-events",
+      "commands": [
+        "FUNCTION CutDirect Input=3"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "cut-events-0.xml",
+          "elapsedNs": 1595590
+        },
+        {
+          "file": "cut-events-1.xml",
+          "elapsedNs": 52989436
+        },
+        {
+          "file": "cut-events-2.xml",
+          "elapsedNs": 254821177
+        },
+        {
+          "file": "cut-events-3.xml",
+          "elapsedNs": 1356471581
+        }
+      ],
+      "transcriptStart": 54,
+      "transcriptEnd": 100,
+      "restored": true
+    },
+    {
+      "name": "pipeline-current-drop",
+      "commands": [
+        "FUNCTION CutDirect Input=3",
+        "FUNCTION CutDirect Input=1"
+      ],
+      "replies": [
+        "FUNCTION OK Completed",
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "pipeline-current-drop-0.xml",
+          "elapsedNs": 1396222
+        },
+        {
+          "file": "pipeline-current-drop-1.xml",
+          "elapsedNs": 55176744
+        },
+        {
+          "file": "pipeline-current-drop-2.xml",
+          "elapsedNs": 256960858
+        },
+        {
+          "file": "pipeline-current-drop-3.xml",
+          "elapsedNs": 1358797044
+        }
+      ],
+      "transcriptStart": 100,
+      "transcriptEnd": 147,
+      "restored": true
+    },
+    {
+      "name": "pipeline-last-wins",
+      "commands": [
+        "FUNCTION CutDirect Input=3",
+        "FUNCTION CutDirect Input=4"
+      ],
+      "replies": [
+        "FUNCTION OK Completed",
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "pipeline-last-wins-0.xml",
+          "elapsedNs": 1362041
+        },
+        {
+          "file": "pipeline-last-wins-1.xml",
+          "elapsedNs": 53074511
+        },
+        {
+          "file": "pipeline-last-wins-2.xml",
+          "elapsedNs": 255241174
+        },
+        {
+          "file": "pipeline-last-wins-3.xml",
+          "elapsedNs": 1357114738
+        }
+      ],
+      "transcriptStart": 147,
+      "transcriptEnd": 194,
+      "restored": true
+    },
+    {
+      "name": "overlay-in",
+      "commands": [
+        "FUNCTION OverlayInput1In Input=5"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "overlay-in-0.xml",
+          "elapsedNs": 1132773
+        },
+        {
+          "file": "overlay-in-1.xml",
+          "elapsedNs": 52567240
+        },
+        {
+          "file": "overlay-in-2.xml",
+          "elapsedNs": 254115963
+        },
+        {
+          "file": "overlay-in-3.xml",
+          "elapsedNs": 1355756219
+        }
+      ],
+      "transcriptStart": 194,
+      "transcriptEnd": 241,
+      "restored": true
+    },
+    {
+      "name": "overlay-toggle",
+      "commands": [
+        "FUNCTION OverlayInput1 Input=5",
+        "FUNCTION OverlayInput1 Input=5"
+      ],
+      "replies": [
+        "FUNCTION OK Completed",
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "overlay-toggle-0.xml",
+          "elapsedNs": 1084457
+        },
+        {
+          "file": "overlay-toggle-1.xml",
+          "elapsedNs": 52447248
+        },
+        {
+          "file": "overlay-toggle-2.xml",
+          "elapsedNs": 254230955
+        },
+        {
+          "file": "overlay-toggle-3.xml",
+          "elapsedNs": 1355847416
+        }
+      ],
+      "transcriptStart": 241,
+      "transcriptEnd": 290,
+      "restored": true
+    },
+    {
+      "name": "overlay-out",
+      "commands": [
+        "FUNCTION OverlayInput1In Input=5",
+        "FUNCTION OverlayInput1Out"
+      ],
+      "replies": [
+        "FUNCTION OK Completed",
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "overlay-out-0.xml",
+          "elapsedNs": 1322767
+        },
+        {
+          "file": "overlay-out-1.xml",
+          "elapsedNs": 53772418
+        },
+        {
+          "file": "overlay-out-2.xml",
+          "elapsedNs": 255474182
+        },
+        {
+          "file": "overlay-out-3.xml",
+          "elapsedNs": 1357207982
+        }
+      ],
+      "transcriptStart": 290,
+      "transcriptEnd": 340,
+      "restored": true
+    },
+    {
+      "name": "all-overlays-off",
+      "commands": [
+        "FUNCTION OverlayInput1In Input=5",
+        "FUNCTION OverlayInputAllOff"
+      ],
+      "replies": [
+        "FUNCTION OK Completed",
+        "FUNCTION OK Completed"
+      ],
+      "snapshots": [
+        {
+          "file": "all-overlays-off-0.xml",
+          "elapsedNs": 1388961
+        },
+        {
+          "file": "all-overlays-off-1.xml",
+          "elapsedNs": 53326832
+        },
+        {
+          "file": "all-overlays-off-2.xml",
+          "elapsedNs": 254835129
+        },
+        {
+          "file": "all-overlays-off-3.xml",
+          "elapsedNs": 1357354842
+        }
+      ],
+      "transcriptStart": 340,
+      "transcriptEnd": 405,
+      "restored": true
+    },
+    {
+      "name": "unknown-command",
+      "commands": [
+        "NOTACOMMAND"
+      ],
+      "replies": [
+        "NOTACOMMAND ER Unknown Command"
+      ],
+      "snapshots": [
+        {
+          "file": "unknown-command-0.xml",
+          "elapsedNs": 1447423
+        },
+        {
+          "file": "unknown-command-1.xml",
+          "elapsedNs": 53505859
+        },
+        {
+          "file": "unknown-command-2.xml",
+          "elapsedNs": 255316936
+        },
+        {
+          "file": "unknown-command-3.xml",
+          "elapsedNs": 1357384199
+        }
+      ],
+      "transcriptStart": 405,
+      "transcriptEnd": 445,
+      "restored": true
+    },
+    {
+      "name": "missing-xmltext",
+      "commands": [
+        "XMLTEXT vmix/noSuchEntry"
+      ],
+      "replies": [
+        "XMLTEXT ER XML Entry Not Found"
+      ],
+      "snapshots": [
+        {
+          "file": "missing-xmltext-0.xml",
+          "elapsedNs": 1153112
+        },
+        {
+          "file": "missing-xmltext-1.xml",
+          "elapsedNs": 52636704
+        },
+        {
+          "file": "missing-xmltext-2.xml",
+          "elapsedNs": 254223831
+        },
+        {
+          "file": "missing-xmltext-3.xml",
+          "elapsedNs": 1356695997
+        }
+      ],
+      "transcriptStart": 445,
+      "transcriptEnd": 485,
+      "restored": true
+    },
+    {
+      "name": "duplicate-subscribe",
+      "commands": [
+        "SUBSCRIBE TALLY",
+        "SUBSCRIBE ACTS",
+        "SUBSCRIBE TALLY",
+        "SUBSCRIBE ACTS"
+      ],
+      "replies": [
+        "SUBSCRIBE OK TALLY Subscribed",
+        "SUBSCRIBE OK ACTS Subscribed",
+        "SUBSCRIBE OK TALLY Subscribed",
+        "SUBSCRIBE OK ACTS Subscribed"
+      ],
+      "snapshots": [
+        {
+          "file": "duplicate-subscribe-0.xml",
+          "elapsedNs": 1272661
+        },
+        {
+          "file": "duplicate-subscribe-1.xml",
+          "elapsedNs": 52821620
+        },
+        {
+          "file": "duplicate-subscribe-2.xml",
+          "elapsedNs": 254545564
+        },
+        {
+          "file": "duplicate-subscribe-3.xml",
+          "elapsedNs": 1356397204
+        }
+      ],
+      "transcriptStart": 485,
+      "transcriptEnd": 533,
+      "restored": true
+    }
+  ],
+  "completed": true,
+  "restored": true
+}

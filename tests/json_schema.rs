@@ -1,0 +1,560 @@
+//! The JSON Schemas of the `schemars` feature describe the JSON the `serde`
+//! feature writes. Every value checked here serializes to JSON its type's
+//! schema accepts and reads back to the same JSON: each state document in
+//! the capture corpus, a project file, tallies, activators, endpoints, every
+//! function parameter and, with the simulator, the records of a run. The
+//! closed sets serialized through a conversion (bus letters, numbered
+//! channels, tally digits) list exactly their members, and their schemas
+//! reject what deserialization rejects.
+
+// The whole crate is test code, so helpers may unwrap like the tests.
+#![cfg(test)]
+
+use std::{fmt::Debug, fs, path::Path, time::Duration};
+
+use grafton_vmix::{
+    Activator, Endpoint, InputRef, State, Tally,
+    function::{
+        AddInputKind, AudioBus, MixBus, OutputSlot, OutputSource, OverlayChannel, Stinger,
+        StreamIndex, TitleFieldRef, TransitionButton,
+    },
+    preset::{Preset, ReferenceField},
+    state::{InputKind, InputState, TitleFieldKind},
+    switcher::BusEffect,
+    tally::TallyState,
+};
+use schemars::{JsonSchema, schema_for};
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+
+/// `T`'s JSON Schema.
+fn schema<T: JsonSchema>() -> Value {
+    serde_json::to_value(schema_for!(T)).expect("schema as JSON")
+}
+
+/// The reasons `T`'s schema rejects `json`, empty when it accepts it.
+fn violations<T: JsonSchema>(json: &Value) -> Vec<String> {
+    let schema = schema::<T>();
+    let validator = jsonschema::validator_for(&schema).expect("a valid schema");
+    validator
+        .iter_errors(json)
+        .map(|error| error.to_string())
+        .collect()
+}
+
+/// `value` serializes to JSON its type's schema accepts, and reads back to
+/// the same JSON.
+fn check<T: Serialize + DeserializeOwned + JsonSchema>(value: &T) {
+    let json = serde_json::to_value(value).expect("serializes");
+    let violations = violations::<T>(&json);
+    assert!(
+        violations.is_empty(),
+        "{} rejects {json}:\n{}",
+        std::any::type_name::<T>(),
+        violations.join("\n")
+    );
+    let back: T = serde_json::from_value(json.clone()).expect("reads back");
+    assert_eq!(serde_json::to_value(&back).expect("serializes again"), json);
+}
+
+/// Neither `T`'s schema nor deserialization accepts `json`.
+fn rejects<T: DeserializeOwned + JsonSchema + Debug>(json: &Value) {
+    assert!(
+        !violations::<T>(json).is_empty(),
+        "the {} schema accepts {json}",
+        std::any::type_name::<T>()
+    );
+    let read = serde_json::from_value::<T>(json.clone());
+    assert!(read.is_err(), "{json} deserializes to {read:?}");
+}
+
+/// The schema of a closed set lists exactly what its members serialize to.
+fn lists_exactly<T: Serialize + DeserializeOwned + JsonSchema>(members: &[T]) {
+    for member in members {
+        check(member);
+    }
+    let listed = schema::<T>()["enum"].clone();
+    assert_eq!(listed, json!(members), "{}", std::any::type_name::<T>());
+}
+
+/// Every state document the corpus holds.
+fn corpus_states() -> Vec<(String, State)> {
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus");
+    let mut documents = Vec::new();
+    let mut pending = vec![corpus];
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(&dir).expect("corpus directory") {
+            let path = entry.expect("corpus entry").path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|extension| extension == "xml") {
+                let text = fs::read_to_string(&path).expect("corpus document");
+                let state = State::parse(&text).unwrap_or_else(|error| {
+                    panic!("{} is not a state document: {error}", path.display())
+                });
+                documents.push((path.display().to_string(), state));
+            }
+        }
+    }
+    documents.sort_by(|a, b| a.0.cmp(&b.0));
+    documents
+}
+
+#[test]
+fn every_captured_state_document_matches_the_schema() {
+    let states = corpus_states();
+    assert!(
+        states.len() > 20,
+        "the corpus holds {} documents",
+        states.len()
+    );
+    let mut previous = Tally::default();
+    for (_, state) in &states {
+        check(state);
+        let tally = state.tally();
+        check(&tally);
+        for change in tally.changes(&previous) {
+            check(&change);
+        }
+        previous = tally;
+        for input in &state.inputs {
+            check(&input.kind());
+            check(&input.state);
+        }
+    }
+}
+
+#[test]
+fn a_project_file_matches_the_schema() {
+    let preset = Preset::parse(
+        r#"<XML>
+  <Version>9</Version>
+  <Input Type="4000" Key="source-1" OriginalTitle="STUDIO-PC (Feed 1)"
+         PTZProvider="Example PTZ" PTZConnection="192.0.2.21"
+         NDISourceName="STUDIO-PC (Feed 1)" />
+  <Input Type="22" Key="virtual-wide" Title="Feed 1 Wide"
+         VirtualInputKey="source-1" ShaderSource="source-1" />
+  <Input Type="22" Key="virtual-close" Title="Feed 1 Close"
+         VirtualInputKey="00000000-0000-0000-0000-000000000000"
+         ShaderSource="source-1" />
+</XML>"#,
+    )
+    .expect("a project file");
+    check(&preset);
+    let references: Vec<_> = preset
+        .inputs
+        .iter()
+        .filter_map(|input| input.source_reference())
+        .collect();
+    assert_eq!(references.len(), 2);
+    for reference in &references {
+        check(reference);
+    }
+    check(&ReferenceField::VirtualInputKey);
+    check(&ReferenceField::ShaderSource);
+}
+
+#[test]
+fn values_parsed_from_text_match_their_schemas() {
+    for digits in ["", "0", "0120", "2222"] {
+        check(&Tally::parse(digits).expect("tally digits"));
+    }
+    for fields in [
+        "Input 4 1",
+        "Overlay1 5 0",
+        "FadeToBlack 1",
+        "InputPlaying 2 1",
+    ] {
+        check(&Activator::parse(fields).expect("activator"));
+    }
+    for address in [
+        "192.0.2.10",
+        "192.0.2.10:9000",
+        "[2001:db8::1]:8099",
+        "vmix.example",
+    ] {
+        check(&address.parse::<Endpoint>().expect("endpoint"));
+    }
+    for state in [TallyState::Off, TallyState::Program, TallyState::Preview] {
+        check(&state);
+    }
+}
+
+#[test]
+fn every_enumeration_matches_its_schema() {
+    for kind in [
+        InputKind::Ndi,
+        InputKind::Virtual,
+        InputKind::Colour,
+        InputKind::Blank,
+        InputKind::Gt,
+        InputKind::Other,
+    ] {
+        check(&kind);
+    }
+    for state in [
+        InputState::Running,
+        InputState::Paused,
+        InputState::Other("Completed".to_owned()),
+        InputState::Unknown,
+    ] {
+        check(&state);
+    }
+    for kind in [
+        TitleFieldKind::Text,
+        TitleFieldKind::Color,
+        TitleFieldKind::Image,
+    ] {
+        check(&kind);
+    }
+    for effect in [
+        BusEffect::Preview,
+        BusEffect::Program,
+        BusEffect::Transition,
+        BusEffect::FadeToBlack,
+    ] {
+        check(&effect);
+    }
+    for kind in [
+        AddInputKind::Video,
+        AddInputKind::Image,
+        AddInputKind::Photos,
+        AddInputKind::Title,
+        AddInputKind::VideoList,
+        AddInputKind::Colour,
+        AddInputKind::AudioFile,
+        AddInputKind::Flash,
+        AddInputKind::PowerPoint,
+    ] {
+        check(&kind);
+    }
+    for slot in [
+        OutputSlot::Output2,
+        OutputSlot::Output3,
+        OutputSlot::Output4,
+        OutputSlot::External2,
+        OutputSlot::Fullscreen,
+        OutputSlot::Fullscreen2,
+    ] {
+        check(&slot);
+    }
+    for input in [
+        InputRef::Number(3),
+        InputRef::Key("6f3d2a10-1c4b-4d62-9a8e-0b1c2d3e4f50".to_owned()),
+        InputRef::Title("Camera 1".to_owned()),
+    ] {
+        check(&input);
+        check(&OutputSource::Input(input));
+    }
+    for source in [
+        OutputSource::Output,
+        OutputSource::Preview,
+        OutputSource::MultiView,
+        OutputSource::Replay,
+        OutputSource::Mix(2),
+    ] {
+        check(&source);
+    }
+    for field in [
+        TitleFieldRef::Name("Headline.Text".to_owned()),
+        TitleFieldRef::Index(1),
+    ] {
+        check(&field);
+    }
+}
+
+#[test]
+fn closed_sets_list_exactly_their_members() {
+    lists_exactly(&AudioBus::ALL);
+    lists_exactly(&MixBus::ALL);
+    lists_exactly(&OverlayChannel::ALL);
+    lists_exactly(&Stinger::ALL);
+    lists_exactly(&StreamIndex::ALL);
+    lists_exactly(&TransitionButton::ALL);
+}
+
+#[test]
+fn schemas_reject_what_deserialization_rejects() {
+    rejects::<AudioBus>(&json!("H"));
+    rejects::<AudioBus>(&json!("M"));
+    rejects::<MixBus>(&json!("Z"));
+    rejects::<OverlayChannel>(&json!(0));
+    rejects::<OverlayChannel>(&json!(9));
+    rejects::<Stinger>(&json!(9));
+    rejects::<StreamIndex>(&json!(-1));
+    rejects::<StreamIndex>(&json!(3));
+    rejects::<StreamIndex>(&json!("0"));
+    rejects::<TransitionButton>(&json!(5));
+    rejects::<Tally>(&json!("0123"));
+    rejects::<Tally>(&json!(12));
+}
+
+#[test]
+fn json_names_are_camel_case_and_durations_are_milliseconds() {
+    let state = State::parse(
+        r#"<vmix><version>29.0.0.47</version><inputs>
+  <input key="a1" number="1" type="VideoList" title="Clips" state="Running"
+         position="1500" duration="9007199254740993" loop="False">Clips</input>
+</inputs><transitions><transition number="1" effect="Fade" duration="500"/></transitions>
+<active>1</active><preview>1</preview><fadeToBlack>False</fadeToBlack></vmix>"#,
+    )
+    .expect("a state document");
+    let json = serde_json::to_value(&state).expect("serializes");
+    assert_eq!(json["fadeToBlack"], json!(false));
+    assert_eq!(json["inputs"][0]["inputType"], json!("VideoList"));
+    assert_eq!(json["inputs"][0]["state"], json!("running"));
+    assert_eq!(json["inputs"][0]["position"], json!(1500));
+    // Rust keeps the exact integer even above JavaScript's safe range.
+    let duration_ms = 9_007_199_254_740_993_u64;
+    assert_eq!(json["inputs"][0]["duration"], json!(duration_ms));
+    assert_eq!(json["transitions"][0]["duration"], json!(500));
+    assert_eq!(
+        serde_json::to_value(OutputSource::Input(InputRef::Number(3))).expect("serializes"),
+        json!({ "input": { "number": 3 } })
+    );
+    assert_eq!(
+        serde_json::to_value(AddInputKind::VideoList).expect("serializes"),
+        json!("videoList")
+    );
+    let round_tripped: State = serde_json::from_value(json).expect("reads back");
+    assert_eq!(
+        round_tripped.inputs[0].duration,
+        Some(Duration::from_millis(duration_ms))
+    );
+}
+
+#[test]
+fn absent_values_are_null_and_match_the_schema() {
+    let state = State::parse(
+        r#"<vmix><inputs><input key="a1" number="1" type="NDI" title="Camera 1" audiobusses="M" volume="loud">Camera 1</input></inputs><transitions><transition number="1" effect="Fade"/></transitions><outputs><output type="output" number="1" source="Output"/></outputs><audio><master volume="NaN"/><busA muted="maybe"/></audio></vmix>"#,
+    )
+    .expect("a state document");
+    check(&state);
+    let json = serde_json::to_value(&state).expect("serializes");
+    assert_eq!(json["recording"], Value::Null);
+    assert_eq!(json["inputs"][0].get("position"), Some(&Value::Null));
+    assert_eq!(json["inputs"][0].get("duration"), Some(&Value::Null));
+    assert_eq!(json["inputs"][0]["looping"], Value::Null);
+    assert_eq!(json["inputs"][0]["audio"]["volume"], Value::Null);
+    assert_eq!(json["transitions"][0].get("duration"), Some(&Value::Null));
+    assert_eq!(json["outputs"][0]["ndi"], Value::Null);
+    assert_eq!(json["audio"]["master"]["volume"], Value::Null);
+    assert_eq!(json["audio"]["buses"][0]["muted"], Value::Null);
+
+    // The schema does not require an optional key, and deserialization
+    // reads a missing one as `None`, durations included.
+    let mut trimmed = json;
+    for key in ["position", "duration", "looping"] {
+        trimmed["inputs"][0]
+            .as_object_mut()
+            .expect("an input object")
+            .remove(key);
+    }
+    trimmed["transitions"][0]
+        .as_object_mut()
+        .expect("a transition object")
+        .remove("duration");
+    assert!(violations::<State>(&trimmed).is_empty());
+    let back: State = serde_json::from_value(trimmed).expect("reads back");
+    assert_eq!(back, state);
+}
+
+#[cfg(feature = "sim")]
+mod sim {
+    use std::time::Duration;
+
+    use grafton_vmix::sim::{
+        BareCutTiming, ClockMode, Direction, EffectKind, FadeToBlackOnTiming, GtStingerPhase,
+        ObservationDelay, OperatorAction, SimServer, UnconfiguredStreamingNotification, Variants,
+    };
+    use serde::Deserialize;
+    use serde_json::json;
+    use tokio::{
+        io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+        net::TcpStream,
+    };
+
+    use super::{check, violations};
+
+    /// The records of a run on the manual clock: functions over TCP, console
+    /// actions, and a scheduled action before and after it runs.
+    #[tokio::test]
+    async fn the_records_of_a_run_match_their_schemas() {
+        let sim = SimServer::builder()
+            .clock(ClockMode::Manual)
+            .record_transcript(true)
+            .start()
+            .await
+            .expect("simulator");
+        let mut stream =
+            BufReader::new(TcpStream::connect(sim.local_addr()).await.expect("connect"));
+        let mut line = String::new();
+        stream.read_line(&mut line).await.expect("banner");
+        for command in [
+            "FUNCTION PreviewInput Input=2",
+            "FUNCTION Fade Input=3&Duration=500",
+            "FUNCTION CutDirect Input=4",
+            "XML",
+        ] {
+            stream
+                .get_mut()
+                .write_all(format!("{command}\r\n").as_bytes())
+                .await
+                .expect("command");
+            line.clear();
+            stream.read_line(&mut line).await.expect("reply");
+            sim.advance(Duration::from_secs(1)).await;
+        }
+        for action in [
+            OperatorAction::Preview(5),
+            OperatorAction::Cut(6),
+            OperatorAction::Transition {
+                input: 7,
+                duration: Duration::from_millis(250),
+            },
+            OperatorAction::Overlay {
+                channel: 1,
+                input: Some(8),
+            },
+            OperatorAction::Volume {
+                input: 2,
+                level: 50.0,
+            },
+            OperatorAction::Mute {
+                input: 2,
+                muted: true,
+            },
+            OperatorAction::AddColour,
+            OperatorAction::Remove(9),
+        ] {
+            check(&action);
+            sim.operate(action).await;
+        }
+        let id = sim
+            .schedule(Duration::from_secs(60), OperatorAction::Preview(3))
+            .await;
+        check(&id);
+        let scheduled = sim.scheduled().await;
+        assert_eq!(scheduled.len(), 1);
+        check(&scheduled[0]);
+        sim.advance(Duration::from_secs(60)).await;
+
+        let exchanges = sim.transcript().await;
+        assert!(
+            exchanges
+                .iter()
+                .any(|exchange| exchange.direction == Direction::Received)
+        );
+        for exchange in &exchanges {
+            check(exchange);
+            check(&exchange.connection);
+            check(&exchange.sequence);
+            let json = serde_json::to_value(exchange).expect("serializes");
+            assert_eq!(
+                json["elapsed"].as_u64().map(u128::from),
+                Some(exchange.elapsed.as_millis())
+            );
+        }
+        let effects = sim.applied_effects().await;
+        assert!(effects.iter().any(|effect| effect.schedule.is_some()));
+        assert!(
+            effects
+                .iter()
+                .any(|effect| matches!(effect.kind, EffectKind::TransitionCompleted { .. }))
+        );
+        for effect in &effects {
+            check(effect);
+            check(&effect.origin);
+            check(&effect.kind);
+            let json = serde_json::to_value(effect).expect("serializes");
+            assert_eq!(
+                json["elapsed"].as_u64().map(u128::from),
+                Some(effect.elapsed.as_millis())
+            );
+            if let Some(schedule) = effect.schedule {
+                assert_eq!(json["schedule"]["offset"], json!(60_000));
+                assert_eq!(schedule.offset, Duration::from_secs(60));
+            }
+        }
+        let json = serde_json::to_value(scheduled[0]).expect("serializes");
+        assert_eq!(json["offset"], json!(60_000));
+        assert_eq!(json["action"], json!({ "preview": 3 }));
+        // Whole milliseconds, the sub-millisecond part dropped.
+        let transition = OperatorAction::Transition {
+            input: 2,
+            duration: Duration::from_micros(2_999),
+        };
+        assert_eq!(
+            serde_json::to_value(transition).expect("serializes"),
+            json!({ "transition": { "input": 2, "duration": 2 } })
+        );
+    }
+
+    #[test]
+    fn started_transition_tally_settings_accept_omitted_options() {
+        let mut json = json!({
+            "bareCut": "standard",
+            "fadeToBlackOn": "deferred",
+            "unconfiguredStreaming": "stoppedAfterDelay"
+        });
+        assert!(violations::<Variants>(&json).is_empty());
+        let variants = Variants::deserialize(&json).expect("older variant profile");
+        assert_eq!(variants, Variants::default());
+
+        json["startedTransitionTallies"] = json!({ "merge": true });
+        assert!(violations::<Variants>(&json).is_empty());
+        let variants = Variants::deserialize(&json).expect("partial variant profile");
+        let tallies = variants.started_transition_tallies;
+        assert_eq!(
+            (tallies.fade, tallies.merge, tallies.zoom),
+            (false, true, false)
+        );
+        check(&variants);
+    }
+
+    #[test]
+    fn the_simulator_settings_match_their_schemas() {
+        check(&Variants::default());
+        for mode in [ClockMode::RealTime, ClockMode::Manual] {
+            check(&mode);
+        }
+        for timing in [BareCutTiming::Standard, BareCutTiming::Late] {
+            check(&timing);
+        }
+        for timing in [
+            FadeToBlackOnTiming::Deferred,
+            FadeToBlackOnTiming::Immediate,
+        ] {
+            check(&timing);
+        }
+        for notification in [
+            UnconfiguredStreamingNotification::StoppedAfterDelay,
+            UnconfiguredStreamingNotification::Silent,
+        ] {
+            check(&notification);
+        }
+        for delay in [
+            ObservationDelay::Immediate,
+            ObservationDelay::After(Duration::from_millis(40)),
+            ObservationDelay::AfterNextFunction,
+        ] {
+            check(&delay);
+        }
+        assert_eq!(
+            serde_json::to_value(ObservationDelay::After(Duration::from_millis(40)))
+                .expect("serializes"),
+            json!({ "after": 40 })
+        );
+        for phase in [
+            GtStingerPhase::Started,
+            GtStingerPhase::Playing,
+            GtStingerPhase::Running,
+            GtStingerPhase::OnAir,
+            GtStingerPhase::Stopped,
+        ] {
+            check(&EffectKind::GtStinger { source: 2, phase });
+        }
+        check(&Direction::Sent);
+        check(&Direction::Received);
+    }
+}

@@ -1,0 +1,157 @@
+{
+  "schemaVersion": 1,
+  "mode": "edgeQueries",
+  "host": "vmix.example",
+  "port": 8099,
+  "scenarios": [
+    {
+      "name": "duplicate-subscriptions",
+      "commands": [
+        "SUBSCRIBE TALLY",
+        "SUBSCRIBE TALLY",
+        "SUBSCRIBE ACTS",
+        "SUBSCRIBE ACTS",
+        "UNSUBSCRIBE ACTS",
+        "UNSUBSCRIBE ACTS",
+        "UNSUBSCRIBE TALLY",
+        "UNSUBSCRIBE TALLY"
+      ],
+      "replies": [
+        "SUBSCRIBE OK TALLY Subscribed",
+        "SUBSCRIBE OK TALLY Subscribed",
+        "SUBSCRIBE OK ACTS Subscribed",
+        "SUBSCRIBE OK ACTS Subscribed",
+        "UNSUBSCRIBE OK ACTS Unsubscribed",
+        "UNSUBSCRIBE OK ACTS Unsubscribed",
+        "UNSUBSCRIBE OK TALLY Unsubscribed",
+        "UNSUBSCRIBE OK TALLY Unsubscribed"
+      ],
+      "tally": "TALLY OK 100200000000000000000",
+      "transcriptStart": 4,
+      "transcriptEnd": 34,
+      "restored": true
+    },
+    {
+      "name": "input-title-plus",
+      "commands": [
+        "FUNCTION PreviewInput Input=NDI+Camera3+%28Chan+1%29"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "tally": "TALLY OK 102000000000000000000",
+      "transcriptStart": 34,
+      "transcriptEnd": 48,
+      "restored": true
+    },
+    {
+      "name": "input-title-percent20",
+      "commands": [
+        "FUNCTION PreviewInput Input=NDI%20Camera3%20%28Chan%201%29"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "tally": "TALLY OK 102000000000000000000",
+      "transcriptStart": 48,
+      "transcriptEnd": 62,
+      "restored": true
+    },
+    {
+      "name": "main-mix",
+      "commands": [
+        "FUNCTION PreviewInput Input=3&Mix=0"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "tally": "TALLY OK 102000000000000000000",
+      "transcriptStart": 62,
+      "transcriptEnd": 76,
+      "restored": true
+    },
+    {
+      "name": "missing-mix",
+      "commands": [
+        "FUNCTION PreviewInput Input=3&Mix=99"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "tally": "TALLY OK 100200000000000000000",
+      "transcriptStart": 76,
+      "transcriptEnd": 90,
+      "restored": true
+    },
+    {
+      "name": "same-input-both-buses",
+      "commands": [
+        "FUNCTION PreviewInput Input=1"
+      ],
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "tally": "TALLY OK 100000000000000000000",
+      "transcriptStart": 90,
+      "transcriptEnd": 104,
+      "restored": true
+    },
+    {
+      "name": "source-preview-virtual-program",
+      "commands": [
+        "FUNCTION CutDirect Input=8",
+        "FUNCTION PreviewInput Input=2"
+      ],
+      "replies": [
+        "FUNCTION OK Completed",
+        "FUNCTION OK Completed"
+      ],
+      "tally": "TALLY OK 010000010000000000000",
+      "transcriptStart": 104,
+      "transcriptEnd": 120,
+      "restored": true
+    },
+    {
+      "name": "source-program-virtual-preview",
+      "commands": [
+        "FUNCTION CutDirect Input=2",
+        "FUNCTION PreviewInput Input=8"
+      ],
+      "replies": [
+        "FUNCTION OK Completed",
+        "FUNCTION OK Completed"
+      ],
+      "tally": "TALLY OK 010000020000000000000",
+      "transcriptStart": 120,
+      "transcriptEnd": 136,
+      "restored": true
+    },
+    {
+      "name": "line-feed-only",
+      "connection": 2,
+      "outcome": "reply"
+    },
+    {
+      "name": "no-line-ending",
+      "connection": 3,
+      "outcome": "noReplyWithin400ms"
+    },
+    {
+      "name": "invalid-utf8",
+      "connection": 4,
+      "outcome": "reply"
+    },
+    {
+      "name": "bounded-long-line",
+      "connection": 5,
+      "outcome": "reply"
+    },
+    {
+      "name": "quit",
+      "connection": 6,
+      "outcome": "reply"
+    }
+  ],
+  "completed": true,
+  "restored": true
+}

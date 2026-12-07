@@ -1,0 +1,543 @@
+{
+  "schemaVersion": 1,
+  "mode": "driveVolumeFades",
+  "host": "vmix.example",
+  "port": 8099,
+  "pollIntervalMs": 5.0,
+  "scenarios": [
+    {
+      "name": "down-50ms",
+      "startLevel": null,
+      "targetLevel": 50,
+      "durationMs": 50,
+      "command": "FUNCTION SetVolumeFade Input=1&Value=50%2C50",
+      "reply": "FUNCTION OK Completed",
+      "snapshots": [
+        {
+          "file": "down-50ms-0.xml",
+          "elapsedNs": 2293765
+        },
+        {
+          "file": "down-50ms-1.xml",
+          "elapsedNs": 122641118
+        },
+        {
+          "file": "down-50ms-2.xml",
+          "elapsedNs": 401678555
+        }
+      ],
+      "polls": 80,
+      "transcriptStart": 6,
+      "fadeStart": 6,
+      "transcriptEnd": 187,
+      "restored": true
+    },
+    {
+      "name": "down-100ms",
+      "startLevel": null,
+      "targetLevel": 50,
+      "durationMs": 100,
+      "command": "FUNCTION SetVolumeFade Input=1&Value=50%2C100",
+      "reply": "FUNCTION OK Completed",
+      "snapshots": [
+        {
+          "file": "down-100ms-0.xml",
+          "elapsedNs": 2042257
+        },
+        {
+          "file": "down-100ms-1.xml",
+          "elapsedNs": 42388629
+        },
+        {
+          "file": "down-100ms-2.xml",
+          "elapsedNs": 157485536
+        },
+        {
+          "file": "down-100ms-3.xml",
+          "elapsedNs": 501941727
+        }
+      ],
+      "polls": 100,
+      "transcriptStart": 187,
+      "fadeStart": 187,
+      "transcriptEnd": 412,
+      "restored": true
+    },
+    {
+      "name": "down-200ms",
+      "startLevel": null,
+      "targetLevel": 50,
+      "durationMs": 200,
+      "command": "FUNCTION SetVolumeFade Input=1&Value=50%2C200",
+      "reply": "FUNCTION OK Completed",
+      "snapshots": [
+        {
+          "file": "down-200ms-0.xml",
+          "elapsedNs": 1856046
+        },
+        {
+          "file": "down-200ms-1.xml",
+          "elapsedNs": 81805515
+        },
+        {
+          "file": "down-200ms-2.xml",
+          "elapsedNs": 197031861
+        },
+        {
+          "file": "down-200ms-3.xml",
+          "elapsedNs": 702332789
+        }
+      ],
+      "polls": 140,
+      "transcriptStart": 412,
+      "fadeStart": 412,
+      "transcriptEnd": 717,
+      "restored": true
+    },
+    {
+      "name": "down-200ms-repeat",
+      "startLevel": null,
+      "targetLevel": 50,
+      "durationMs": 200,
+      "command": "FUNCTION SetVolumeFade Input=1&Value=50%2C200",
+      "reply": "FUNCTION OK Completed",
+      "snapshots": [
+        {
+          "file": "down-200ms-repeat-0.xml",
+          "elapsedNs": 1861766
+        },
+        {
+          "file": "down-200ms-repeat-1.xml",
+          "elapsedNs": 32233558
+        },
+        {
+          "file": "down-200ms-repeat-2.xml",
+          "elapsedNs": 142105184
+        },
+        {
+          "file": "down-200ms-repeat-3.xml",
+          "elapsedNs": 257807869
+        },
+        {
+          "file": "down-200ms-repeat-4.xml",
+          "elapsedNs": 701946237
+        }
+      ],
+      "polls": 140,
+      "transcriptStart": 717,
+      "fadeStart": 717,
+      "transcriptEnd": 1026,
+      "restored": true
+    },
+    {
+      "name": "down-300ms",
+      "startLevel": null,
+      "targetLevel": 50,
+      "durationMs": 300,
+      "command": "FUNCTION SetVolumeFade Input=1&Value=50%2C300",
+      "reply": "FUNCTION OK Completed",
+      "snapshots": [
+        {
+          "file": "down-300ms-0.xml",
+          "elapsedNs": 1807198
+        },
+        {
+          "file": "down-300ms-1.xml",
+          "elapsedNs": 97319061
+        },
+        {
+          "file": "down-300ms-2.xml",
+          "elapsedNs": 207173716
+        },
+        {
+          "file": "down-300ms-3.xml",
+          "elapsedNs": 312287697
+        },
+        {
+          "file": "down-300ms-4.xml",
+          "elapsedNs": 901844012
+        }
+      ],
+      "polls": 180,
+      "transcriptStart": 1026,
+      "fadeStart": 1026,
+      "transcriptEnd": 1415,
+      "restored": true
+    },
+    {
+      "name": "down-500ms",
+      "startLevel": null,
+      "targetLevel": 50,
+      "durationMs": 500,
+      "command": "FUNCTION SetVolumeFade Input=1&Value=50%2C500",
+      "reply": "FUNCTION OK Completed",
+      "snapshots": [
+        {
+          "file": "down-500ms-0.xml",
+          "elapsedNs": 1852149
+        },
+        {
+          "file": "down-500ms-1.xml",
+          "elapsedNs": 67431564
+        },
+        {
+          "file": "down-500ms-2.xml",
+          "elapsedNs": 172527344
+        },
+        {
+          "file": "down-500ms-3.xml",
+          "elapsedNs": 288580582
+        },
+        {
+          "file": "down-500ms-4.xml",
+          "elapsedNs": 392131010
+        },
+        {
+          "file": "down-500ms-5.xml",
+          "elapsedNs": 497435114
+        },
+        {
+          "file": "down-500ms-6.xml",
+          "elapsedNs": 606853340
+        },
+        {
+          "file": "down-500ms-7.xml",
+          "elapsedNs": 1301704959
+        }
+      ],
+      "polls": 260,
+      "transcriptStart": 1415,
+      "fadeStart": 1415,
+      "transcriptEnd": 1976,
+      "restored": true
+    },
+    {
+      "name": "down-1000ms",
+      "startLevel": null,
+      "targetLevel": 50,
+      "durationMs": 1000,
+      "command": "FUNCTION SetVolumeFade Input=1&Value=50%2C1000",
+      "reply": "FUNCTION OK Completed",
+      "snapshots": [
+        {
+          "file": "down-1000ms-0.xml",
+          "elapsedNs": 2330323
+        },
+        {
+          "file": "down-1000ms-1.xml",
+          "elapsedNs": 67254946
+        },
+        {
+          "file": "down-1000ms-2.xml",
+          "elapsedNs": 177236020
+        },
+        {
+          "file": "down-1000ms-3.xml",
+          "elapsedNs": 286948878
+        },
+        {
+          "file": "down-1000ms-4.xml",
+          "elapsedNs": 397226066
+        },
+        {
+          "file": "down-1000ms-5.xml",
+          "elapsedNs": 507154471
+        },
+        {
+          "file": "down-1000ms-6.xml",
+          "elapsedNs": 617565872
+        },
+        {
+          "file": "down-1000ms-7.xml",
+          "elapsedNs": 722225366
+        },
+        {
+          "file": "down-1000ms-8.xml",
+          "elapsedNs": 832268352
+        },
+        {
+          "file": "down-1000ms-9.xml",
+          "elapsedNs": 942276078
+        },
+        {
+          "file": "down-1000ms-10.xml",
+          "elapsedNs": 1047252993
+        },
+        {
+          "file": "down-1000ms-11.xml",
+          "elapsedNs": 2301633181
+        }
+      ],
+      "polls": 460,
+      "transcriptStart": 1976,
+      "fadeStart": 1976,
+      "transcriptEnd": 2953,
+      "restored": true
+    },
+    {
+      "name": "down-2000ms",
+      "startLevel": null,
+      "targetLevel": 50,
+      "durationMs": 2000,
+      "command": "FUNCTION SetVolumeFade Input=1&Value=50%2C2000",
+      "reply": "FUNCTION OK Completed",
+      "snapshots": [
+        {
+          "file": "down-2000ms-0.xml",
+          "elapsedNs": 1908897
+        },
+        {
+          "file": "down-2000ms-1.xml",
+          "elapsedNs": 57411254
+        },
+        {
+          "file": "down-2000ms-2.xml",
+          "elapsedNs": 167135686
+        },
+        {
+          "file": "down-2000ms-3.xml",
+          "elapsedNs": 276945875
+        },
+        {
+          "file": "down-2000ms-4.xml",
+          "elapsedNs": 382855603
+        },
+        {
+          "file": "down-2000ms-5.xml",
+          "elapsedNs": 497821676
+        },
+        {
+          "file": "down-2000ms-6.xml",
+          "elapsedNs": 602196082
+        },
+        {
+          "file": "down-2000ms-7.xml",
+          "elapsedNs": 717514859
+        },
+        {
+          "file": "down-2000ms-8.xml",
+          "elapsedNs": 821948804
+        },
+        {
+          "file": "down-2000ms-9.xml",
+          "elapsedNs": 937233863
+        },
+        {
+          "file": "down-2000ms-10.xml",
+          "elapsedNs": 1042165480
+        },
+        {
+          "file": "down-2000ms-11.xml",
+          "elapsedNs": 1152112904
+        },
+        {
+          "file": "down-2000ms-12.xml",
+          "elapsedNs": 1256897218
+        },
+        {
+          "file": "down-2000ms-13.xml",
+          "elapsedNs": 1374781201
+        },
+        {
+          "file": "down-2000ms-14.xml",
+          "elapsedNs": 1477130296
+        },
+        {
+          "file": "down-2000ms-15.xml",
+          "elapsedNs": 1591967754
+        },
+        {
+          "file": "down-2000ms-16.xml",
+          "elapsedNs": 1697018797
+        },
+        {
+          "file": "down-2000ms-17.xml",
+          "elapsedNs": 1811967816
+        },
+        {
+          "file": "down-2000ms-18.xml",
+          "elapsedNs": 1918978470
+        },
+        {
+          "file": "down-2000ms-19.xml",
+          "elapsedNs": 2032198972
+        },
+        {
+          "file": "down-2000ms-20.xml",
+          "elapsedNs": 4302181895
+        }
+      ],
+      "polls": 860,
+      "transcriptStart": 2953,
+      "fadeStart": 2953,
+      "transcriptEnd": 4766,
+      "restored": true
+    },
+    {
+      "name": "up-200ms",
+      "startLevel": 50,
+      "targetLevel": 100,
+      "durationMs": 200,
+      "command": "FUNCTION SetVolumeFade Input=1&Value=100%2C200",
+      "reply": "FUNCTION OK Completed",
+      "snapshots": [
+        {
+          "file": "up-200ms-0.xml",
+          "elapsedNs": 1916998
+        },
+        {
+          "file": "up-200ms-1.xml",
+          "elapsedNs": 122274410
+        },
+        {
+          "file": "up-200ms-2.xml",
+          "elapsedNs": 232947097
+        },
+        {
+          "file": "up-200ms-3.xml",
+          "elapsedNs": 701840057
+        }
+      ],
+      "polls": 140,
+      "transcriptStart": 4766,
+      "fadeStart": 4772,
+      "transcriptEnd": 5074,
+      "restored": true
+    },
+    {
+      "name": "up-1000ms",
+      "startLevel": 50,
+      "targetLevel": 100,
+      "durationMs": 1000,
+      "command": "FUNCTION SetVolumeFade Input=1&Value=100%2C1000",
+      "reply": "FUNCTION OK Completed",
+      "snapshots": [
+        {
+          "file": "up-1000ms-0.xml",
+          "elapsedNs": 1614603
+        },
+        {
+          "file": "up-1000ms-1.xml",
+          "elapsedNs": 72188152
+        },
+        {
+          "file": "up-1000ms-2.xml",
+          "elapsedNs": 182052492
+        },
+        {
+          "file": "up-1000ms-3.xml",
+          "elapsedNs": 291915958
+        },
+        {
+          "file": "up-1000ms-4.xml",
+          "elapsedNs": 397114495
+        },
+        {
+          "file": "up-1000ms-5.xml",
+          "elapsedNs": 506938587
+        },
+        {
+          "file": "up-1000ms-6.xml",
+          "elapsedNs": 617219100
+        },
+        {
+          "file": "up-1000ms-7.xml",
+          "elapsedNs": 732239932
+        },
+        {
+          "file": "up-1000ms-8.xml",
+          "elapsedNs": 837415789
+        },
+        {
+          "file": "up-1000ms-9.xml",
+          "elapsedNs": 946883710
+        },
+        {
+          "file": "up-1000ms-10.xml",
+          "elapsedNs": 1062740433
+        },
+        {
+          "file": "up-1000ms-11.xml",
+          "elapsedNs": 2301763745
+        }
+      ],
+      "polls": 460,
+      "transcriptStart": 5074,
+      "fadeStart": 5080,
+      "transcriptEnd": 6054,
+      "restored": true
+    },
+    {
+      "name": "to-zero-500ms",
+      "startLevel": null,
+      "targetLevel": 0,
+      "durationMs": 500,
+      "command": "FUNCTION SetVolumeFade Input=1&Value=0%2C500",
+      "reply": "FUNCTION OK Completed",
+      "snapshots": [
+        {
+          "file": "to-zero-500ms-0.xml",
+          "elapsedNs": 2314009
+        },
+        {
+          "file": "to-zero-500ms-1.xml",
+          "elapsedNs": 62265011
+        },
+        {
+          "file": "to-zero-500ms-2.xml",
+          "elapsedNs": 172239646
+        },
+        {
+          "file": "to-zero-500ms-3.xml",
+          "elapsedNs": 281978771
+        },
+        {
+          "file": "to-zero-500ms-4.xml",
+          "elapsedNs": 386924384
+        },
+        {
+          "file": "to-zero-500ms-5.xml",
+          "elapsedNs": 497313619
+        },
+        {
+          "file": "to-zero-500ms-6.xml",
+          "elapsedNs": 612211093
+        },
+        {
+          "file": "to-zero-500ms-7.xml",
+          "elapsedNs": 1302144185
+        }
+      ],
+      "polls": 260,
+      "transcriptStart": 6054,
+      "fadeStart": 6054,
+      "transcriptEnd": 6615,
+      "restored": true
+    },
+    {
+      "name": "to-current-200ms",
+      "startLevel": null,
+      "targetLevel": 100,
+      "durationMs": 200,
+      "command": "FUNCTION SetVolumeFade Input=1&Value=100%2C200",
+      "reply": "FUNCTION OK Completed",
+      "snapshots": [
+        {
+          "file": "to-current-200ms-0.xml",
+          "elapsedNs": 2039468
+        },
+        {
+          "file": "to-current-200ms-1.xml",
+          "elapsedNs": 702127094
+        }
+      ],
+      "polls": 140,
+      "transcriptStart": 6615,
+      "fadeStart": 6615,
+      "transcriptEnd": 6909,
+      "restored": true
+    }
+  ],
+  "completed": true,
+  "restored": true
+}

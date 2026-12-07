@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "mode": "driveCatalog",
+  "host": "vmix.example",
+  "port": 8099,
+  "completed": true,
+  "restored": false,
+  "createdKey": "81453756-e509-449f-996b-a5b84e11e992"
+}

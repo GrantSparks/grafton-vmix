@@ -1,0 +1,292 @@
+//! Parser for saved `.vmix` preset files.
+//!
+//! When vMix saves a production it writes a preset file: an XML document
+//! rooted at `<XML>` that records every input with its configuration. Each
+//! input is a top-level `<Input>` element (there is no wrapper element) whose
+//! fields are PascalCase attributes:
+//!
+//! ```xml
+//! <XML>
+//!   <Version>9</Version>
+//!   <Input Type="4000" Key="2f0c…" OriginalTitle="Feed 1"
+//!          PTZConnection="192.0.2.21" NDISourceName="STUDIO-PC (Feed 1)" />
+//!   <Input Type="22" Key="8b41…" Title="Feed 1 Wide"
+//!          VirtualInputKey="2f0c…" ShaderSource="2f0c…" />
+//! </XML>
+//! ```
+//!
+//! The live `XML` state document ([`crate::State`]) describes what vMix is
+//! doing now, but it leaves out much of how inputs are configured. Use this
+//! parser when you need that configuration, for example to learn which input
+//! a virtual input reframes, or which PTZ connection or NDI source an input
+//! reads from. Join the two through the input key: preset inputs have no
+//! number, while the live state reports both.
+//!
+//! [`Preset::parse`] keeps only the fields of [`PresetInput`]. Other
+//! attributes, other root elements and every child element of an `<Input>`
+//! are ignored, including children that carry their own `Key` attribute.
+//!
+//! Text follows the rule of [`State::parse`](crate::State::parse), with
+//! entities decoded. Identifiers, which are every field but the two titles,
+//! are read through surrounding whitespace, and a blank one reads as `None`
+//! (or as empty, for the key and the type). The titles are free text, kept
+//! as written; an empty one reads as `None`. In the two reference fields
+//! vMix's [`NULL_KEY`] also reads as "no reference".
+//!
+//! # Example
+//!
+//! ```
+//! use grafton_vmix::preset::{Preset, ReferenceField};
+//!
+//! let preset = Preset::parse(
+//!     r#"<XML>
+//!          <Version>9</Version>
+//!          <Input Type="4000" Key="base-1" OriginalTitle="Feed 1"
+//!                 NDISourceName="STUDIO-PC (Feed 1)" />
+//!          <Input Type="22" Key="virtual-1" Title="Feed 1 Wide"
+//!                 VirtualInputKey="base-1" />
+//!        </XML>"#,
+//! )?;
+//!
+//! let wide = preset.input("virtual-1").ok_or("missing input")?;
+//! assert!(wide.is_virtual());
+//! let reference = wide.source_reference().ok_or("no reference")?;
+//! assert_eq!(reference.field, ReferenceField::VirtualInputKey);
+//!
+//! let source = preset.source_of(wide).ok_or("unresolved")?;
+//! assert_eq!(source.ndi_source_name.as_deref(), Some("STUDIO-PC (Feed 1)"));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+
+mod xml;
+
+use std::str::FromStr;
+
+use crate::xml::identifier;
+
+/// The `Type` code vMix writes for a virtual input.
+pub const VIRTUAL_INPUT_TYPE: &str = "22";
+
+/// The key vMix writes in a reference field that refers to no input.
+pub const NULL_KEY: &str = "00000000-0000-0000-0000-000000000000";
+
+/// A parsed preset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+#[non_exhaustive]
+pub struct Preset {
+    /// The `<Version>` element's direct text, `None` when it is absent or
+    /// blank. A repeated `<Version>` reads as the first.
+    pub version: Option<String>,
+    /// Every top-level `<Input>`, in document order.
+    pub inputs: Vec<PresetInput>,
+}
+
+impl Preset {
+    /// Parse the text of a saved preset file.
+    ///
+    /// Unknown attributes and elements are ignored and a preset without
+    /// inputs parses to an empty list. Any well-formed document rooted at
+    /// `<XML>` parses.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the text is not well-formed XML or its root element is not
+    /// `<XML>`.
+    pub fn parse(xml: &str) -> Result<Self, PresetError> {
+        let raw: xml::RawPreset =
+            crate::xml::parse(xml, "XML").map_err(|error| PresetError(error.to_string()))?;
+        Ok(Self::from(raw))
+    }
+
+    /// The first input with this key (keys compared ignoring ASCII case).
+    ///
+    /// An input without a key is never returned.
+    #[must_use]
+    pub fn input(&self, key: &str) -> Option<&PresetInput> {
+        if key.is_empty() {
+            return None;
+        }
+        self.inputs
+            .iter()
+            .find(|input| input.key.eq_ignore_ascii_case(key))
+    }
+
+    /// Keys used by more than one input, each with its count, in first-seen
+    /// order.
+    ///
+    /// Keys are compared ignoring ASCII case, as [`Preset::input`] compares
+    /// them, and each is reported as its first input spells it. Inputs
+    /// without a key are not counted.
+    #[must_use]
+    pub fn duplicate_keys(&self) -> Vec<(&str, usize)> {
+        let mut counts: Vec<(&str, usize)> = Vec::new();
+        for input in self.inputs.iter().filter(|input| !input.key.is_empty()) {
+            match counts
+                .iter_mut()
+                .find(|(key, _)| key.eq_ignore_ascii_case(&input.key))
+            {
+                Some((_, count)) => *count += 1,
+                None => counts.push((&input.key, 1)),
+            }
+        }
+        counts.retain(|&(_, count)| count > 1);
+        counts
+    }
+
+    /// The input a virtual input takes its picture from, following
+    /// [`PresetInput::source_reference`].
+    ///
+    /// `None` when the input has no reference or no input has the referenced
+    /// key.
+    #[must_use]
+    pub fn source_of(&self, input: &PresetInput) -> Option<&PresetInput> {
+        let reference = input.source_reference()?;
+        self.input(&reference.key)
+    }
+}
+
+impl FromStr for Preset {
+    type Err = PresetError;
+
+    /// Parse the text as [`Preset::parse`] does.
+    fn from_str(xml: &str) -> Result<Self, PresetError> {
+        Self::parse(xml)
+    }
+}
+
+impl From<xml::RawPreset> for Preset {
+    fn from(raw: xml::RawPreset) -> Self {
+        Self {
+            version: identifier(raw.version.as_deref()),
+            inputs: raw.inputs.into_iter().map(PresetInput::from).collect(),
+        }
+    }
+}
+
+/// One `<Input>` of a preset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+#[non_exhaustive]
+pub struct PresetInput {
+    /// `Key`, the GUID that identifies the input. Empty when the input has
+    /// none.
+    pub key: String,
+    /// `Type`, vMix's numeric type code, verbatim (`"22"` is a virtual
+    /// input). Empty when the input has none.
+    pub input_type: String,
+    /// `Title`, the name the operator gave the input, as written.
+    pub title: Option<String>,
+    /// `OriginalTitle`, the name vMix derived from the input's source, as
+    /// written.
+    pub original_title: Option<String>,
+    /// `VirtualInputKey`, the key of the input a virtual input reframes.
+    /// [`NULL_KEY`] reads as `None`.
+    pub virtual_input_key: Option<String>,
+    /// `ShaderSource`, the key of the input whose picture this input
+    /// processes. [`NULL_KEY`] reads as `None`.
+    pub shader_source: Option<String>,
+    /// `PTZProvider`, the PTZ control protocol vMix uses for this input.
+    pub ptz_provider: Option<String>,
+    /// `PTZConnection`, the address vMix sends PTZ control to.
+    pub ptz_connection: Option<String>,
+    /// `NDISourceName`, the NDI source the input receives.
+    pub ndi_source_name: Option<String>,
+}
+
+impl PresetInput {
+    /// Whether this is a virtual input (Type code 22).
+    #[must_use]
+    pub fn is_virtual(&self) -> bool {
+        self.input_type == VIRTUAL_INPUT_TYPE
+    }
+
+    /// `VirtualInputKey` if set and not the null GUID, else `ShaderSource`
+    /// likewise.
+    #[must_use]
+    pub fn source_reference(&self) -> Option<SourceReference> {
+        let (key, field) = match (&self.virtual_input_key, &self.shader_source) {
+            (Some(key), _) => (key, ReferenceField::VirtualInputKey),
+            (None, Some(key)) => (key, ReferenceField::ShaderSource),
+            (None, None) => return None,
+        };
+        Some(SourceReference {
+            key: key.clone(),
+            field,
+        })
+    }
+}
+
+impl From<xml::RawInput> for PresetInput {
+    fn from(raw: xml::RawInput) -> Self {
+        let title = |value: Option<String>| value.filter(|title| !title.is_empty());
+        Self {
+            key: identifier(raw.key.as_deref()).unwrap_or_default(),
+            input_type: identifier(raw.input_type.as_deref()).unwrap_or_default(),
+            title: title(raw.title),
+            original_title: title(raw.original_title),
+            virtual_input_key: reference(raw.virtual_input_key.as_deref()),
+            shader_source: reference(raw.shader_source.as_deref()),
+            ptz_provider: identifier(raw.ptz_provider.as_deref()),
+            ptz_connection: identifier(raw.ptz_connection.as_deref()),
+            ndi_source_name: identifier(raw.ndi_source_name.as_deref()),
+        }
+    }
+}
+
+/// A reference from one input to the input it takes its picture from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+#[non_exhaustive]
+pub struct SourceReference {
+    /// The referenced input's key.
+    pub key: String,
+    /// The attribute the key came from.
+    pub field: ReferenceField,
+}
+
+/// The attribute a [`SourceReference`] came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+#[non_exhaustive]
+pub enum ReferenceField {
+    /// `VirtualInputKey`, which takes precedence.
+    VirtualInputKey,
+    /// `ShaderSource`, used when `VirtualInputKey` is unset.
+    ShaderSource,
+}
+
+/// The text is not a vMix preset: malformed XML, or a root element other
+/// than `<XML>`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct PresetError(String);
+
+impl PresetError {
+    /// A description of the problem, including the XML reader's message
+    /// when the XML is malformed.
+    #[must_use]
+    pub fn message(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A reference field's value, with [`NULL_KEY`] read as no reference.
+fn reference(value: Option<&str>) -> Option<String> {
+    identifier(value).filter(|value| value != NULL_KEY)
+}
+
+#[cfg(test)]
+mod tests;

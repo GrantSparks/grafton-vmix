@@ -1,0 +1,215 @@
+//! The person at the console: operator actions, performed at once or at a
+//! scheduled time.
+
+use std::time::Duration;
+
+use super::{
+    records::EffectOrigin,
+    switcher::{Action, AudioEvent, State},
+};
+
+/// An action a person at the vMix console takes. It changes the switcher and
+/// pushes events to subscribed clients without any TCP command, and its
+/// effects carry [`EffectOrigin::Console`].
+///
+/// [`SimServer::operate`](super::SimServer::operate) performs one now and
+/// [`SimServer::schedule`](super::SimServer::schedule) at a time on the
+/// simulator's clock. The simulator performs an action as given: name inputs
+/// and overlay channels the document lists.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "serde",
+    serde(rename_all = "camelCase", rename_all_fields = "camelCase")
+)]
+#[non_exhaustive]
+pub enum OperatorAction {
+    /// Select this input on Preview.
+    Preview(u32),
+    /// Cut this input to Program. A cut supersedes any pending take or
+    /// transition.
+    Cut(u32),
+    /// Transition `input` to Program. It stages `input` on Preview, and when
+    /// `duration` has passed on the simulator's clock swaps Program and
+    /// Preview.
+    Transition {
+        /// Input to take to Program.
+        input: u32,
+        /// How long the transition runs.
+        #[cfg_attr(feature = "serde", serde(with = "super::millis"))]
+        #[cfg_attr(feature = "schemars", schemars(with = "u64"))]
+        #[cfg_attr(feature = "ts-rs", ts(type = "number"))]
+        duration: Duration,
+    },
+    /// Add a Colour input. As vMix does, it takes the number of the first
+    /// Blank input, which it replaces, or else the number after the highest;
+    /// [`EffectKind::AddColour`](super::EffectKind::AddColour) records the
+    /// number.
+    AddColour,
+    /// Remove this input. Later inputs are renumbered, and Blank
+    /// placeholders keep at least two inputs listed.
+    Remove(u32),
+    /// Put `input` on overlay `channel`, or clear the channel with `None`.
+    /// Subscribers receive the overlay's ACTS event, then a TALLY push.
+    Overlay {
+        /// The overlay channel, from 1.
+        channel: u32,
+        /// The input to show; `None` clears the channel.
+        input: Option<u32>,
+    },
+    /// Set `input`'s fader to `level`, 0 to 100. The document records the
+    /// gain vMix derives from it, the fourth power of the level: a level of
+    /// 50 is a gain of 6.25.
+    Volume {
+        /// The input.
+        input: u32,
+        /// The fader level, 0 to 100.
+        level: f64,
+    },
+    /// Mute or unmute `input`.
+    Mute {
+        /// The input.
+        input: u32,
+        /// Whether to mute it.
+        muted: bool,
+    },
+}
+
+/// The identity of a scheduled operator action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "serde", serde(transparent))]
+pub struct ScheduleId(u64);
+
+/// An operator action waiting for the simulator's clock.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+pub struct ScheduledOperatorAction {
+    /// The identity [`SimServer::schedule`](super::SimServer::schedule)
+    /// returned.
+    pub id: ScheduleId,
+    /// Time after [`SimServer::epoch`](super::SimServer::epoch) at which it
+    /// is performed.
+    #[cfg_attr(feature = "serde", serde(with = "super::millis"))]
+    #[cfg_attr(feature = "schemars", schemars(with = "u64"))]
+    #[cfg_attr(feature = "ts-rs", ts(type = "number"))]
+    pub offset: Duration,
+    /// What the operator does.
+    pub action: OperatorAction,
+}
+
+/// The schedule recorded with each effect a scheduled operator action
+/// produces.
+///
+/// The effect's [`elapsed`](super::AppliedEffect::elapsed) minus `offset` is
+/// its lateness: zero for an action scheduled ahead of its offset, the
+/// transition duration for a transition's completion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+pub struct Schedule {
+    /// The identity [`SimServer::schedule`](super::SimServer::schedule)
+    /// returned.
+    pub id: ScheduleId,
+    /// The scheduled offset since
+    /// [`SimServer::epoch`](super::SimServer::epoch).
+    #[cfg_attr(feature = "serde", serde(with = "super::millis"))]
+    #[cfg_attr(feature = "schemars", schemars(with = "u64"))]
+    #[cfg_attr(feature = "ts-rs", ts(type = "number"))]
+    pub offset: Duration,
+}
+
+impl State {
+    /// Perform `action` as a person at the console. Effects it queues for
+    /// later, such as a transition's completion, wait for the clock.
+    pub(super) fn operate(&mut self, action: OperatorAction, schedule: Option<Schedule>) {
+        // No capture shows a fader moved, or an input removed, while a
+        // `SetVolumeFade` runs on it or, removed, renumbers it.
+        match action {
+            OperatorAction::Volume { input, .. } if self.fading(input) => {
+                self.uncharacterised("an operator's volume change during a SetVolumeFade");
+                return;
+            }
+            OperatorAction::Remove(input) if self.fading_from(input) => {
+                self.uncharacterised("an operator's removal of a fading input or one before it");
+                return;
+            }
+            _ => {}
+        }
+        let action = match action {
+            OperatorAction::Preview(input) => Action::Preview { input },
+            OperatorAction::Cut(input) => Action::Cut {
+                input,
+                generation: self.next_cut_generation(),
+            },
+            OperatorAction::Transition { input, duration } => {
+                let steps = self.transition(input, duration);
+                self.queue_steps(steps, &EffectOrigin::Console, schedule);
+                return;
+            }
+            OperatorAction::AddColour => Action::AddColour,
+            OperatorAction::Remove(input) => Action::Remove { input },
+            OperatorAction::Overlay { channel, input } => Action::Overlay {
+                channel,
+                input,
+                tally_pushes: 0,
+            },
+            OperatorAction::Volume { input, level } => Action::Volume {
+                input,
+                level,
+                event: AudioEvent::Uncaptured,
+            },
+            OperatorAction::Mute { input, muted } => Action::Mute {
+                input,
+                muted,
+                event: AudioEvent::Uncaptured,
+            },
+        };
+        self.apply(action, EffectOrigin::Console, schedule);
+    }
+
+    /// Schedule `action` at `offset`. The caller applies due work, so an
+    /// offset that has passed is performed at once.
+    pub(super) fn schedule(&mut self, offset: Duration, action: OperatorAction) -> ScheduleId {
+        self.next_schedule += 1;
+        let id = ScheduleId(self.next_schedule);
+        let index = self
+            .scheduled
+            .partition_point(|entry| entry.offset <= offset);
+        let entry = ScheduledOperatorAction { id, offset, action };
+        self.scheduled.insert(index, entry);
+        id
+    }
+
+    /// Withdraw the scheduled action `id`; report whether it was pending.
+    pub(super) fn cancel(&mut self, id: ScheduleId) -> bool {
+        let Some(index) = self.scheduled.iter().position(|entry| entry.id == id) else {
+            return false;
+        };
+        self.scheduled.remove(index);
+        true
+    }
+
+    /// Perform the scheduled operator action due first, as
+    /// [`State::operate`] would.
+    pub(super) fn perform_scheduled(&mut self) {
+        if self.scheduled.is_empty() {
+            return;
+        }
+        let entry = self.scheduled.remove(0);
+        let schedule = Schedule {
+            id: entry.id,
+            offset: entry.offset,
+        };
+        self.operate(entry.action, Some(schedule));
+    }
+}

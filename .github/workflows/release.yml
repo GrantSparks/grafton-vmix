@@ -1,0 +1,199 @@
+name: Release
+
+# Publishes grafton-vmix to crates.io when a `vX.Y.Z` tag is pushed.
+#
+# To release: on main, set `version` in Cargo.toml, move the Unreleased entries
+# in CHANGELOG.md under a new `## [X.Y.Z]` heading with its link reference,
+# commit, then tag that commit `vX.Y.Z` and push the tag.
+#
+# The tag job checks that the tag matches the version, is on main and has a
+# changelog section. CI then runs on the tagged commit, the verify job builds the
+# package, and the publish job uploads those exact bytes. Only the publish job, in
+# the `crates-io` environment, reads the CRATES_TOKEN secret: a crates.io token
+# restricted to this crate with the publish-new and publish-update scopes. The
+# release job then creates the GitHub release, with that changelog section as
+# its notes.
+#
+# Once the crate exists on crates.io, trusted publishing can replace the token:
+# register this repository as the crate's trusted publisher, give the publish job
+# `id-token: write`, use rust-lang/crates-io-auth-action, and delete the secret.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+  # A called workflow does not see ci.yml's env, so the pin is repeated here.
+  # It must match STABLE in ci.yml.
+  STABLE: 1.100.1
+
+jobs:
+  tag:
+    name: check the tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tag names the crate version, on main, with a changelog entry
+        id: check
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::tag $TAG does not match the Cargo.toml version $version"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::the tagged commit is not on main"
+            exit 1
+          fi
+          if ! grep -qF "## [$version]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no section for $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  ci:
+    name: CI
+    needs: tag
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  # Builds the package, running every dependency's build script, in a job that
+  # is never given the registry token.
+  verify:
+    name: verify the package
+    needs: [tag, ci]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.tag.outputs.version }}
+    outputs:
+      sha256: ${{ steps.package.outputs.sha256 }}
+      toolchain: ${{ steps.package.outputs.toolchain }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: ${{ env.STABLE }}
+      - name: Package and build the packaged crate
+        id: package
+        run: |
+          set -euo pipefail
+          cargo package --locked
+          crate="target/package/grafton-vmix-${VERSION}.crate"
+          {
+            echo "sha256=$(sha256sum "$crate" | cut -d' ' -f1)"
+            echo "toolchain=$(rustc --version | cut -d' ' -f2)"
+          } >> "$GITHUB_OUTPUT"
+          mkdir "$RUNNER_TEMP/release"
+          cp "$crate" "$RUNNER_TEMP/release/"
+      # For inspection only: the publish job does not read this artifact.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: crate
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          retention-days: 7
+
+  # Holds the registry token, so it compiles nothing. Cargo runs outside
+  # the checkout, where it reads no repository configuration, with --no-verify.
+  # It re-creates the package and publishes only if the bytes match the package
+  # the verify job built.
+  publish:
+    name: publish to crates.io
+    needs: [tag, verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: crates-io
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.tag.outputs.version }}
+      VERIFIED_SHA256: ${{ needs.verify.outputs.sha256 }}
+      VERIFIED_TOOLCHAIN: ${{ needs.verify.outputs.toolchain }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Re-create the verified package
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$VERIFIED_SHA256" =~ ^[0-9a-f]{64}$ && "$VERIFIED_TOOLCHAIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::the verify job did not report a SHA-256 and a toolchain version"
+            exit 1
+          fi
+          rustup toolchain install "$VERIFIED_TOOLCHAIN" --profile minimal
+          export RUSTUP_TOOLCHAIN="$VERIFIED_TOOLCHAIN" CARGO_TARGET_DIR="$RUNNER_TEMP/target"
+          {
+            echo "RUSTUP_TOOLCHAIN=$RUSTUP_TOOLCHAIN"
+            echo "CARGO_TARGET_DIR=$CARGO_TARGET_DIR"
+          } >> "$GITHUB_ENV"
+          cargo package --locked --no-verify --manifest-path "$GITHUB_WORKSPACE/Cargo.toml"
+          actual=$(sha256sum "$CARGO_TARGET_DIR/package/grafton-vmix-${VERSION}.crate" | cut -d' ' -f1)
+          if [ "$actual" != "$VERIFIED_SHA256" ]; then
+            echo "::error::this package is $actual, the verified package is $VERIFIED_SHA256"
+            exit 1
+          fi
+      - name: Publish
+        working-directory: ${{ runner.temp }}
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_TOKEN }}
+        run: cargo publish --locked --no-verify --manifest-path "$GITHUB_WORKSPACE/Cargo.toml"
+
+  # Runs only after the crate is published. The one job that may write to the
+  # repository, and it compiles nothing.
+  release:
+    name: GitHub release
+    needs: [tag, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Extract the changelog section
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/notes.md"
+          awk -v heading="## [$VERSION]" '
+            index($0, heading) == 1 { found = 1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > "$notes"
+          if ! grep -q '[^[:space:]]' "$notes"; then
+            echo "::error::the CHANGELOG.md section for $VERSION is empty"
+            exit 1
+          fi
+          echo "NOTES_FILE=$notes" >> "$GITHUB_ENV"
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$NOTES_FILE"

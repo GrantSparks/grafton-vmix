@@ -1,0 +1,9 @@
+# These paths decide what CI runs, what builds read and what a release
+# publishes. They take effect once "Require review from Code Owners" is on
+# for main.
+/.github/ @GrantSparks
+/Cargo.toml @GrantSparks
+/Cargo.lock @GrantSparks
+/deny.toml @GrantSparks
+/Makefile @GrantSparks
+/scripts/ @GrantSparks

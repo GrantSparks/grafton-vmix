@@ -1,0 +1,577 @@
+//! One connection: opening its socket, and the task that owns the socket.
+
+use std::future::Future;
+use std::io;
+use std::net::SocketAddr;
+use std::ops::ControlFlow;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpStream;
+use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::Instant;
+
+use super::protocol::{self, Command, Reading};
+use super::{ConnectionId, DisconnectReason, MAX_BODY, MAX_LINE, Shared, Subscription};
+use crate::endpoint::Endpoint;
+use crate::error::{ConnectError, ConnectionError, Error};
+use crate::function::Function;
+use crate::gate::{Delivery, SendGate, Unsent};
+
+/// Most memory reserved before a length-prefixed body arrives. A longer body
+/// grows as it is read, so a bad length cannot force a huge allocation.
+const BODY_RESERVATION: usize = 1 << 20;
+
+/// The socket of one connection, with the part of a line read so far.
+pub(super) struct Socket {
+    reader: BufReader<OwnedReadHalf>,
+    writer: OwnedWriteHalf,
+    /// Bytes of a line whose end has not arrived yet.
+    partial: Vec<u8>,
+    /// The greeting did not arrive in time and may still come.
+    late_greeting: bool,
+}
+
+impl Socket {
+    /// Read one line without its line ending; `None` at the end of the
+    /// stream. Cancel safe: an unfinished line is kept for the next call.
+    async fn read_line(&mut self) -> Result<Option<String>, ConnectionError> {
+        loop {
+            let available = self
+                .reader
+                .fill_buf()
+                .await
+                .map_err(ConnectionError::ReadFailed)?;
+            if available.is_empty() {
+                return Ok(None);
+            }
+            let end = available.iter().position(|&byte| byte == b'\n');
+            let content = end.unwrap_or(available.len());
+            self.partial.extend_from_slice(&available[..content]);
+            self.reader.consume(end.map_or(content, |end| end + 1));
+            if end.is_none() {
+                // One byte more than the limit may be the CR of a line that
+                // is just within it.
+                if self.partial.len() > MAX_LINE + 1 {
+                    return Err(ConnectionError::TooLong);
+                }
+                continue;
+            }
+            let mut line = std::mem::take(&mut self.partial);
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+            if line.len() > MAX_LINE {
+                return Err(ConnectionError::TooLong);
+            }
+            return String::from_utf8(line)
+                .map(Some)
+                .map_err(|_| ConnectionError::NotUtf8);
+        }
+    }
+
+    /// Read a body of exactly `length` bytes, without its trailing CRLF;
+    /// `None` when the stream ends first.
+    async fn read_body(&mut self, length: usize) -> Result<Option<String>, ConnectionError> {
+        if length > MAX_BODY {
+            return Err(ConnectionError::TooLong);
+        }
+        let mut body = Vec::with_capacity(length.min(BODY_RESERVATION));
+        let limit = u64::try_from(length).unwrap_or(u64::MAX);
+        (&mut self.reader)
+            .take(limit)
+            .read_to_end(&mut body)
+            .await
+            .map_err(ConnectionError::ReadFailed)?;
+        if body.len() < length {
+            return Ok(None);
+        }
+        if body.ends_with(b"\r\n") {
+            body.truncate(body.len() - 2);
+        }
+        String::from_utf8(body)
+            .map(Some)
+            .map_err(|_| ConnectionError::NotUtf8)
+    }
+
+    /// Whether `line` is a late greeting, to be dropped: a `VERSION OK` line
+    /// after a missed greeting. While a `VERSION` command is pending, such a
+    /// line is its reply instead and the greeting may still come; once a
+    /// greeting has been dropped, no later line is taken for one.
+    fn is_late_greeting(&mut self, line: &str, version_pending: bool) -> bool {
+        if !self.late_greeting || version_pending || protocol::after(line, "VERSION OK").is_none() {
+            return false;
+        }
+        self.late_greeting = false;
+        true
+    }
+}
+
+/// An open socket that has been through the greeting step.
+pub(super) struct Opened {
+    pub(super) socket: Socket,
+    pub(super) peer: SocketAddr,
+    pub(super) version: Option<String>,
+}
+
+/// Open a socket to `endpoint` within `connect_timeout`, then wait up to
+/// `greeting_timeout` for vMix's greeting.
+pub(super) async fn open(
+    endpoint: &Endpoint,
+    connect_timeout: Duration,
+    greeting_timeout: Duration,
+) -> Result<Opened, ConnectError> {
+    let failed = |source| ConnectError::Failed {
+        endpoint: endpoint.clone(),
+        source,
+    };
+    let connecting = TcpStream::connect((endpoint.host(), endpoint.port()));
+    let stream = match tokio::time::timeout(connect_timeout, connecting).await {
+        Ok(Ok(stream)) => stream,
+        Ok(Err(source)) => return Err(failed(source)),
+        Err(_) => {
+            return Err(ConnectError::TimedOut {
+                endpoint: endpoint.clone(),
+                timeout: connect_timeout,
+            });
+        }
+    };
+    let peer = stream.peer_addr().map_err(failed)?;
+    stream.set_nodelay(true).map_err(failed)?;
+    let (reader, writer) = stream.into_split();
+    let mut socket = Socket {
+        reader: BufReader::new(reader),
+        writer,
+        partial: Vec::new(),
+        late_greeting: false,
+    };
+    let version = match tokio::time::timeout(greeting_timeout, socket.read_line()).await {
+        Err(_) => {
+            socket.late_greeting = true;
+            None
+        }
+        Ok(Ok(None)) => {
+            return Err(failed(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "vMix closed the connection before its greeting",
+            )));
+        }
+        Ok(Err(ConnectionError::ReadFailed(source))) => return Err(failed(source)),
+        Ok(Err(error)) => return Err(failed(io::Error::new(io::ErrorKind::InvalidData, error))),
+        Ok(Ok(Some(line))) => protocol::after(&line, "VERSION OK")
+            .filter(|version| !version.is_empty())
+            .map(str::to_owned),
+    };
+    Ok(Opened {
+        socket,
+        peer,
+        version,
+    })
+}
+
+/// Where a command's caller waits for its reply text.
+type Reply = oneshot::Sender<Result<String, Error>>;
+
+/// One unit of work for the I/O task.
+pub(super) enum Job {
+    /// A command other than `FUNCTION` and `SUBSCRIBE`.
+    Query { command: Command, reply: Reply },
+    /// `SUBSCRIBE`, from a subscribe call or re-sent on a new connection with
+    /// no caller waiting. A refusal forgets the subscription unless it has
+    /// been sent again since, which changes its stamp.
+    Subscribe {
+        subscription: Subscription,
+        stamp: u64,
+        reply: Option<Reply>,
+    },
+    /// A gated function.
+    Function {
+        function: Function,
+        admission: Box<dyn Admission>,
+    },
+}
+
+impl Job {
+    /// Answer a job the connection ended before running.
+    fn unsent(self) {
+        match self {
+            Self::Query { reply, .. }
+            | Self::Subscribe {
+                reply: Some(reply), ..
+            } => {
+                let _ = reply.send(Err(Error::ConnectionEnded));
+            }
+            Self::Subscribe { reply: None, .. } => {}
+            // Dropping an unrun admission settles its gate as unsent and
+            // answers its caller.
+            Self::Function { admission, .. } => drop(admission),
+        }
+    }
+}
+
+/// Queue `job` for a connection's I/O task. A task that no longer takes jobs
+/// leaves it unsent. Unsending a function runs its gate's `settle`, so never
+/// queue one with the session locked.
+pub(super) fn queue(jobs: &mpsc::UnboundedSender<Job>, job: Job) {
+    if let Err(mpsc::error::SendError(job)) = jobs.send(job) {
+        job.unsent();
+    }
+}
+
+/// A function send as the I/O task drives it: its gate and its caller, with
+/// the gate's type erased.
+pub(super) trait Admission: Send {
+    /// Run the gate for `connection`. A refusal settles the send, answers its
+    /// caller and returns `false`.
+    fn admit(&mut self, connection: ConnectionId) -> bool;
+
+    /// Tell the gate of an admitted send that its line has been written in
+    /// full. Called at most once, and only before `settle`.
+    fn written(&mut self);
+
+    /// Settle an admitted send with how its exchange ended, and answer its
+    /// caller.
+    fn settle(&mut self, result: Result<Answer, DisconnectReason>);
+}
+
+/// A gate and its caller, settled exactly once: by the I/O task, or when
+/// dropped unsettled.
+pub(super) struct Gated<G: SendGate> {
+    gate: Option<G>,
+    reply: Option<oneshot::Sender<Delivery<G::Refusal>>>,
+    /// Admitted, so the function may have been written.
+    admitted: bool,
+}
+
+impl<G: SendGate> Gated<G> {
+    /// Take charge of `gate`, which is settled exactly once from now on. The
+    /// receiver gets the delivery.
+    pub(super) fn new(gate: G) -> (Self, oneshot::Receiver<Delivery<G::Refusal>>) {
+        let (reply, delivery) = oneshot::channel();
+        let gated = Self {
+            gate: Some(gate),
+            reply: Some(reply),
+            admitted: false,
+        };
+        (gated, delivery)
+    }
+
+    /// Settle the gate, then answer the caller if it is still waiting.
+    pub(super) fn finish(&mut self, delivery: Delivery<G::Refusal>) {
+        if let Some(gate) = self.gate.take() {
+            gate.settle(delivery.disposition());
+        }
+        if let Some(reply) = self.reply.take() {
+            let _ = reply.send(delivery);
+        }
+    }
+}
+
+impl<G: SendGate> Drop for Gated<G> {
+    fn drop(&mut self) {
+        if self.gate.is_none() {
+            return;
+        }
+        let delivery = if self.admitted {
+            // Only a task stopped from outside drops an admitted send.
+            Delivery::Unknown(DisconnectReason::failed(ConnectionError::TaskStopped))
+        } else {
+            Delivery::Unsent(Unsent::ConnectionEnded)
+        };
+        self.finish(delivery);
+    }
+}
+
+impl<G: SendGate> Admission for Gated<G> {
+    fn admit(&mut self, connection: ConnectionId) -> bool {
+        let Some(gate) = self.gate.as_mut() else {
+            return false;
+        };
+        match gate.admit(connection) {
+            Ok(()) => {
+                self.admitted = true;
+                true
+            }
+            Err(refusal) => {
+                self.finish(Delivery::Unsent(Unsent::Refused(refusal)));
+                false
+            }
+        }
+    }
+
+    fn written(&mut self) {
+        if let Some(gate) = self.gate.as_mut() {
+            gate.written();
+        }
+    }
+
+    fn settle(&mut self, result: Result<Answer, DisconnectReason>) {
+        self.finish(match result {
+            Ok(Answer::Reply(text)) => Delivery::Acknowledged(text),
+            Ok(Answer::Rejected(text)) => Delivery::Rejected(text),
+            Err(reason) => Delivery::Unknown(reason),
+        });
+    }
+}
+
+/// A command's answer from vMix.
+pub(super) enum Answer {
+    Reply(String),
+    Rejected(String),
+}
+
+/// Why the client ended the connection, received on the task's `stop`. The
+/// client always says why before it drops the sender.
+fn stopped(reason: Result<DisconnectReason, oneshot::error::RecvError>) -> DisconnectReason {
+    reason.unwrap_or(DisconnectReason::Requested)
+}
+
+/// Whether the task goes on after a command that ended this way.
+fn flow_after<T>(result: &Result<T, DisconnectReason>) -> ControlFlow<()> {
+    if result.is_ok() {
+        ControlFlow::Continue(())
+    } else {
+        ControlFlow::Break(())
+    }
+}
+
+/// Wait for `read` until `deadline`, unless the client ends the connection
+/// first.
+async fn within<T>(
+    stop: &mut oneshot::Receiver<DisconnectReason>,
+    deadline: Instant,
+    read: impl Future<Output = Result<Option<T>, ConnectionError>>,
+) -> Result<T, DisconnectReason> {
+    tokio::select! {
+        biased;
+        reason = stop => Err(stopped(reason)),
+        read = tokio::time::timeout_at(deadline, read) => match read {
+            Ok(Ok(Some(value))) => Ok(value),
+            Ok(Ok(None)) => Err(DisconnectReason::Closed),
+            Ok(Err(error)) => Err(DisconnectReason::failed(error)),
+            Err(_) => Err(DisconnectReason::failed(ConnectionError::ReplyTimedOut)),
+        },
+    }
+}
+
+/// The task that owns one connection's socket.
+pub(super) struct Task {
+    shared: Arc<Shared>,
+    id: ConnectionId,
+    socket: Socket,
+    jobs: mpsc::UnboundedReceiver<Job>,
+    /// Resolves, with the reason, when the client ends the connection.
+    stop: oneshot::Receiver<DisconnectReason>,
+    /// Dropped last, when the task has finished with the socket.
+    _done: oneshot::Sender<()>,
+}
+
+impl Task {
+    pub(super) fn new(
+        shared: Arc<Shared>,
+        id: ConnectionId,
+        socket: Socket,
+        jobs: mpsc::UnboundedReceiver<Job>,
+        stop: oneshot::Receiver<DisconnectReason>,
+        done: oneshot::Sender<()>,
+    ) -> Self {
+        Self {
+            shared,
+            id,
+            socket,
+            jobs,
+            stop,
+            _done: done,
+        }
+    }
+
+    /// Serve the connection until it ends, then answer every queued job.
+    pub(super) async fn run(mut self) {
+        loop {
+            tokio::select! {
+                biased;
+                _ = &mut self.stop => break,
+                // Reading comes before taking a job, so a close or a push
+                // that has already arrived is handled before a command is
+                // written.
+                read = self.socket.read_line() => {
+                    if let Err(reason) = self.idle(read) {
+                        self.shared.end(self.id, reason);
+                        break;
+                    }
+                }
+                job = self.jobs.recv() => {
+                    let Some(job) = job else { break };
+                    if self.execute(job).await.is_break() {
+                        break;
+                    }
+                }
+            }
+        }
+        self.jobs.close();
+        while let Some(job) = self.jobs.recv().await {
+            job.unsent();
+        }
+    }
+
+    /// Handle a line read while no command is pending.
+    fn idle(
+        &mut self,
+        read: Result<Option<String>, ConnectionError>,
+    ) -> Result<(), DisconnectReason> {
+        let line = match read {
+            Ok(Some(line)) => line,
+            Ok(None) => return Err(DisconnectReason::Closed),
+            Err(error) => return Err(DisconnectReason::failed(error)),
+        };
+        if self.socket.is_late_greeting(&line, false) {
+            return Ok(());
+        }
+        let pushed = protocol::push(&line)
+            .and_then(|push| push.event().map(|event| (push.subscription(), event)));
+        match pushed {
+            Some((subscription, event)) => {
+                self.shared.push(self.id, subscription, event);
+                Ok(())
+            }
+            None => Err(DisconnectReason::failed(ConnectionError::UnexpectedLine(
+                line,
+            ))),
+        }
+    }
+
+    /// Run one job. Breaks when the connection has ended.
+    async fn execute(&mut self, job: Job) -> ControlFlow<()> {
+        match job {
+            Job::Query { command, reply } => {
+                let (result, flow) = self.query(&command).await;
+                let _ = reply.send(result);
+                flow
+            }
+            Job::Subscribe {
+                subscription,
+                stamp,
+                reply,
+            } => {
+                let (result, flow) = self.query(&Command::Subscribe(subscription)).await;
+                if matches!(result, Err(Error::Rejected(_))) {
+                    self.shared.forget(self.id, subscription, stamp);
+                }
+                if let Some(reply) = reply {
+                    let _ = reply.send(result);
+                }
+                flow
+            }
+            Job::Function {
+                function,
+                mut admission,
+            } => {
+                // The write starts in the same poll as an admitting gate.
+                if !admission.admit(self.id) {
+                    return ControlFlow::Continue(());
+                }
+                let command = Command::Function(function);
+                let result = self.command(&command, || admission.written()).await;
+                let flow = flow_after(&result);
+                admission.settle(result);
+                flow
+            }
+        }
+    }
+
+    /// Run a command other than `FUNCTION` and give its reply text.
+    async fn query(&mut self, command: &Command) -> (Result<String, Error>, ControlFlow<()>) {
+        let result = self.command(command, || {}).await;
+        let flow = flow_after(&result);
+        let result = match result {
+            Ok(Answer::Reply(text)) => Ok(text),
+            Ok(Answer::Rejected(text)) => Err(Error::Rejected(text)),
+            Err(reason) => Err(Error::ConnectionLost(reason)),
+        };
+        (result, flow)
+    }
+
+    /// Run one command, calling `written` once its line is written in full.
+    /// When the connection ends during it, end it for the client before the
+    /// caller is answered, so the caller sees the connection already gone.
+    async fn command(
+        &mut self,
+        command: &Command,
+        written: impl FnOnce(),
+    ) -> Result<Answer, DisconnectReason> {
+        let result = self.exchange(command, written).await;
+        if let Err(reason) = &result {
+            self.shared.end(self.id, reason.clone());
+        }
+        result
+    }
+
+    /// Write one command, call `written` if the whole line was written, and
+    /// read its answer, routing pushes that arrive first.
+    async fn exchange(
+        &mut self,
+        command: &Command,
+        written: impl FnOnce(),
+    ) -> Result<Answer, DisconnectReason> {
+        let timeout = self.shared.command_timeout;
+        let line = command.line();
+        tokio::select! {
+            biased;
+            wrote = tokio::time::timeout(timeout, self.socket.writer.write_all(line.as_bytes())) => {
+                match wrote {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => {
+                        return Err(DisconnectReason::failed(ConnectionError::WriteFailed(error)));
+                    }
+                    Err(_) => return Err(DisconnectReason::failed(ConnectionError::WriteTimedOut)),
+                }
+            }
+            reason = &mut self.stop => return Err(stopped(reason)),
+        }
+        written();
+        let deadline = Instant::now() + timeout;
+        let version = matches!(command, Command::Version);
+        loop {
+            let line = within(&mut self.stop, deadline, self.socket.read_line()).await?;
+            if self.socket.is_late_greeting(&line, version) {
+                continue;
+            }
+            match protocol::read(command, &line) {
+                Reading::Reply(reply) => return Ok(Answer::Reply(reply.to_owned())),
+                Reading::Rejected(message) => return Ok(Answer::Rejected(message.to_owned())),
+                Reading::Body(length) => {
+                    let read = self.socket.read_body(length);
+                    let body = within(&mut self.stop, deadline, read).await?;
+                    return Ok(Answer::Reply(body));
+                }
+                Reading::Push(push) => match push.event() {
+                    Some(event) => self.shared.push(self.id, push.subscription(), event),
+                    None => {
+                        return Err(DisconnectReason::failed(ConnectionError::UnexpectedLine(
+                            line,
+                        )));
+                    }
+                },
+                Reading::Unexpected => {
+                    return Err(DisconnectReason::failed(ConnectionError::UnexpectedLine(
+                        line,
+                    )));
+                }
+            }
+        }
+    }
+}
+
+impl Drop for Task {
+    fn drop(&mut self) {
+        // The connection has normally ended by now, which makes this a no-op.
+        // It covers a task stopped from outside, such as by its runtime
+        // shutting down.
+        self.shared.end(
+            self.id,
+            DisconnectReason::failed(ConnectionError::TaskStopped),
+        );
+    }
+}

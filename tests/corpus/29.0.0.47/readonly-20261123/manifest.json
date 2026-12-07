@@ -1,0 +1,84 @@
+{
+  "schemaVersion": 1,
+  "capturedAt": "2026-11-23T03:36:35.231298+00:00",
+  "host": "vmix.example",
+  "port": 8099,
+  "mode": "readOnly",
+  "completed": true,
+  "scenarios": [
+    {
+      "command": "VERSION",
+      "connection": 1
+    },
+    {
+      "command": "XML",
+      "connection": 1
+    },
+    {
+      "command": "XMLTEXT vmix/version",
+      "connection": 1
+    },
+    {
+      "command": "XMLTEXT vmix/preset",
+      "connection": 1
+    },
+    {
+      "command": "XMLTEXT vmix/inputs/input[1]/@title",
+      "connection": 1
+    },
+    {
+      "command": "TALLY",
+      "connection": 1
+    },
+    {
+      "command": "ACTS Input",
+      "connection": 1
+    },
+    {
+      "command": "ACTS InputPreview",
+      "connection": 1
+    },
+    {
+      "command": "ACTS Overlay1",
+      "connection": 1
+    },
+    {
+      "command": "SUBSCRIBE TALLY",
+      "connection": 1
+    },
+    {
+      "command": "SUBSCRIBE ACTS",
+      "connection": 1
+    },
+    {
+      "command": "UNSUBSCRIBE TALLY",
+      "connection": 1
+    },
+    {
+      "command": "UNSUBSCRIBE ACTS",
+      "connection": 1
+    },
+    {
+      "command": "XML",
+      "connection": 1
+    },
+    {
+      "command": "VERSION, XML",
+      "connection": 2
+    }
+  ],
+  "uncharacterised": [
+    "mutating functions",
+    "apply timing",
+    "recording",
+    "configured stingers",
+    "master/headphones gain curve",
+    "overlay toggle",
+    "title inputs",
+    "replay",
+    "project changes",
+    "malformed requests",
+    "connection limit",
+    "idle timeout"
+  ]
+}

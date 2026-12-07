@@ -1,0 +1,20 @@
+version: 2
+updates:
+  # Dependabot refreshes Cargo.lock only. The requirements in Cargo.toml are the
+  # crate's promise to its users, and raising one can raise the MSRV, so they
+  # change deliberately. CI's latest-deps job tests the newest versions.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    versioning-strategy: lockfile-only
+    groups:
+      cargo:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

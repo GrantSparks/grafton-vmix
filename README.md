@@ -1,2 +1,243 @@
 # grafton-vmix
-vMix TCP protocol library and simulator for Rust
+
+[![crates.io](https://img.shields.io/crates/v/grafton-vmix.svg)](https://crates.io/crates/grafton-vmix)
+[![docs.rs](https://docs.rs/grafton-vmix/badge.svg)](https://docs.rs/grafton-vmix)
+[![CI](https://github.com/GrantSparks/grafton-vmix/actions/workflows/ci.yml/badge.svg)](https://github.com/GrantSparks/grafton-vmix/actions/workflows/ci.yml)
+
+An async Rust client, state model and simulator for the [vMix](https://www.vmix.com) TCP API.
+
+- **Client.** A connection owned by a background task, with typed commands, pushed tally
+  and activator events, automatic reconnection that keeps your subscriptions, and a gated
+  send that tells you exactly whether a function was written.
+- **State.** The `XML` state document as plain Rust types: inputs, audio and buses, titles,
+  overlays, transitions, mixes and outputs. Parsing is lenient value by value, so one odd
+  attribute never costs you the whole document.
+- **Functions.** Typed constructors that encode function calls the way vMix expects, plus an
+  escape hatch for anything else.
+- **Simulator.** A TCP server that reproduces behaviour captured from a real vMix, to test a
+  controller in CI without a switcher. It runs inside your Rust tests or as a standalone
+  server for clients in any language.
+
+The behaviour this crate relies on is backed by captures from vMix 29.0.0.47, kept in the
+repository as test evidence.
+
+## Install
+
+```toml
+[dependencies]
+grafton-vmix = "1"
+```
+
+| Feature    | Default | Enables |
+|------------|---------|---------|
+| `client`   | yes     | `Client` and gated send (tokio) |
+| `sim`      | no      | `sim::SimServer` and the `grafton-vmix-sim` binary (tokio); independent of `client` |
+| `serde`    | no      | `Serialize`/`Deserialize` on every public data type |
+| `schemars` | no      | JSON Schemas of those types (`schemars::JsonSchema`) |
+| `ts-rs`    | no      | TypeScript types of those types (`ts_rs::TS`) |
+
+With `default-features = false` the crate is a runtime-free core (state model, functions,
+tally and activator types, switcher semantics, preset parser) that also builds for
+`wasm32-unknown-unknown`, with or without `serde`, `schemars` and `ts-rs`.
+
+The JSON is camelCase throughout, durations are whole milliseconds, and the JSON Schema
+and TypeScript types describe exactly what `serde` writes. The
+[crate documentation](https://docs.rs/grafton-vmix/latest/grafton_vmix/#json) has the
+details, including the ts-rs setting for `u64` values.
+
+## Connect and switch
+
+```rust,no_run
+use grafton_vmix::{Client, Function, InputRef};
+
+#[tokio::main]
+async fn main() -> Result<(), grafton_vmix::Error> {
+    let client = Client::new();
+    // A host, "host:port", "[ipv6]:port", a (host, port) pair or a SocketAddr;
+    // the port defaults to 8099.
+    let info = client.connect("192.0.2.10").await?;
+    println!("connected to vMix {}", info.version.as_deref().unwrap_or("(unknown)"));
+
+    let state = client.state().await?;
+    for input in &state.inputs {
+        println!("{:>3} {}", input.number, input.title);
+    }
+
+    client.function(Function::preview_input(2)).await?;
+    client.function(Function::fade().input(InputRef::Title("Camera 1".into()))).await?;
+    Ok(())
+}
+```
+
+A function that vMix rejects returns `Error::Rejected` and the connection stays open. A
+timeout, a closed socket or a reply the protocol does not allow ends the connection.
+
+## Tally and activators
+
+vMix pushes tally and activator changes once subscribed. Every push, and every change of
+connection, arrives on an event stream. Subscriptions belong to the client: subscribe once,
+even before connecting, and every connection sends them. With `reconnect`, `connect` waits
+until vMix answers and a lost connection is re-established, so a tally light survives vMix
+starting late or restarting.
+
+```rust,no_run
+use grafton_vmix::client::{Backoff, Event, Subscription};
+use grafton_vmix::Client;
+
+#[tokio::main]
+async fn main() -> Result<(), grafton_vmix::Error> {
+    let client = Client::builder().reconnect(Backoff::default()).build();
+    let mut events = client.events();
+    client.subscribe(Subscription::Tally).await?;
+    client.connect("192.0.2.10").await?;
+
+    let mut previous = None;
+    while let Some(event) = events.recv().await {
+        match event {
+            Event::Tally(tally) => {
+                if let Some(previous) = &previous {
+                    for change in tally.changes(previous) {
+                        println!("input {}: {:?} -> {:?}", change.input, change.before, change.after);
+                    }
+                }
+                previous = Some(tally);
+            }
+            Event::Disconnected { reason, .. } => println!("disconnected: {reason}"),
+            Event::Retrying { retry_in, error, .. } => println!("retrying in {retry_in:?}: {error}"),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+```
+
+## Gated send
+
+Some controllers must check a condition at the last moment before a function goes out, and
+must know afterwards whether vMix could have run it. `function_gated` runs your check on the
+connection's I/O task, with no await point between the decision and the write, and returns a
+`Delivery`: never written, acknowledged, rejected, or written with the outcome unknown.
+A gate that implements `SendGate::written` is also called once the function is on the wire and
+before its reply is read, the moment to release an interlock held since the check.
+
+```rust,no_run
+use grafton_vmix::gate::{self, Delivery, Unsent};
+use grafton_vmix::{Client, Function};
+
+async fn take(client: &Client, operator_has_control: fn() -> bool) {
+    let gate = gate::from_fn(move |_connection| {
+        if operator_has_control() { Err("operator has control") } else { Ok(()) }
+    });
+    match client.function_gated(Function::cut_direct(3), gate).await {
+        Delivery::Acknowledged(_) => println!("on air"),
+        Delivery::Rejected(reason) => println!("vMix refused: {reason}"),
+        Delivery::Unsent(Unsent::Refused(why)) => println!("not sent: {why}"),
+        Delivery::Unsent(_) => println!("not sent: no connection"),
+        Delivery::Unknown(reason) => println!("may or may not have run: {reason}"),
+    }
+}
+```
+
+## Parse state without a connection
+
+```rust
+use grafton_vmix::State;
+
+let xml = r#"<vmix><version>29.0.0.47</version><inputs>
+  <input key="a1" number="1" type="Colour" title="Black" state="Paused">Black</input>
+  <input key="b2" number="2" type="NDI" title="Camera 1" state="Running" muted="False" volume="6.25">Camera 1</input>
+</inputs><active>1</active><preview>2</preview></vmix>"#;
+
+let state: State = xml.parse()?;
+assert_eq!(state.preview_input().map(|input| input.title.as_str()), Some("Camera 1"));
+let audio = state.inputs[1].audio.as_ref().expect("an NDI input carries audio");
+assert_eq!(audio.level(), Some(50.0)); // vMix reports gain; level() is the fader position
+assert_eq!(audio.solo, None); // a value vMix did not report is None
+assert_eq!(state.tally().as_str(), "12");
+# Ok::<(), grafton_vmix::state::ParseError>(())
+```
+
+## Test without a switcher
+
+Enable the `sim` feature in your dev-dependencies and run your controller against
+`SimServer`. It answers the API the way the captured vMix did, applies switching effects
+with their measured delays, pushes tally and activators, and records what happened for you
+to assert on. A request no capture characterises is acknowledged as vMix acknowledges an
+unknown function, changes nothing, and is listed by `uncharacterised()`, so a test cannot
+silently rely on guessed behaviour.
+
+```rust
+use grafton_vmix::sim::SimServer;
+use grafton_vmix::{Client, Function};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let sim = SimServer::start().await?;
+    let client = Client::new();
+    client.connect(sim.local_addr()).await?;
+
+    client.function(Function::preview_input(2)).await?;
+    assert_eq!(client.state().await?.preview, Some(2));
+    assert_eq!(sim.function_commands().await, ["FUNCTION PreviewInput Input=2"]);
+    assert!(sim.uncharacterised().await.is_empty());
+    Ok(())
+}
+```
+
+`SimServer::builder()` chooses the state document, the listening address, a manual clock
+for deterministic timing, and the capture variants. Faults, held replies, an operator
+console and schedules cover the cases a real switcher makes hard to reproduce. The
+[`sim` module documentation](https://docs.rs/grafton-vmix/latest/grafton_vmix/sim/) lists
+every supported command and function, the capture behind each, and the measured delays.
+
+### As a standalone server
+
+The simulator also runs on its own, for controllers written in any language:
+
+```sh
+cargo install grafton-vmix --features sim
+grafton-vmix-sim                     # listens on 127.0.0.1:8099
+grafton-vmix-sim --listen 127.0.0.1:9000 --xml my-production.xml --quiet
+```
+
+Its first line on standard output is `listening on ADDRESS`, followed by one line per
+exchange unless `--quiet`. Each uncharacterised request is reported once on standard error.
+`grafton-vmix-sim --help` lists the flags.
+
+How the simulator is built from captures, and how to capture new evidence, is in
+[docs/simulator.md](https://github.com/GrantSparks/grafton-vmix/blob/main/docs/simulator.md).
+
+## Compatibility
+
+- vMix: behaviour is captured from vMix 29.0.0.47. Other recent versions speak the same TCP
+  API.
+- Rust: MSRV 1.88, the oldest compiler that builds and tests every feature. Raising it is
+  a minor release.
+- Platforms: Linux, macOS and Windows are tested in CI.
+
+## Security
+
+The vMix TCP API has no authentication and no encryption. Anyone who can reach port 8099
+can control the switcher. Keep it on a trusted network; do not expose it to the internet.
+
+To report a vulnerability in this crate, see the
+[security policy](https://github.com/GrantSparks/grafton-vmix/blob/main/SECURITY.md).
+
+## Trademarks
+
+vMix is a trademark of its owner. This is an unofficial crate, not affiliated with or
+endorsed by the makers of vMix.
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0
+  ([LICENSE-APACHE](https://github.com/GrantSparks/grafton-vmix/blob/main/LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](https://github.com/GrantSparks/grafton-vmix/blob/main/LICENSE-MIT))
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for
+inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed
+as above, without any additional terms or conditions.

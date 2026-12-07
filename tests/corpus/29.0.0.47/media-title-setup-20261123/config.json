@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "expectedPreset": "D:\\Downloads\\disposable-capture-title-5a3fa669-654c-4918-9f21-23ffdb30379a.vmix",
+  "inputs": {
+    "title": {
+      "key": "4411201f-2ab1-4ec0-ac2d-827df2b09c0f",
+      "type": "GT",
+      "title": "disposable-vmix-fixture.gtzip"
+    },
+    "target": {
+      "key": "bf6ed2bc-9fe9-4bec-ad55-13189c4d07f0",
+      "type": "Colour",
+      "title": "Colour"
+    }
+  },
+  "scenarios": [
+    "title",
+    "stinger"
+  ],
+  "title": {
+    "inputRole": "title",
+    "field": "Headline.Text",
+    "value": "Disposable Caf\u00e9 \u2713"
+  },
+  "stinger": {
+    "sourceRole": "title",
+    "targetRole": "target",
+    "slot": 1,
+    "restoreSourceRole": "title"
+  }
+}

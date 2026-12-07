@@ -1,0 +1,213 @@
+{
+  "schemaVersion": 1,
+  "mode": "driveOutputEdges",
+  "completed": true,
+  "restored": true,
+  "streamingUnconfigured": true,
+  "scenarios": [
+    {
+      "name": "cut-swap",
+      "command": "Cut",
+      "setup": null,
+      "snapshots": [
+        {
+          "file": "cut-swap-0.xml",
+          "elapsedNs": 1600893
+        },
+        {
+          "file": "cut-swap-1.xml",
+          "elapsedNs": 27129970
+        },
+        {
+          "file": "cut-swap-2.xml",
+          "elapsedNs": 101628439
+        },
+        {
+          "file": "cut-swap-3.xml",
+          "elapsedNs": 251728510
+        },
+        {
+          "file": "cut-swap-4.xml",
+          "elapsedNs": 651718286
+        },
+        {
+          "file": "cut-swap-5.xml",
+          "elapsedNs": 1151941878
+        }
+      ],
+      "transcriptStart": 9,
+      "transcriptEnd": 34,
+      "restored": true
+    },
+    {
+      "name": "overlay-off",
+      "command": "OverlayInput1Off",
+      "setup": "OverlayInput1In Input=2",
+      "snapshots": [
+        {
+          "file": "overlay-off-0.xml",
+          "elapsedNs": 984856
+        },
+        {
+          "file": "overlay-off-1.xml",
+          "elapsedNs": 26607532
+        },
+        {
+          "file": "overlay-off-2.xml",
+          "elapsedNs": 101745375
+        },
+        {
+          "file": "overlay-off-3.xml",
+          "elapsedNs": 251721288
+        },
+        {
+          "file": "overlay-off-4.xml",
+          "elapsedNs": 651745817
+        },
+        {
+          "file": "overlay-off-5.xml",
+          "elapsedNs": 1151831603
+        }
+      ],
+      "transcriptStart": 60,
+      "transcriptEnd": 83,
+      "restored": true
+    },
+    {
+      "name": "fade-black-on",
+      "command": "FadeToBlack",
+      "setup": null,
+      "snapshots": [
+        {
+          "file": "fade-black-on-0.xml",
+          "elapsedNs": 990913
+        },
+        {
+          "file": "fade-black-on-1.xml",
+          "elapsedNs": 27038041
+        },
+        {
+          "file": "fade-black-on-2.xml",
+          "elapsedNs": 101934669
+        },
+        {
+          "file": "fade-black-on-3.xml",
+          "elapsedNs": 252273326
+        },
+        {
+          "file": "fade-black-on-4.xml",
+          "elapsedNs": 651738750
+        },
+        {
+          "file": "fade-black-on-5.xml",
+          "elapsedNs": 1151868347
+        }
+      ],
+      "transcriptStart": 86,
+      "transcriptEnd": 108,
+      "restored": true
+    },
+    {
+      "name": "fade-black-off",
+      "command": "FadeToBlack",
+      "setup": "FadeToBlack",
+      "snapshots": [
+        {
+          "file": "fade-black-off-0.xml",
+          "elapsedNs": 1088476
+        },
+        {
+          "file": "fade-black-off-1.xml",
+          "elapsedNs": 26732559
+        },
+        {
+          "file": "fade-black-off-2.xml",
+          "elapsedNs": 101362195
+        },
+        {
+          "file": "fade-black-off-3.xml",
+          "elapsedNs": 251665738
+        },
+        {
+          "file": "fade-black-off-4.xml",
+          "elapsedNs": 652892283
+        },
+        {
+          "file": "fade-black-off-5.xml",
+          "elapsedNs": 1151620462
+        }
+      ],
+      "transcriptStart": 124,
+      "transcriptEnd": 145,
+      "restored": true
+    },
+    {
+      "name": "streaming-start-unconfigured",
+      "command": "StartStreaming",
+      "setup": null,
+      "snapshots": [
+        {
+          "file": "streaming-start-unconfigured-0.xml",
+          "elapsedNs": 1446777
+        },
+        {
+          "file": "streaming-start-unconfigured-1.xml",
+          "elapsedNs": 26319634
+        },
+        {
+          "file": "streaming-start-unconfigured-2.xml",
+          "elapsedNs": 101898351
+        },
+        {
+          "file": "streaming-start-unconfigured-3.xml",
+          "elapsedNs": 251694942
+        },
+        {
+          "file": "streaming-start-unconfigured-4.xml",
+          "elapsedNs": 651892973
+        },
+        {
+          "file": "streaming-start-unconfigured-5.xml",
+          "elapsedNs": 1151642283
+        }
+      ],
+      "transcriptStart": 148,
+      "transcriptEnd": 169,
+      "restored": true
+    },
+    {
+      "name": "streaming-stop-idle",
+      "command": "StopStreaming",
+      "setup": null,
+      "snapshots": [
+        {
+          "file": "streaming-stop-idle-0.xml",
+          "elapsedNs": 1023831
+        },
+        {
+          "file": "streaming-stop-idle-1.xml",
+          "elapsedNs": 26430402
+        },
+        {
+          "file": "streaming-stop-idle-2.xml",
+          "elapsedNs": 101586415
+        },
+        {
+          "file": "streaming-stop-idle-3.xml",
+          "elapsedNs": 251735977
+        },
+        {
+          "file": "streaming-stop-idle-4.xml",
+          "elapsedNs": 652239506
+        },
+        {
+          "file": "streaming-stop-idle-5.xml",
+          "elapsedNs": 1151933475
+        }
+      ],
+      "transcriptStart": 172,
+      "transcriptEnd": 192,
+      "restored": true
+    }
+  ]
+}

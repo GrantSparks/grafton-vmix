@@ -1,0 +1,462 @@
+//! A TCP server that speaks the vMix TCP API as vMix 29.0.0.47 does, for
+//! testing any vMix client without a switcher.
+//!
+//! # Fidelity
+//!
+//! The simulator reproduces what captured vMix 29.0.0.47 sessions show: the
+//! banner, the reply to every command and modelled FUNCTION, the order and
+//! timing of subscribed `TALLY` and `ACTS` pushes, and the exact XML state
+//! document after each change. The captures live in the repository's
+//! `tests/corpus/29.0.0.47/` directory, one directory per session, and the
+//! conformance tests replay each against the simulator byte for byte.
+//!
+//! It models only what a capture shows. A request no capture characterises,
+//! such as an unknown function or a modelled function with parameters no
+//! capture used, receives the reply vMix gives every unknown function,
+//! `FUNCTION OK Completed`, changes nothing, and is recorded:
+//! [`SimServer::uncharacterised`] lists it. A test that passes while that
+//! list is not empty relied on behaviour nobody captured.
+//!
+//! The simulator shares no code with the rest of this crate: it is the
+//! client's independent test oracle.
+//!
+//! # Starting a simulator
+//!
+//! [`SimServer::start`] serves [`BASELINE_XML`], a state document captured
+//! from a read-only session, on `127.0.0.1` at a port the system chooses,
+//! with a [real-time clock](ClockMode::RealTime).
+//! [`SimServer::builder`] chooses the document, the address, the clock, the
+//! [capture variants](#capture-variants) and what is recorded, and
+//! [`Document`] builds small documents. The server must be started inside a
+//! Tokio runtime; dropping it closes the listener and every connection.
+//!
+//! ```
+//! use grafton_vmix::sim::SimServer;
+//! use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+//! use tokio::net::TcpStream;
+//!
+//! # #[tokio::main(flavor = "current_thread")]
+//! # async fn main() -> std::io::Result<()> {
+//! let sim = SimServer::start().await?;
+//! let stream = TcpStream::connect(sim.local_addr()).await?;
+//! let mut stream = BufReader::new(stream);
+//!
+//! let mut line = String::new();
+//! stream.read_line(&mut line).await?;
+//! assert_eq!(line, "VERSION OK 29.0.0.47\r\n");
+//!
+//! stream
+//!     .get_mut()
+//!     .write_all(b"FUNCTION PreviewInput Input=2\r\n")
+//!     .await?;
+//! line.clear();
+//! stream.read_line(&mut line).await?;
+//! assert_eq!(line, "FUNCTION OK Completed\r\n");
+//! assert_eq!(
+//!     sim.function_commands().await,
+//!     ["FUNCTION PreviewInput Input=2"]
+//! );
+//! assert!(sim.uncharacterised().await.is_empty());
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # Commands
+//!
+//! A command is one line ending in LF or CRLF; a line without its ending is
+//! not answered (`edges-20261123`). Every reply line ends in CRLF.
+//!
+//! | Command | Reply | Capture |
+//! |---|---|---|
+//! | *(connect)* | `VERSION OK 29.0.0.47` | every session |
+//! | `VERSION` | `VERSION OK 29.0.0.47` | `edges-20261123` |
+//! | `XML` | `XML <length>`, then the state document of that many bytes, ending in CRLF | `readonly-20261123` |
+//! | `XMLTEXT <path>` | `XMLTEXT OK <value>` for `vmix/<element>` or `vmix/inputs/input[<n>]/@<attribute>`; `XMLTEXT ER XML Entry Not Found` when the document has no such entry | `disposable-readonly-20261123` |
+//! | `TALLY` | `TALLY OK <digits>`: one digit per input number, `1` on air (on Program, on an overlay channel, fading in, or the source of a virtual input on air), `2` on Preview, `0` otherwise | `disposable-readonly-20261123`, `events-20261123`, `edges-20261123` |
+//! | `ACTS Input`, `ACTS InputPreview`, `ACTS Overlay<n>` | `ACTS OK <name> <input> 1`, or `ACTS ER No Input` for an empty bus or channel | `disposable-readonly-20261123` |
+//! | `SUBSCRIBE TALLY` | `SUBSCRIBE OK TALLY Subscribed`, then `TALLY OK <digits>`; a `TALLY OK` push follows each tally change | `catalog-20261123` |
+//! | `SUBSCRIBE ACTS` | `SUBSCRIBE OK ACTS Subscribed`; `ACTS OK` pushes follow | `catalog-20261123` |
+//! | `UNSUBSCRIBE TALLY`, `UNSUBSCRIBE ACTS` | `UNSUBSCRIBE OK TALLY Unsubscribed`, `UNSUBSCRIBE OK ACTS Unsubscribed` | `disposable-readonly-20261123` |
+//! | `FUNCTION <name> <query>` | `FUNCTION OK Completed`, or `FUNCTION ER <message>`: see [Functions](#functions) | |
+//! | `QUIT` | `QUIT OK Bye`, then the connection closes | `edges-20261123` |
+//! | anything else | `<first word> ER Unknown Command` | `edges-20261123` |
+//!
+//! Queries report the switcher as clients observe it: see
+//! [`ObservationDelay`].
+//!
+//! # Functions
+//!
+//! A FUNCTION's query is `&`-separated `Key=Value` pairs, decoded as vMix
+//! decodes them: `+` is a space, then `%XX` escapes. `Input` names an input
+//! by number, key or title. The reply comes first; each effect applies its
+//! delay after the reply, and pushes for it follow the reply. The audio
+//! functions but `SetVolumeFade` and `SoloAllOff` are the exception: as
+//! `gaps-20261206` shows, they change the switcher before the reply, and
+//! their events precede it. Captures are directories under
+//! `tests/corpus/29.0.0.47/`, and quoted names are their scenarios.
+//!
+//! | Function | Effect | Delay | Capture |
+//! |---|---|---|---|
+//! | `PreviewInput Input=<i>` | `<i>` on Preview | none | `preview` in `drive-20261123-corrected`; with `Mix=0`, `main-mix` in `edges-20261123` |
+//! | `CutDirect Input=<i>` | `<i>` on Program | 20 ms | `cut` in `drive-20261123-corrected`, `cut-events` in `events-20261123` |
+//! | `Cut` | swaps Program and Preview | 20 ms, or 50 ms with [`BareCutTiming::Late`] | `cut-swap` in the `outputs-*` captures |
+//! | `Cut Input=<i>` | stages `<i>` on Preview unless it is there, then swaps Program and Preview | staging: none; swap: as `Cut` | `gaps-20261206`, `contracts-switching-20261206` |
+//! | `Fade`, `Merge`, `Zoom`, `Wipe`, `Slide` with `Input=<i>&Duration=<ms>` | stages `<i>` on Preview, adds it to the Program tally, then swaps the buses | `<ms>` | the scenario of each name in `drive-20261123-corrected`; `cut-during-fade-20261123` |
+//! | `Fade`, `Merge`, `Zoom`, `Wipe`, `Slide` with `Input=<i>` and no `Duration` | stages and takes `<i>` independently of the transition buttons' durations. [`StartedTransitionTallies`] selects the first TALLY for `Fade`, `Merge` and `Zoom` | 500 ms | `gaps-20261206`, `contracts-switching-20261206` |
+//! | `Fade` without `Input` | transitions the input on Preview, over `Duration` or 500 ms | `<ms>`, or 500 ms | `fade-without-input`, `fade-without-input-or-duration` in `gaps-20261206` |
+//! | `Transition1` to `Transition4` | transitions the input on Preview with the button's duration; parameters are ignored | the button's duration | `slot-ignores-parameters` in `drive-20261123-corrected` |
+//! | `Stinger1` to `Stinger4` with `Input=<i>` | without a GT source, transitions to `<i>` | 500 ms | `stinger-unconfigured` in `drive-20261123-corrected` |
+//! | `SetStingerGTInput1 Input=<gt>` then `Stinger1 Input=<i>` | runs the GT title fixture's stinger: see [GT stinger](#delays) | phases to 1141 ms | `media-title-stinger-20261123`, `media-title-stinger-repeat-20261123`, `media-stinger-target-20261123` |
+//! | `SetVolume Input=<i>&Value=<0-100>` | sets the fader; the document records the gain, the level's fourth power; `ACTS OK InputVolume <i> <gain / 100>` | before the reply | `volume` in `drive-20261123-corrected` and `gaps-20261206` |
+//! | `SetVolumeFade Input=<i>&Value=<level>,<ms>` | steps the fader once a frame, a thirtieth of a second, by `(<level> − start) · (1000/30) / <ms>` in single precision until it reaches `<level>`; publishes the level, in the document and as `ACTS OK InputVolume <i> <gain / 100>`, whenever it changed since the last publish; the first publish of `<level>` ends the fade, and a fade to the fader's level publishes nothing | publishes: 45 ms, then every 110 ms | `volume-fades-20261206`; `volume-fade` in `drive-20261123-corrected` and `gaps-20261206` |
+//! | `SetMasterVolume Value=<0-100>`, `SetHeadphonesVolume Value=<0-100>` | sets the master bus level; `ACTS OK MasterVolume <gain / 100>` or `ACTS OK MasterHeadphones <gain / 100>`, the headphones event again after the reply | before the reply | `master-volume`, `headphones-volume` in `drive-20261123-corrected` and `gaps-20261206` |
+//! | `AudioOn Input=<i>`, `AudioOff Input=<i>`, `Audio Input=<i>` | unmutes, mutes or toggles `<i>`; `ACTS OK InputAudio <i> <1 on, 0 muted>` | before the reply | `audio-off`, `audio-toggle` in `gaps-20261206`; the restoration commands of `drive-20261123-corrected` |
+//! | `SoloOn Input=<i>`, `SoloOff Input=<i>`, `Solo Input=<i>` | solos, unsolos or toggles `<i>`; `ACTS OK InputSolo <i> <1 or 0>` | before the reply | `solo-on`, `solo-toggle` in `gaps-20261206` |
+//! | `SoloPFL Input=<i>` | toggles `soloPFL` of `<i>` only; no event | before the reply | `solo-pfl` in `gaps-20261206` |
+//! | `SoloAllOff` with one input soloed | `ACTS OK InputSolo <i> 0`, then unsolos `<i>` | event: at the reply; solo: 50 ms | `solo-all-off` in `gaps-20261206` |
+//! | `MasterAudioOn`, `MasterAudioOff`, `MasterAudio` | unmutes, mutes or toggles the master bus; `ACTS OK MasterAudio <1 on, 0 muted>` | before the reply | `master-audio-off`, `master-audio-toggle` in `gaps-20261206` |
+//! | `AudioBusOn Input=<i>&Value=<A-G>`, `AudioBus` alike, of a bus the document does not list | `ACTS OK InputBus<A-G>Audio <i> 1`; nothing changes | before the reply | `input-bus-on`, `input-bus-toggle` in `gaps-20261206` |
+//! | `OverlayInput<n>In Input=<i>` | `<i>` on overlay channel `<n>` | 1 ms | `overlay-in` in `events-20261123` |
+//! | `OverlayInput<n> Input=<i>` | toggles `<i>` on channel `<n>` | on: 1 ms; off: 530 ms | `overlay-toggle` in `events-20261123` |
+//! | `OverlayInput<n>Out` | clears channel `<n>` | 530 ms | `overlay-out` in `events-20261123` |
+//! | `OverlayInput<n>Off` | clears channel `<n>` | none | `overlay-off` in the `outputs-*` captures |
+//! | `OverlayInputAllOff` | clears every channel | 1 ms | `all-overlays-off` in `events-20261123` |
+//! | `FadeToBlack` | toggles Fade to Black | on: 20 ms, or none with [`FadeToBlackOnTiming::Immediate`]; off: none | `fade-black-on`, `fade-black-off` in the `outputs-*` captures |
+//! | `StartStreaming` with streaming off and unconfigured | `ACTS OK Streaming 0`, or nothing with [`UnconfiguredStreamingNotification::Silent`] | 575 ms | `streaming-start-unconfigured` in the `outputs-*` captures |
+//! | `StopStreaming` with streaming off | nothing | | `streaming-stop-idle` in the `outputs-*` captures |
+//! | `AddInput Value=Colour\|<colour>` | adds a Colour input, replacing the first Blank input or after the last | 160 ms; in real time the reply waits 160 ms too | `catalog-20261123`, `disposable-catalog-20261123` |
+//! | `SetInputName Input=<i>&Value=<title>` | retitles `<i>` | 1 ms | `catalog-20261123` |
+//! | `RemoveInput Input=<i>` | removes `<i>`, renumbering later inputs; Blank inputs keep two listed | 1 ms | `catalog-20261123`, `disposable-catalog-20261123` |
+//! | `SetText Input=<i>&SelectedName=<field>&Value=<text>` | sets a text field the input has | none | the `media-*` captures |
+//! | `SavePreset Value=<path>`, `OpenPreset Value=<path>` | saves the document; reopens a saved project | 1 ms | `project-20261123`, `project-colour-20261123`, the `media-*` captures |
+//!
+//! Gains are written as vMix writes single-precision numbers, to seven
+//! significant digits: `6.25`, `0.4822529`, `1E-05`.
+//!
+//! These requests change nothing, as their captures show, and are not
+//! recorded as uncharacterised: `PreviewInput` naming no input (`Input=99`
+//! in `missing-preview-input`) or a missing mix (`Mix=99` in `missing-mix`
+//! of `edges-20261123`), `CutDirect` naming the input already on Program
+//! (`pipeline-current-drop` in `events-20261123`), `StopStreaming` while
+//! streaming is off. `PTZMoveToVirtualInputPosition` of a virtual input
+//! acknowledges with no XML change beyond meter fluctuations and no pushes in `gaps-20261206` and
+//! `contracts-ptz-20261206`. The latter independently measured the camera move
+//! and return. The simulator reproduces the vMix TCP behavior.
+//! vMix returns `FUNCTION ER Invalid Parameters.` for `SetVolumeFade` with a separate `Duration`
+//! (`volume-fade-invalid`), and a decimal level such as `Value=100.00000000`
+//! (the restoration commands of `drive-20261123`).
+//!
+//! # Uncharacterised requests
+//!
+//! [`SimServer::uncharacterised`] names each request the simulator
+//! acknowledged without a capture to follow, once, without its values.
+//! Common ones:
+//!
+//! - functions no capture sent, by name, such as `PTZMoveUp` or
+//!   `StartRecording`;
+//! - `Merge`, `Zoom`, `Wipe` or `Slide` without `Input`, `Fade` without
+//!   `Input` or a Preview, `StingerN`
+//!   without `Input`, and `Cut` with parameters other than `Input` or naming
+//!   the input on Program;
+//! - audio functions on an input or switcher whose document lacks the
+//!   attribute they change, `SoloAllOff` unless exactly one input is
+//!   soloed, `AudioBusOff`, and `AudioBusOn` or `AudioBus` of a bus the
+//!   document lists or with a `Value` other than a bus letter;
+//! - `PTZMoveToVirtualInputPosition` of an input that is not virtual;
+//! - a function whose `Input` names no input, other than `PreviewInput`;
+//! - `OverlayInput` requests on a channel the document lacks, with a suffix
+//!   other than `In`, `Out` or `Off`, on an empty channel (`Out`, `Off`), on
+//!   a busy channel (`In`), or toggling a channel showing another input;
+//! - `PreviewInput` with a `Mix` other than 0 or 99;
+//! - levels other than a whole number from 0 to 100;
+//! - `SetVolume`, `SetVolumeFade` or an operator's volume change for an
+//!   input a `SetVolumeFade` is moving, removing that input or one before
+//!   it, and `SetVolumeFade` over no time, of an input without audio, or
+//!   too slow ever to move a single-precision fader;
+//! - `AddInput` of anything but a Colour, `SetText` of a field the input
+//!   lacks, `SetStingerGTInput1` of an input that is not GT, a configured
+//!   stinger of any GT animation but the captured fixture or while one runs;
+//! - `StartStreaming` or `StopStreaming` while streaming is on;
+//! - `OpenPreset` of a project not saved in the session, or unlike the
+//!   captured ones;
+//! - an `XMLTEXT` value containing an XML entity, which no capture read: it
+//!   is decoded as XML defines.
+//!
+//! # Pushes
+//!
+//! The simulator sends only push lines a capture shows. A change of Program
+//! or Preview pushes as the captured bus changes do (`Cut`, `CutDirect`,
+//! `PreviewInput`, the named transitions and the GT stinger, captured while
+//! subscribed), whichever function made it. The `Input` and `InputPreview`
+//! activators and the tally follow the buses. With [`StartedTransitionTallies`],
+//! a staged take's first TALLY can already show the target transitioning, as
+//! in `contracts-switching-20261206`. Transition buttons and an unconfigured
+//! stinger use the same push sequence as the captured bus changes.
+//!
+//! The audio functions push the events `gaps-20261206` shows, before their
+//! reply. One that changes nothing pushes nothing: no capture shows whether
+//! vMix sends its event then. A `SetVolumeFade` pushes each level it
+//! publishes, after its reply. The operator's audio changes
+//! ([`SimServer::operate`]), `SavePreset`, and reopening the captured
+//! two-Colour project were captured only without a subscriber, and no
+//! capture shows a push line for them. They change the document as captured
+//! and push nothing. In each of these cases, while any connection is
+//! subscribed, and so could miss a push vMix would send, the change is
+//! recorded in [`SimServer::uncharacterised`] as its notifications.
+//!
+//! # Delays
+//!
+//! Each delay counts from the FUNCTION's reply and was measured in the named
+//! captures; the simulator uses one representative value inside every
+//! measured window.
+//!
+//! | Change | Delay | Capture |
+//! |---|---|---|
+//! | `CutDirect`, bare `Cut` | 20 ms | `drive-20261123-corrected`, `events-20261123`, `outputs-20261123`, `outputs-repeat-20261123` |
+//! | bare `Cut`, late variant | 50 ms | `outputs-late-cut-20261123` |
+//! | Fade to Black on | 20 ms | the `outputs-*` captures |
+//! | `AddInput` | 160 ms | `catalog-20261123` |
+//! | unconfigured streaming stops | 575 ms | the `outputs-*` captures |
+//! | overlay out | 530 ms | `events-20261123` |
+//! | unconfigured stinger | 500 ms | `drive-20261123-corrected` |
+//! | `Fade`, `Merge`, `Zoom`, `Wipe`, `Slide` without `Duration` | 500 ms, representative of the XML sampling windows | `gaps-20261206`, `contracts-switching-20261206` |
+//! | `SoloAllOff` clears the solo | 50 ms | `gaps-20261206` |
+//! | `SetVolumeFade` publishes its level | 45 ms, then every 110 ms | `volume-fades-20261206`, `drive-20261123-corrected`, `gaps-20261206` |
+//! | GT stinger: source playing, running, on air (joins the Program tally), buses swap, source stops | 1, 10, 125, 400 and 1141 ms | the three `media-*` stinger captures |
+//!
+//! Changes without a measured delay apply at the reply, or 1 ms after it, so
+//! that they follow it; the audio functions apply before it. The three GT
+//! traces place the source's stop between 1089.7 ms and 1190.2 ms; 1141 ms
+//! falls after the last sample showing it running and no later than the
+//! first showing it stopped in all three.
+//!
+//! A `SetVolumeFade` runs on two timers of vMix's own: the fader's frames,
+//! and the publishes, which came 109 ms to 110 ms apart on average in the
+//! long fades of `volume-fades-20261206`. Both run free, so their phase
+//! against the command differs on every run. The simulator counts frame
+//! `k` as passed `k`/30 s after the reply less 25 ms, and publishes 45 ms
+//! after the reply and every 110 ms after that: this reproduces the
+//! `volume-fade` scenarios of `drive-20261123-corrected` and
+//! `gaps-20261206` exactly, and every capture of `volume-fades-20261206`
+//! within its jitter. A share of full gain is the fourth power of the level
+//! over 100, raised in double precision from single precision and kept in
+//! single; the document writes it as a percentage. 44 of the 53 levels
+//! those fades published on their way match the model exactly, and the
+//! rest lie within 10⁻⁴ of its fader level.
+//! Stinger slots, transition buttons and overlay channels other than the
+//! captured ones behave as the captured one does.
+//!
+//! # Clocks
+//!
+//! In [`ClockMode::RealTime`] queued effects apply as the wall clock passes
+//! their time. In [`ClockMode::Manual`] time starts at zero and moves only
+//! through [`SimServer::advance`], which stops at every queued effect,
+//! scheduled action and held observation on its way, so each applies, and
+//! is recorded, at its own time: one long advance is the same as many short
+//! ones. Every recorded time counts from [`SimServer::epoch`], and
+//! [`SimBuilder::epoch`] lets several simulators share one.
+//!
+//! The `wait_for_*` methods wait for a command, an exchange, an effect or a
+//! closed connection. They give up with [`WaitTimedOut`] after
+//! [`DEFAULT_WAIT_TIMEOUT`], or the limit [`SimBuilder::wait_timeout`] sets.
+//!
+//! ```
+//! use std::time::Duration;
+//!
+//! use grafton_vmix::sim::{ClockMode, EffectKind, SimServer};
+//! use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+//! use tokio::net::TcpStream;
+//!
+//! # #[tokio::main(flavor = "current_thread")]
+//! # async fn main() -> std::io::Result<()> {
+//! let sim = SimServer::builder().clock(ClockMode::Manual).start().await?;
+//! let mut stream = BufReader::new(TcpStream::connect(sim.local_addr()).await?);
+//! let mut line = String::new();
+//! stream.read_line(&mut line).await?;
+//!
+//! stream
+//!     .get_mut()
+//!     .write_all(b"FUNCTION Fade Input=2&Duration=500\r\n")
+//!     .await?;
+//! line.clear();
+//! stream.read_line(&mut line).await?;
+//! assert_eq!(line, "FUNCTION OK Completed\r\n");
+//!
+//! // One advance past the fade's end completes it at 500 ms.
+//! sim.advance(Duration::from_secs(10)).await;
+//! let completed = sim
+//!     .wait_for_effect(|effect| matches!(effect.kind, EffectKind::TransitionCompleted { .. }))
+//!     .await
+//!     .expect("the fade completes");
+//! assert_eq!(completed.elapsed, Duration::from_millis(500));
+//! assert_eq!(completed.program, Some(2));
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! # Faults
+//!
+//! Faults, holds, injected pushes and a replaced document are test controls,
+//! outside the evidence rule of [Fidelity](#fidelity): each does what its
+//! documentation says, not what a capture shows vMix doing.
+//!
+//! [`ConnectFaults`], set with [`SimServer::set_connect_faults`], replace,
+//! delay or suppress the banner of connections accepted afterwards, or close
+//! them at once. [`Faults`] act on commands: delayed replies, exact
+//! replacement replies, a failing FUNCTION, a disconnect after a number of
+//! commands, a slow or truncated `XML` reply and writes split in two.
+//! [`SimServer::set_faults`] sets them for every connection,
+//! [`SimServer::set_connection_faults`] for one open connection and
+//! [`SimServer::set_next_connection_faults`] for the next connection
+//! accepted. Fault delays run on the wall clock, even with a manual clock. A
+//! replacement reply stands in for the command: the command is not
+//! performed.
+//!
+//! Three faults make a reply disagree with the switcher:
+//!
+//! - [`Faults::drop_next_function_reply`] performs the next FUNCTION, then
+//!   closes the connection instead of replying: a connection lost after vMix
+//!   ran the function.
+//! - [`Faults::ignore_next_function`] acknowledges the next FUNCTION of a
+//!   name with `FUNCTION OK Completed` and performs nothing.
+//! - [`Faults::tally_reply`] answers every `TALLY` with a fixed value,
+//!   written verbatim.
+//!
+//! [`SimServer::hold_next_function`] delays the next FUNCTION, its effects
+//! and its reply, and [`SimServer::hold_next_function_reply`] performs it at
+//! once but withholds its reply, each until the returned [`Hold`] is
+//! released or dropped; [`SimServer::hold_next_xml_response`] withholds the
+//! next `XML` reply. [`SimServer::inject_event`] pushes any line to
+//! subscribers. [`SimServer::replace_document`] serves another document from
+//! then on, with no effect recorded and nothing pushed: the switcher's state
+//! changing unannounced, as when the operator loads a project.
+//!
+//! # Records
+//!
+//! [`SimServer::transcript`] holds every byte exchanged as [`Exchange`]
+//! rows: one per command line received and one per write sent, each with
+//! its [`ConnectionId`] and time. [`SimServer::applied_effects`] lists every
+//! change to the switcher as an [`AppliedEffect`]: its [`EffectKind`], the
+//! buses before and after it, and its [`EffectOrigin`], the console or a TCP
+//! command. Rows and effects share one [`Sequence`], and a TCP effect names
+//! the connection, the sequence and the exact line of the command that
+//! caused it, so a test can match them. [`SimServer::commands`] lists the
+//! command lines alone.
+//!
+//! The transcript grows with every byte. A long-running server turns it off
+//! with [`SimBuilder::record_transcript`] and can still see each row as it
+//! is recorded with [`SimBuilder::on_exchange`].
+//!
+//! # Operator console and schedules
+//!
+//! An [`OperatorAction`] is what a person at the vMix console does: it
+//! changes the switcher and pushes events without a TCP command.
+//! [`SimServer::operate`] performs one now, and [`SimServer::schedule`]
+//! performs one at an offset on the simulator's clock, until
+//! [`SimServer::cancel`] withdraws it; [`SimServer::scheduled`] lists those
+//! pending. [`OperatorAction::AddColour`] adds the input vMix would add, and
+//! its [`EffectKind::AddColour`] effect records the number it took.
+//!
+//! [`SimServer::set_observation_delay`] makes clients observe changes late,
+//! as a slow network or a busy switcher would: see [`ObservationDelay`].
+//!
+//! # Capture variants
+//!
+//! Some requests behaved differently in captures of the same request.
+//! [`Variants`], set with [`SimBuilder::variants`], selects one recorded
+//! behaviour for each: when a bare `Cut` swaps the buses
+//! ([`BareCutTiming`]), when Fade to Black turns on
+//! ([`FadeToBlackOnTiming`]), what follows `StartStreaming` with no destination
+//! ([`UnconfiguredStreamingNotification`]), and the first TALLY push when a
+//! named transition stages its target without an explicit duration
+//! ([`StartedTransitionTallies`]).
+//!
+//! # Running standalone
+//!
+//! The `grafton-vmix-sim` binary serves the simulator on a real-time clock
+//! for any vMix client, in any language. Install it with
+//! `cargo install grafton-vmix --features sim`. Its flags:
+//!
+//! | Flag | Meaning | Default |
+//! |---|---|---|
+//! | `--listen ADDR` | address to listen on | `127.0.0.1:8099`, vMix's port |
+//! | `--xml PATH` | state document to serve | [`BASELINE_XML`] |
+//! | `--bare-cut standard\|late` | [`BareCutTiming`] | `standard` |
+//! | `--fade-to-black-on deferred\|immediate` | [`FadeToBlackOnTiming`] | `deferred` |
+//! | `--streaming-notification stopped\|silent` | [`UnconfiguredStreamingNotification`] | `stopped` |
+//! | `--started-transition-tally fade\|merge\|zoom` | show the target transitioning in the first TALLY push for the selected [`StartedTransitionTallies`] effect, repeatable | none |
+//! | `--observation-delay MS\|next-function` | [`ObservationDelay`] | `0` |
+//! | `--quiet` | log no exchanges | |
+//! | `--help`, `--version` | print and exit | |
+//!
+//! The first line on standard output is `listening on <address>`. A line per
+//! exchange follows: seconds since start, connection, `<-` for a command
+//! received or `->` for bytes sent, and the escaped bytes, with an XML
+//! document shown by its length. Each uncharacterised request is reported
+//! once on standard error. A bad flag exits with status 2, and a document
+//! that cannot be read or is not a vMix state document with status 1.
+//!
+//! ```text
+//! $ grafton-vmix-sim
+//! listening on 127.0.0.1:8099
+//!     0.525653 #1 -> VERSION OK 29.0.0.47\r\n
+//!     0.525797 #1 <- SUBSCRIBE TALLY\r\n
+//!     0.526163 #1 -> SUBSCRIBE OK TALLY Subscribed\r\nTALLY OK 100200000000000000000\r\n
+//!     1.225996 #1 <- FUNCTION PreviewInput Input=2\r\n
+//!     1.226226 #1 -> FUNCTION OK Completed\r\n
+//!     1.227016 #1 -> TALLY OK 120000000000000000000\r\n
+//!     1.926177 #1 <- FUNCTION Fade Input=2&Duration=500\r\n
+//!     1.926494 #1 -> FUNCTION OK Completed\r\n
+//!     1.927817 #1 -> TALLY OK 110000000000000000000\r\n
+//!     2.428398 #1 -> TALLY OK 210000000000000000000\r\n
+//!     2.626341 #1 <- FUNCTION PTZMoveUp Input=6\r\n
+//!     2.626580 #1 -> FUNCTION OK Completed\r\n
+//!     3.326509 #1 <- XML\r\n
+//!     3.327720 #1 -> XML 7175\r\n<7175 bytes of XML>
+//! ```
+//!
+//! and on standard error `uncharacterised: PTZMoveUp`.
+//!
+//! In a test, [`SimBuilder::bind`] chooses the address the same way.
+
+mod clock;
+mod connection;
+mod document;
+mod fade;
+mod faults;
+mod functions;
+#[cfg(feature = "serde")]
+mod millis;
+mod observation;
+mod operator;
+mod records;
+mod server;
+mod switcher;
+#[cfg(test)]
+mod tests;
+mod timing;
+mod xml;
+
+pub use self::{
+    clock::ClockMode,
+    document::Document,
+    faults::{ConnectFaults, Faults},
+    observation::ObservationDelay,
+    operator::{OperatorAction, Schedule, ScheduleId, ScheduledOperatorAction},
+    records::{
+        AppliedEffect, ConnectionId, Direction, EffectKind, EffectOrigin, Exchange, GtStingerPhase,
+        Sequence,
+    },
+    server::{DEFAULT_WAIT_TIMEOUT, Hold, SimBuilder, SimServer, WaitTimedOut},
+    timing::{
+        BareCutTiming, FadeToBlackOnTiming, StartedTransitionTallies,
+        UnconfiguredStreamingNotification, Variants,
+    },
+};
+
+/// The XML state document captured from a read-only vMix 29.0.0.47 session,
+/// served by [`SimServer::start`].
+///
+/// It lists five NDI inputs and sixteen PTZ virtual inputs, with four
+/// configured transition buttons and empty overlays.
+pub const BASELINE_XML: &str = include_str!("baseline.xml");

@@ -1,0 +1,743 @@
+{
+  "schemaVersion": 1,
+  "mode": "driveContracts",
+  "host": "vmix.example",
+  "port": 8099,
+  "capturedAt": "2026-12-06T22:44:46.100399+00:00",
+  "configDigest": "4ff81db9115e9cb75dcc588ac6d73b26ac1e3c1e40ef969f2b762af5bc786a60",
+  "configuration": {
+    "schemaVersion": 1,
+    "expectedPreset": "C:\\Users\\User\\Desktop\\disposable-capture-gaps.vmix",
+    "expectedVersion": "29.0.0.47",
+    "scenarios": [
+      "switching"
+    ],
+    "inputs": {
+      "program": {
+        "key": "c4f6ee13-5733-4a6c-83a6-c9d8cf0bb786",
+        "type": "Colour",
+        "title": "Colour"
+      },
+      "preview": {
+        "key": "d26c7cdc-45c1-4c5d-b9da-0a8aa2c58d95",
+        "type": "Colour",
+        "title": "Colour"
+      },
+      "target": {
+        "key": "0f8a24eb-6ab3-46dc-a077-5d83bd5068c5",
+        "type": "Colour",
+        "title": "Colour"
+      }
+    },
+    "retainedInputs": [
+      {
+        "key": "4d08c3c4-dfd4-49db-9cf0-6712760c87f8",
+        "type": "NDI",
+        "title": "NDI Camera1 (Chan 1)"
+      },
+      {
+        "key": "7c40a4d9-d8c2-4bdc-b349-b62c8b4edce3",
+        "type": "NDI",
+        "title": "NDI Camera2 (Chan 1)"
+      },
+      {
+        "key": "83d95c97-c3d4-483b-8faa-994ab520024e",
+        "type": "NDI",
+        "title": "NDI Camera3 (Chan 1)"
+      },
+      {
+        "key": "5df2d27c-38b7-41c5-9609-729776d95663",
+        "type": "NDI",
+        "title": "NDI Camera4 (Chan 1)"
+      },
+      {
+        "key": "10645cb0-4742-4337-8895-0e69cd817c36",
+        "type": "NDI",
+        "title": "NDI Camera5 (Chan 1)"
+      },
+      {
+        "key": "226608ac-4e0b-4b18-8b1c-4a91e8004104",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera1 (Chan 1)"
+      },
+      {
+        "key": "0dcbf6de-3c5c-4d7b-8017-27f9ed276a9d",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera1 (Chan 1)"
+      },
+      {
+        "key": "f6bfb12a-54ad-4229-ad0f-10f7ef703451",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera2 (Chan 1)"
+      },
+      {
+        "key": "2f3599a9-2375-4de5-8d87-8498dbc684a7",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera2 (Chan 1)"
+      },
+      {
+        "key": "f6de1ccd-5b7a-41ee-bf42-17dad7e09f33",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera3 (Chan 1)"
+      },
+      {
+        "key": "b9fd5df4-74f3-4fe2-bb4f-0d5c29823540",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera3 (Chan 1)"
+      },
+      {
+        "key": "d718dc42-ffbc-4cf4-b615-69b77dcd0cc8",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera4 (Chan 1)"
+      },
+      {
+        "key": "8fc44a17-88a9-4503-97c2-fef30e405f41",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera4 (Chan 1)"
+      },
+      {
+        "key": "7a2cb37f-84fb-4393-911b-f92a4b2e9e06",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera5 (Chan 1)"
+      },
+      {
+        "key": "7af14ef7-6126-453b-8bcc-6d67f86713e9",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera5 (Chan 1)"
+      },
+      {
+        "key": "0ed964d3-1db3-4f40-9a2e-d02a083a45bc",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera5 (Chan 1)"
+      },
+      {
+        "key": "a64843b2-49f6-4bff-b7a4-dd0ac57c85ee",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera1 (Chan 1)"
+      },
+      {
+        "key": "6fffc103-bfc1-4ad7-b178-bd1cc221cfa1",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera2 (Chan 1)"
+      },
+      {
+        "key": "366df070-703b-4cc5-8616-d7ee82e2f714",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera3 (Chan 1)"
+      },
+      {
+        "key": "7b383c46-7793-4632-9da9-f0f2284259dc",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera4 (Chan 1)"
+      },
+      {
+        "key": "4062029b-ebee-40d3-93ea-b0165d2c9f17",
+        "type": "Virtual",
+        "title": "PTZ - NDI Camera5 (Chan 1)"
+      }
+    ]
+  },
+  "subscriptions": {
+    "TALLY": {
+      "acknowledged": true,
+      "transcriptStart": 4,
+      "reply": "SUBSCRIBE OK TALLY Subscribed",
+      "controlPushObserved": true
+    },
+    "ACTS": {
+      "acknowledged": true,
+      "transcriptStart": 6,
+      "reply": "SUBSCRIBE OK ACTS Subscribed",
+      "controlPushObserved": true
+    }
+  },
+  "scenarios": [
+    {
+      "name": "subscription-control",
+      "commands": [
+        "FUNCTION PreviewInput Input=24"
+      ],
+      "snapshots": [
+        {
+          "file": "subscription-control-0.xml",
+          "elapsedNs": 253852047
+        },
+        {
+          "file": "subscription-control-1.xml",
+          "elapsedNs": 281480732
+        },
+        {
+          "file": "subscription-control-2.xml",
+          "elapsedNs": 354721755
+        },
+        {
+          "file": "subscription-control-3.xml",
+          "elapsedNs": 505086878
+        },
+        {
+          "file": "subscription-control-4.xml",
+          "elapsedNs": 755123125
+        },
+        {
+          "file": "subscription-control-5.xml",
+          "elapsedNs": 1404916683
+        }
+      ],
+      "before": "subscription-control-before.xml",
+      "completed": true,
+      "beforeWindow": {
+        "transcriptStart": 12,
+        "transcriptEnd": 12,
+        "elapsedNsStart": 100348458,
+        "elapsedNsEnd": 250585213,
+        "notifications": {
+          "TALLY": 0,
+          "ACTS": 0
+        }
+      },
+      "transcriptStart": 12,
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "replyTranscriptIndex": 13,
+      "stateChangeObserved": true,
+      "observationWindow": {
+        "transcriptStart": 12,
+        "transcriptEnd": 35,
+        "elapsedNsStart": 250593728,
+        "elapsedNsEnd": 1404945899,
+        "notifications": {
+          "TALLY": 1,
+          "ACTS": 2
+        }
+      },
+      "transcriptEnd": 35,
+      "restoration": {
+        "verified": true,
+        "file": "subscription-control-restored.xml",
+        "window": {
+          "transcriptStart": 35,
+          "transcriptEnd": 49,
+          "elapsedNsStart": 1404955877,
+          "elapsedNsEnd": 2563020394,
+          "notifications": {
+            "TALLY": 1,
+            "ACTS": 2
+          }
+        }
+      }
+    },
+    {
+      "name": "fade-omitted-duration",
+      "commands": [
+        "FUNCTION Fade Input=0f8a24eb%2D6ab3%2D46dc%2Da077%2D5d83bd5068c5"
+      ],
+      "snapshots": [
+        {
+          "file": "fade-omitted-duration-0.xml",
+          "elapsedNs": 2717760796
+        },
+        {
+          "file": "fade-omitted-duration-1.xml",
+          "elapsedNs": 2743858407
+        },
+        {
+          "file": "fade-omitted-duration-2.xml",
+          "elapsedNs": 2818114775
+        },
+        {
+          "file": "fade-omitted-duration-3.xml",
+          "elapsedNs": 2968278442
+        },
+        {
+          "file": "fade-omitted-duration-4.xml",
+          "elapsedNs": 3219285487
+        },
+        {
+          "file": "fade-omitted-duration-5.xml",
+          "elapsedNs": 3869357760
+        },
+        {
+          "file": "fade-omitted-duration-6.xml",
+          "elapsedNs": 4719462171
+        },
+        {
+          "file": "fade-omitted-duration-7.xml",
+          "elapsedNs": 5719850144
+        },
+        {
+          "file": "fade-omitted-duration-8.xml",
+          "elapsedNs": 6719748316
+        }
+      ],
+      "before": "fade-omitted-duration-before.xml",
+      "completed": true,
+      "beforeWindow": {
+        "transcriptStart": 52,
+        "transcriptEnd": 52,
+        "elapsedNsStart": 2564712424,
+        "elapsedNsEnd": 2714942923,
+        "notifications": {
+          "TALLY": 0,
+          "ACTS": 0
+        }
+      },
+      "transcriptStart": 52,
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "replyTranscriptIndex": 53,
+      "stateChangeObserved": true,
+      "observationWindow": {
+        "transcriptStart": 52,
+        "transcriptEnd": 90,
+        "elapsedNsStart": 2714950518,
+        "elapsedNsEnd": 6719777591,
+        "notifications": {
+          "TALLY": 3,
+          "ACTS": 6
+        }
+      },
+      "transcriptEnd": 90,
+      "restoration": {
+        "verified": true,
+        "file": "fade-omitted-duration-restored.xml",
+        "window": {
+          "transcriptStart": 90,
+          "transcriptEnd": 115,
+          "elapsedNsStart": 6719788789,
+          "elapsedNsEnd": 7935703958,
+          "notifications": {
+            "TALLY": 2,
+            "ACTS": 4
+          }
+        }
+      }
+    },
+    {
+      "name": "merge-omitted-duration",
+      "commands": [
+        "FUNCTION Merge Input=0f8a24eb%2D6ab3%2D46dc%2Da077%2D5d83bd5068c5"
+      ],
+      "snapshots": [
+        {
+          "file": "merge-omitted-duration-0.xml",
+          "elapsedNs": 8101219964
+        },
+        {
+          "file": "merge-omitted-duration-1.xml",
+          "elapsedNs": 8126304756
+        },
+        {
+          "file": "merge-omitted-duration-2.xml",
+          "elapsedNs": 8202150684
+        },
+        {
+          "file": "merge-omitted-duration-3.xml",
+          "elapsedNs": 8351342550
+        },
+        {
+          "file": "merge-omitted-duration-4.xml",
+          "elapsedNs": 8601226350
+        },
+        {
+          "file": "merge-omitted-duration-5.xml",
+          "elapsedNs": 9252646537
+        },
+        {
+          "file": "merge-omitted-duration-6.xml",
+          "elapsedNs": 10102680690
+        },
+        {
+          "file": "merge-omitted-duration-7.xml",
+          "elapsedNs": 11101646695
+        },
+        {
+          "file": "merge-omitted-duration-8.xml",
+          "elapsedNs": 12101368251
+        }
+      ],
+      "before": "merge-omitted-duration-before.xml",
+      "completed": true,
+      "beforeWindow": {
+        "transcriptStart": 118,
+        "transcriptEnd": 118,
+        "elapsedNsStart": 7946986916,
+        "elapsedNsEnd": 8097215370,
+        "notifications": {
+          "TALLY": 0,
+          "ACTS": 0
+        }
+      },
+      "transcriptStart": 118,
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "replyTranscriptIndex": 119,
+      "stateChangeObserved": true,
+      "observationWindow": {
+        "transcriptStart": 118,
+        "transcriptEnd": 156,
+        "elapsedNsStart": 8097221005,
+        "elapsedNsEnd": 12101408375,
+        "notifications": {
+          "TALLY": 3,
+          "ACTS": 6
+        }
+      },
+      "transcriptEnd": 156,
+      "restoration": {
+        "verified": true,
+        "file": "merge-omitted-duration-restored.xml",
+        "window": {
+          "transcriptStart": 156,
+          "transcriptEnd": 181,
+          "elapsedNsStart": 12101431812,
+          "elapsedNsEnd": 13314780156,
+          "notifications": {
+            "TALLY": 2,
+            "ACTS": 4
+          }
+        }
+      }
+    },
+    {
+      "name": "zoom-omitted-duration",
+      "commands": [
+        "FUNCTION Zoom Input=0f8a24eb%2D6ab3%2D46dc%2Da077%2D5d83bd5068c5"
+      ],
+      "snapshots": [
+        {
+          "file": "zoom-omitted-duration-0.xml",
+          "elapsedNs": 13470622835
+        },
+        {
+          "file": "zoom-omitted-duration-1.xml",
+          "elapsedNs": 13496075606
+        },
+        {
+          "file": "zoom-omitted-duration-2.xml",
+          "elapsedNs": 13571517883
+        },
+        {
+          "file": "zoom-omitted-duration-3.xml",
+          "elapsedNs": 13721294681
+        },
+        {
+          "file": "zoom-omitted-duration-4.xml",
+          "elapsedNs": 13971224461
+        },
+        {
+          "file": "zoom-omitted-duration-5.xml",
+          "elapsedNs": 14622073452
+        },
+        {
+          "file": "zoom-omitted-duration-6.xml",
+          "elapsedNs": 15472237243
+        },
+        {
+          "file": "zoom-omitted-duration-7.xml",
+          "elapsedNs": 16478487293
+        },
+        {
+          "file": "zoom-omitted-duration-8.xml",
+          "elapsedNs": 17472580186
+        }
+      ],
+      "before": "zoom-omitted-duration-before.xml",
+      "completed": true,
+      "beforeWindow": {
+        "transcriptStart": 184,
+        "transcriptEnd": 184,
+        "elapsedNsStart": 13317295411,
+        "elapsedNsEnd": 13467558578,
+        "notifications": {
+          "TALLY": 0,
+          "ACTS": 0
+        }
+      },
+      "transcriptStart": 184,
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "replyTranscriptIndex": 185,
+      "stateChangeObserved": true,
+      "observationWindow": {
+        "transcriptStart": 184,
+        "transcriptEnd": 222,
+        "elapsedNsStart": 13467565970,
+        "elapsedNsEnd": 17472623881,
+        "notifications": {
+          "TALLY": 3,
+          "ACTS": 6
+        }
+      },
+      "transcriptEnd": 222,
+      "restoration": {
+        "verified": true,
+        "file": "zoom-omitted-duration-restored.xml",
+        "window": {
+          "transcriptStart": 222,
+          "transcriptEnd": 247,
+          "elapsedNsStart": 17472650961,
+          "elapsedNsEnd": 18688004011,
+          "notifications": {
+            "TALLY": 2,
+            "ACTS": 4
+          }
+        }
+      }
+    },
+    {
+      "name": "wipe-omitted-duration",
+      "commands": [
+        "FUNCTION Wipe Input=0f8a24eb%2D6ab3%2D46dc%2Da077%2D5d83bd5068c5"
+      ],
+      "snapshots": [
+        {
+          "file": "wipe-omitted-duration-0.xml",
+          "elapsedNs": 18843865714
+        },
+        {
+          "file": "wipe-omitted-duration-1.xml",
+          "elapsedNs": 18869156266
+        },
+        {
+          "file": "wipe-omitted-duration-2.xml",
+          "elapsedNs": 18944536412
+        },
+        {
+          "file": "wipe-omitted-duration-3.xml",
+          "elapsedNs": 19094941100
+        },
+        {
+          "file": "wipe-omitted-duration-4.xml",
+          "elapsedNs": 19344891648
+        },
+        {
+          "file": "wipe-omitted-duration-5.xml",
+          "elapsedNs": 19994854086
+        },
+        {
+          "file": "wipe-omitted-duration-6.xml",
+          "elapsedNs": 20845198022
+        },
+        {
+          "file": "wipe-omitted-duration-7.xml",
+          "elapsedNs": 21844993158
+        },
+        {
+          "file": "wipe-omitted-duration-8.xml",
+          "elapsedNs": 22845309365
+        }
+      ],
+      "before": "wipe-omitted-duration-before.xml",
+      "completed": true,
+      "beforeWindow": {
+        "transcriptStart": 250,
+        "transcriptEnd": 250,
+        "elapsedNsStart": 18690572506,
+        "elapsedNsEnd": 18840820928,
+        "notifications": {
+          "TALLY": 0,
+          "ACTS": 0
+        }
+      },
+      "transcriptStart": 250,
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "replyTranscriptIndex": 251,
+      "stateChangeObserved": true,
+      "observationWindow": {
+        "transcriptStart": 250,
+        "transcriptEnd": 288,
+        "elapsedNsStart": 18840829390,
+        "elapsedNsEnd": 22845338216,
+        "notifications": {
+          "TALLY": 3,
+          "ACTS": 6
+        }
+      },
+      "transcriptEnd": 288,
+      "restoration": {
+        "verified": true,
+        "file": "wipe-omitted-duration-restored.xml",
+        "window": {
+          "transcriptStart": 288,
+          "transcriptEnd": 313,
+          "elapsedNsStart": 22845353774,
+          "elapsedNsEnd": 24059945758,
+          "notifications": {
+            "TALLY": 2,
+            "ACTS": 4
+          }
+        }
+      }
+    },
+    {
+      "name": "slide-omitted-duration",
+      "commands": [
+        "FUNCTION Slide Input=0f8a24eb%2D6ab3%2D46dc%2Da077%2D5d83bd5068c5"
+      ],
+      "snapshots": [
+        {
+          "file": "slide-omitted-duration-0.xml",
+          "elapsedNs": 24215183043
+        },
+        {
+          "file": "slide-omitted-duration-1.xml",
+          "elapsedNs": 24240462018
+        },
+        {
+          "file": "slide-omitted-duration-2.xml",
+          "elapsedNs": 24316214162
+        },
+        {
+          "file": "slide-omitted-duration-3.xml",
+          "elapsedNs": 24465539338
+        },
+        {
+          "file": "slide-omitted-duration-4.xml",
+          "elapsedNs": 24716430023
+        },
+        {
+          "file": "slide-omitted-duration-5.xml",
+          "elapsedNs": 25366295397
+        },
+        {
+          "file": "slide-omitted-duration-6.xml",
+          "elapsedNs": 26216271715
+        },
+        {
+          "file": "slide-omitted-duration-7.xml",
+          "elapsedNs": 27217212586
+        },
+        {
+          "file": "slide-omitted-duration-8.xml",
+          "elapsedNs": 28216399228
+        }
+      ],
+      "before": "slide-omitted-duration-before.xml",
+      "completed": true,
+      "beforeWindow": {
+        "transcriptStart": 316,
+        "transcriptEnd": 316,
+        "elapsedNsStart": 24062146561,
+        "elapsedNsEnd": 24212341948,
+        "notifications": {
+          "TALLY": 0,
+          "ACTS": 0
+        }
+      },
+      "transcriptStart": 316,
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "replyTranscriptIndex": 317,
+      "stateChangeObserved": true,
+      "observationWindow": {
+        "transcriptStart": 316,
+        "transcriptEnd": 354,
+        "elapsedNsStart": 24212345954,
+        "elapsedNsEnd": 28216433853,
+        "notifications": {
+          "TALLY": 3,
+          "ACTS": 6
+        }
+      },
+      "transcriptEnd": 354,
+      "restoration": {
+        "verified": true,
+        "file": "slide-omitted-duration-restored.xml",
+        "window": {
+          "transcriptStart": 354,
+          "transcriptEnd": 379,
+          "elapsedNsStart": 28216454542,
+          "elapsedNsEnd": 29431408257,
+          "notifications": {
+            "TALLY": 2,
+            "ACTS": 4
+          }
+        }
+      }
+    },
+    {
+      "name": "cut-with-input",
+      "commands": [
+        "FUNCTION Cut Input=24"
+      ],
+      "snapshots": [
+        {
+          "file": "cut-with-input-0.xml",
+          "elapsedNs": 29586993360
+        },
+        {
+          "file": "cut-with-input-1.xml",
+          "elapsedNs": 29613290204
+        },
+        {
+          "file": "cut-with-input-2.xml",
+          "elapsedNs": 29688576406
+        },
+        {
+          "file": "cut-with-input-3.xml",
+          "elapsedNs": 29838434233
+        },
+        {
+          "file": "cut-with-input-4.xml",
+          "elapsedNs": 30087750394
+        },
+        {
+          "file": "cut-with-input-5.xml",
+          "elapsedNs": 30738773364
+        }
+      ],
+      "before": "cut-with-input-before.xml",
+      "completed": true,
+      "beforeWindow": {
+        "transcriptStart": 382,
+        "transcriptEnd": 382,
+        "elapsedNsStart": 29433676709,
+        "elapsedNsEnd": 29583966050,
+        "notifications": {
+          "TALLY": 0,
+          "ACTS": 0
+        }
+      },
+      "transcriptStart": 382,
+      "replies": [
+        "FUNCTION OK Completed"
+      ],
+      "replyTranscriptIndex": 383,
+      "stateChangeObserved": true,
+      "observationWindow": {
+        "transcriptStart": 382,
+        "transcriptEnd": 410,
+        "elapsedNsStart": 29583992476,
+        "elapsedNsEnd": 30738798691,
+        "notifications": {
+          "TALLY": 2,
+          "ACTS": 6
+        }
+      },
+      "transcriptEnd": 410,
+      "restoration": {
+        "verified": true,
+        "file": "cut-with-input-restored.xml",
+        "window": {
+          "transcriptStart": 410,
+          "transcriptEnd": 435,
+          "elapsedNsStart": 30738812851,
+          "elapsedNsEnd": 31953232467,
+          "notifications": {
+            "TALLY": 2,
+            "ACTS": 4
+          }
+        }
+      }
+    }
+  ],
+  "completed": true,
+  "restored": true
+}
