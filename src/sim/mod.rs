@@ -229,8 +229,16 @@
 //! - `StartStreaming` or `StopStreaming` while streaming is on;
 //! - `OpenPreset` of a project not saved in the session, or unlike the
 //!   captured ones;
+//! - `SetInputName` with an empty `Value` or one with a control character, of
+//!   a Virtual input, or of the NDI input a Virtual input's short title
+//!   names: `catalog-20261123` renames a Colour input only, so these change
+//!   nothing;
 //! - an `XMLTEXT` value containing an XML entity, which no capture read: it
 //!   is decoded as XML defines;
+//! - an `XMLTEXT` value containing a line break, which only a hand-written
+//!   document or [`Document`] can hold: the reply is one line, with each
+//!   carriage return and line feed replaced by a space, which is an
+//!   inference of what vMix answers;
 //! - an `XMLTEXT` of an element with child elements, which no capture read:
 //!   the reply is the element's text content without markup, which is an
 //!   inference of what vMix answers, never markup;
