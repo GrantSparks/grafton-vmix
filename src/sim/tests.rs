@@ -1645,7 +1645,11 @@ async fn audio_setters_of_an_input_without_audio_are_uncharacterised() {
 
 #[tokio::test]
 async fn an_attribute_named_inside_a_title_is_not_the_attribute() {
-    let sim = manual(BASELINE_XML).await;
+    // The baseline's NDI inputs each have a virtual input, which a rename
+    // leaves alone, so the document has none. Input 2 is muted.
+    let muted = ndi(2, "Cam Two").replace("muted=\"False\"", "muted=\"True\"");
+    let xml = three_inputs(&format!("{}{muted}{}", ndi(1, "Cam One"), ndi(3, "C")));
+    let sim = manual(&xml).await;
     let mut stream = connect(&sim).await;
     acknowledged(
         &sim,
@@ -1662,18 +1666,13 @@ async fn an_attribute_named_inside_a_title_is_not_the_attribute() {
         "XMLTEXT OK 100\r\n"
     );
     acknowledged(&sim, &mut stream, &["FUNCTION SetVolume Input=1&Value=50"]).await;
-    let expected = BASELINE_XML
-        .replacen(
-            "title=\"NDI Camera1 (Chan 1)\" shortTitle=\"NDI Camera1 (Chan 1)\"",
-            "title=\"Mic volume=\" shortTitle=\"Mic volume=\"",
-            1,
-        )
-        .replacen(">NDI Camera1 (Chan 1)</input>", ">Mic volume=</input>", 1)
-        .replacen("volume=\"100\"", "volume=\"6.25\"", 1);
+    let expected =
+        xml.replace("Cam One", "Mic volume=")
+            .replacen("volume=\"100\"", "volume=\"6.25\"", 1);
     assert_eq!(sim.xml().await, expected);
 
-    // Input 2 is muted; a title that ends in `muted=` leaves it so until
-    // it is unmuted.
+    // A title that ends in `muted=` leaves input 2 muted until it is
+    // unmuted.
     acknowledged(
         &sim,
         &mut stream,
@@ -2199,6 +2198,152 @@ async fn a_removal_queued_behind_a_fade_follows_the_inputs_the_fade_names() {
     // The fade has staged its input on Preview by then, or has yet to: either
     // way the removal is recorded, not performed.
     assert_eq!(sim.uncharacterised().await.len(), 1);
+}
+
+/// A document of three NDI inputs and none that is virtual.
+fn plain_inputs() -> String {
+    three_inputs(&format!("{}{}{}", ndi(1, "A"), ndi(2, "B"), ndi(3, "C")))
+}
+
+#[tokio::test]
+async fn a_rename_of_a_virtual_input_or_its_source_is_uncharacterised() {
+    // Input 8 is the virtual input of input 2 in the baseline: its short
+    // title names input 2, and the tally rule follows that title.
+    let sim = manual(BASELINE_XML).await;
+    let mut stream = connect(&sim).await;
+    acknowledged(&sim, &mut stream, &["FUNCTION PreviewInput Input=8"]).await;
+    let tally = request(&mut stream, "TALLY").await;
+    let xml = sim.xml().await;
+    let effects = sim.applied_effects().await;
+    assert!(tally.starts_with("TALLY OK 12"), "{tally}");
+    acknowledged(
+        &sim,
+        &mut stream,
+        &[
+            "FUNCTION SetInputName Input=2&Value=Cam+Two",
+            "FUNCTION SetInputName Input=8&Value=Wide",
+            "FUNCTION SetInputName Input=3&Value=Cam+Three",
+        ],
+    )
+    .await;
+    assert_eq!(request(&mut stream, "TALLY").await, tally);
+    assert_eq!(sim.xml().await, xml);
+    assert_eq!(sim.applied_effects().await, effects);
+    let mut records = sim.uncharacterised().await;
+    records.sort();
+    assert_eq!(
+        records,
+        [
+            "SetInputName of a Virtual input",
+            "SetInputName of an input a Virtual input names",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_rename_to_an_empty_title_is_uncharacterised() {
+    let sim = manual(&plain_inputs()).await;
+    let mut stream = connect(&sim).await;
+    acknowledged(&sim, &mut stream, &["FUNCTION SetInputName Input=2&Value="]).await;
+    assert_eq!(sim.xml().await, plain_inputs());
+    assert_eq!(
+        sim.uncharacterised().await,
+        ["SetInputName with an empty Value"]
+    );
+}
+
+#[tokio::test]
+async fn an_empty_input_selects_no_input_even_when_a_title_is_empty() {
+    // A hand-written document: no rename gives an input an empty title.
+    let xml = three_inputs(&format!("{}{}{}", ndi(1, "A"), ndi(2, "B"), ndi(3, "")));
+    let sim = manual(&xml).await;
+    let mut stream = connect(&sim).await;
+    assert_eq!(xml::resolve(&xml, ""), None);
+    assert_eq!(xml::resolve(&xml, "B"), Some(2));
+    acknowledged(&sim, &mut stream, &["FUNCTION PreviewInput Input="]).await;
+    assert_eq!(sim.xml().await, xml);
+    assert!(sim.applied_effects().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_rename_with_a_control_character_is_uncharacterised() {
+    let sim = manual(&plain_inputs()).await;
+    let mut stream = connect(&sim).await;
+    acknowledged(
+        &sim,
+        &mut stream,
+        &[
+            "FUNCTION SetInputName Input=2&Value=a%09b",
+            "FUNCTION SetInputName Input=2&Value=a%0Ab",
+            "FUNCTION SetInputName Input=2&Value=a%0Db",
+        ],
+    )
+    .await;
+    assert_eq!(sim.xml().await, plain_inputs());
+    assert_eq!(
+        sim.uncharacterised().await,
+        ["SetInputName with a control character in the Value"]
+    );
+}
+
+#[tokio::test]
+async fn a_title_with_a_line_break_reads_as_one_line() {
+    // Written as a character reference, a line break is kept; written raw,
+    // as a hand-written document may, it is replaced by a space.
+    for (title, reply) in [
+        ("line&#10;break", "XMLTEXT OK line break\r\n"),
+        ("line&#13;&#10;break", "XMLTEXT OK line  break\r\n"),
+        ("line\nbreak", "XMLTEXT OK line break\r\n"),
+        ("line\r\nbreak", "XMLTEXT OK line  break\r\n"),
+    ] {
+        let xml = three_inputs(&format!("{}{}", ndi(1, title), ndi(2, "B")));
+        let sim = manual(&xml).await;
+        let mut stream = connect(&sim).await;
+        assert_eq!(
+            request(&mut stream, "XMLTEXT vmix/inputs/input[1]/@title").await,
+            reply,
+            "{title:?}"
+        );
+        // No second line of that reply is left to answer the next command.
+        assert_eq!(
+            request(&mut stream, "VERSION").await,
+            "VERSION OK 29.0.0.47\r\n"
+        );
+        let mut records = sim.uncharacterised().await;
+        records.sort();
+        let expected: &[&str] = if title.contains('&') {
+            &[
+                "XMLTEXT of a value with a line break",
+                "XMLTEXT of a value with an XML entity",
+            ]
+        } else {
+            &["XMLTEXT of a value with a line break"]
+        };
+        assert_eq!(records, expected, "{title:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_built_title_with_a_line_break_or_tab_reads_as_one_line() {
+    let built = Document::new()
+        .input("Colour", "line\nbreak")
+        .input("Colour", "tab\tstop")
+        .to_xml();
+    let sim = manual(&built).await;
+    let mut stream = connect(&sim).await;
+    for (input, text) in [(1, "line break"), (2, "tab\tstop")] {
+        let read = request(
+            &mut stream,
+            &format!("XMLTEXT vmix/inputs/input[{input}]/@title"),
+        )
+        .await;
+        assert_eq!(read, format!("XMLTEXT OK {text}\r\n"));
+        assert_eq!(read.matches(['\r', '\n']).count(), 2, "{read:?}");
+    }
+    assert_eq!(
+        request(&mut stream, "VERSION").await,
+        "VERSION OK 29.0.0.47\r\n"
+    );
 }
 
 #[tokio::test]

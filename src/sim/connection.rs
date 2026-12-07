@@ -575,6 +575,12 @@ fn uncaptured(command: Command<'_>) -> Option<&'static str> {
 /// without markup, which is what XPath calls its string-value, and it is
 /// recorded as uncharacterised. That vMix answers so is an inference, not a
 /// capture. The reply never carries markup.
+///
+/// The reply is one line. A value with a CR or LF, which only a hand-written
+/// document or `Document::input` can hold, is recorded as uncharacterised and
+/// has each of them replaced by a space, as an XML parser normalises a raw
+/// line break in an attribute. That vMix answers so is an inference, not a
+/// capture.
 fn xmltext(state: &mut State, path: &str) -> String {
     let Some(read) = xml::xmltext(state.observed_xml(), path) else {
         return "XMLTEXT ER XML Entry Not Found\r\n".to_owned();
@@ -586,5 +592,11 @@ fn xmltext(state: &mut State, path: &str) -> String {
     if value != read.text {
         state.uncharacterised("XMLTEXT of a value with an XML entity");
     }
+    let value = if value.contains(['\r', '\n']) {
+        state.uncharacterised("XMLTEXT of a value with a line break");
+        value.replace(['\r', '\n'], " ")
+    } else {
+        value
+    };
     format!("XMLTEXT OK {value}\r\n")
 }

@@ -2688,7 +2688,15 @@ async fn a_read_abandoned_after_it_was_written_still_completes() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_title_that_names_an_attribute_leaves_the_attribute_to_its_setter() {
-    let (sim, client, _events) = connected(builder()).await;
+    // A rename leaves alone the NDI input a virtual input names, so the
+    // virtual inputs of the baseline name another source.
+    let document = grafton_vmix::sim::BASELINE_XML.replace(
+        "shortTitle=\"NDI Camera1 (Chan 1)\" state=\"Paused\"",
+        "shortTitle=\"Other\" state=\"Paused\"",
+    );
+    let sim = SimServer::builder().xml(&document).start().await.unwrap();
+    let client = builder().build();
+    client.connect(sim.local_addr()).await.unwrap();
     client
         .function(Function::set_input_name(1, "Mic volume="))
         .await
@@ -2724,4 +2732,79 @@ async fn a_title_that_names_an_attribute_leaves_the_attribute_to_its_setter() {
         Some(6.25)
     );
     assert!(sim.uncharacterised().await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rename_to_a_title_with_a_line_break_leaves_the_connection_working() {
+    let (sim, client, _events) = connected(builder()).await;
+    client
+        .function(Function::set_input_name(2, "Line1\nLine2"))
+        .await
+        .unwrap();
+    let title = client
+        .xml_text("vmix/inputs/input[2]/@title")
+        .await
+        .unwrap();
+    assert_eq!(title, "NDI Camera2 (Chan 1)");
+    let state = client.state().await.unwrap();
+    assert_eq!(state.input(2).unwrap().title, "NDI Camera2 (Chan 1)");
+    assert_eq!(
+        sim.uncharacterised().await,
+        ["SetInputName with a control character in the Value"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_title_with_a_line_break_in_a_document_reads_as_one_line() {
+    let document = sim::Document::new().input("Colour", "line\nbreak").to_xml();
+    let sim = SimServer::builder().xml(&document).start().await.unwrap();
+    let client = builder().build();
+    client.connect(sim.local_addr()).await.unwrap();
+    assert_eq!(
+        client
+            .xml_text("vmix/inputs/input[1]/@title")
+            .await
+            .unwrap(),
+        "line break"
+    );
+    assert_eq!(client.version().await.unwrap(), "29.0.0.47");
+    assert_eq!(
+        client.state().await.unwrap().input(1).unwrap().title,
+        "line\nbreak"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_title_with_a_control_character_parses_back_as_it_was_set() {
+    for title in [
+        "a\nb",
+        "a\rb",
+        "a\r\nb",
+        "a\tb",
+        "\t",
+        "\n",
+        " a\tb\n",
+        "Q&A <\"1\"> 'x'\r\n\t",
+    ] {
+        let document = sim::Document::new()
+            .input("Colour", title)
+            .input("Colour", "B")
+            .to_xml();
+        let sim = SimServer::builder().xml(&document).start().await.unwrap();
+        let client = builder().build();
+        client.connect(sim.local_addr()).await.unwrap();
+        let state = client.state().await.unwrap();
+        let input = state.input(1).unwrap();
+        assert_eq!(input.title, title, "{title:?}");
+        assert_eq!(input.short_title, title, "{title:?}");
+        assert_eq!(
+            grafton_vmix::State::parse(&sim.xml().await)
+                .unwrap()
+                .input(1)
+                .unwrap()
+                .title,
+            title,
+            "{title:?}"
+        );
+    }
 }
