@@ -393,6 +393,9 @@ async fn a_function_error_is_taken_from_the_faults_its_connection_uses() {
     // One-shot, and the server-wide fault does not apply to a connection
     // with its own faults.
     assert_eq!(request(&mut own, preview).await, OK);
+    // The second accepted request names the input now off Preview, so it
+    // takes effect.
+    let preview = "FUNCTION PreviewInput Input=2";
     assert_eq!(request(&mut other, preview).await, "FUNCTION ER Server\r\n");
     assert_eq!(request(&mut other, preview).await, OK);
     assert_eq!(sim.applied_effects().await.len(), 2, "only the accepted");
@@ -1700,4 +1703,277 @@ async fn an_operator_change_the_document_cannot_record_is_uncharacterised() {
             "an overlay change that the document cannot record",
         ]
     );
+}
+
+/// Three NDI inputs, Program `program` and Preview `preview`, with transition
+/// button 1 set to 500 ms.
+fn buses(program: u32, preview: u32) -> String {
+    let inputs: String = (1..=3)
+        .map(|number| {
+            format!(
+                "<input key=\"k{number}\" number=\"{number}\" type=\"NDI\" title=\"T{number}\" shortTitle=\"T{number}\" />"
+            )
+        })
+        .collect();
+    format!(
+        "<vmix><version>29.0.0.47</version><inputs>{inputs}</inputs><overlays><overlay number=\"1\" /></overlays><preview>{preview}</preview><active>{program}</active><transitions><transition number=\"1\" effect=\"Fade\" duration=\"500\" /></transitions></vmix>\r\n"
+    )
+}
+
+/// The pushes the connection has received: send `XML`, and return the lines
+/// before its reply.
+async fn pushes(stream: &mut BufReader<TcpStream>) -> Vec<String> {
+    send(stream, "XML").await;
+    let mut lines = Vec::new();
+    loop {
+        let next = line(stream).await;
+        let Some(length) = next.strip_prefix("XML ") else {
+            lines.push(next);
+            continue;
+        };
+        let mut body = vec![0; length.trim().parse().expect("XML length")];
+        stream.read_exact(&mut body).await.expect("XML body");
+        return lines;
+    }
+}
+
+/// The name, input and state of an `ACTS OK <name> <input> <state>` line.
+fn activator(line: &str) -> Option<(&str, &str, &str)> {
+    let mut words = line.trim_end().split(' ');
+    match (
+        words.next(),
+        words.next(),
+        words.next(),
+        words.next(),
+        words.next(),
+        words.next(),
+    ) {
+        (Some("ACTS"), Some("OK"), Some(name), Some(input), Some(state), None) => {
+            Some((name, input, state))
+        }
+        _ => None,
+    }
+}
+
+/// Whether `lines` hold an `ACTS OK <name> N 0` directly followed by
+/// `ACTS OK <name> N 1`: the pair of a change, for one input.
+fn has_an_off_on_pair(lines: &[String]) -> bool {
+    lines
+        .windows(2)
+        .any(|pair| match (activator(&pair[0]), activator(&pair[1])) {
+            (Some((name, input, off)), Some((next, again, on))) => {
+                name == next && input == again && off == "0" && on == "1"
+            }
+            _ => false,
+        })
+}
+
+/// A simulator on `xml` and a connection to it subscribed to TALLY and ACTS,
+/// past its initial tally.
+async fn subscribed(xml: &str) -> (SimServer, BufReader<TcpStream>) {
+    let sim = manual(xml).await;
+    let mut stream = connect(&sim).await;
+    subscribe(&mut stream).await;
+    (sim, stream)
+}
+
+/// `PreviewInput` of the input on Preview, as the restore steps of
+/// `events-20261123` send it: the reply and a TALLY push, no `InputPreview`
+/// event, nothing changed.
+#[tokio::test]
+async fn previewing_the_input_on_preview_pushes_a_tally_and_changes_nothing() {
+    for request_line in [
+        "FUNCTION PreviewInput Input=2",
+        "FUNCTION PreviewInput Input=2&Mix=0",
+    ] {
+        let (sim, mut stream) = subscribed(XML).await;
+        assert_eq!(request(&mut stream, request_line).await, OK);
+        sim.advance(ms(10)).await;
+        assert_eq!(pushes(&mut stream).await, ["TALLY OK 12\r\n"]);
+        assert_eq!(sim.xml().await, XML);
+        assert!(sim.applied_effects().await.is_empty());
+        assert!(sim.uncharacterised().await.is_empty());
+    }
+}
+
+/// A different input still sends the pair of events of a change.
+#[tokio::test]
+async fn previewing_another_input_still_pushes_the_pair() {
+    let (sim, mut stream) = subscribed(XML).await;
+    assert_eq!(
+        request(&mut stream, "FUNCTION PreviewInput Input=1").await,
+        OK
+    );
+    sim.advance(ms(10)).await;
+    assert_eq!(
+        pushes(&mut stream).await,
+        [
+            "ACTS OK InputPreview 2 0\r\n",
+            "ACTS OK InputPreview 1 1\r\n",
+            "TALLY OK 10\r\n"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_transition_to_the_input_on_program_changes_nothing_and_is_uncharacterised() {
+    let requests = [
+        "FUNCTION Fade Input=1&Duration=100",
+        "FUNCTION Merge Input=1",
+        "FUNCTION Zoom Input=1",
+        "FUNCTION Wipe Input=1",
+        "FUNCTION Slide Input=1",
+        "FUNCTION Stinger1 Input=1",
+        "FUNCTION Stinger2 Input=1",
+    ];
+    for request_line in requests {
+        let (sim, mut stream) = subscribed(XML).await;
+        assert_eq!(request(&mut stream, request_line).await, OK);
+        sim.advance(Duration::from_secs(10)).await;
+        assert!(pushes(&mut stream).await.is_empty(), "{request_line}");
+        assert_eq!(sim.xml().await, XML, "{request_line}");
+        assert!(sim.applied_effects().await.is_empty(), "{request_line}");
+        let name = request_line["FUNCTION ".len()..]
+            .split(' ')
+            .next()
+            .expect("function name");
+        assert_eq!(
+            sim.uncharacterised().await,
+            [format!("{name} of the input on Program")]
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_transition_button_or_bare_fade_with_preview_on_program_changes_nothing() {
+    let same = buses(1, 1);
+    for (request_line, record) in [
+        (
+            "FUNCTION Transition1",
+            "Transition1 of the input on Program",
+        ),
+        ("FUNCTION Fade", "Fade of the input on Program"),
+        ("FUNCTION Fade Duration=100", "Fade of the input on Program"),
+    ] {
+        let (sim, mut stream) = subscribed(&same).await;
+        assert_eq!(request(&mut stream, request_line).await, OK);
+        sim.advance(Duration::from_secs(10)).await;
+        assert!(pushes(&mut stream).await.is_empty(), "{request_line}");
+        assert_eq!(sim.xml().await, same, "{request_line}");
+        assert!(sim.applied_effects().await.is_empty(), "{request_line}");
+        assert_eq!(sim.uncharacterised().await, [record], "{request_line}");
+    }
+}
+
+#[tokio::test]
+async fn an_operator_take_that_leaves_a_bus_pushes_what_the_function_does() {
+    // `Preview` of the input on Preview: a TALLY push, as `PreviewInput`.
+    let (sim, mut stream) = subscribed(XML).await;
+    sim.operate(OperatorAction::Preview(2)).await;
+    assert_eq!(pushes(&mut stream).await, ["TALLY OK 12\r\n"]);
+    assert_eq!(sim.xml().await, XML);
+    assert!(sim.applied_effects().await.is_empty());
+    assert!(sim.uncharacterised().await.is_empty());
+
+    // `Cut` of the input on Program: nothing, as `CutDirect`.
+    sim.operate(OperatorAction::Cut(1)).await;
+    assert!(pushes(&mut stream).await.is_empty());
+    assert_eq!(sim.xml().await, XML);
+    assert!(sim.applied_effects().await.is_empty());
+    assert!(sim.uncharacterised().await.is_empty());
+
+    // `Transition` to the input on Program: uncharacterised, as `Fade`.
+    let transition = OperatorAction::Transition {
+        input: 1,
+        duration: Duration::from_millis(100),
+    };
+    sim.operate(transition).await;
+    sim.advance(Duration::from_secs(10)).await;
+    assert!(pushes(&mut stream).await.is_empty());
+    assert_eq!(sim.xml().await, XML);
+    assert!(sim.applied_effects().await.is_empty());
+    assert_eq!(
+        sim.uncharacterised().await,
+        ["an operator's transition of the input on Program"]
+    );
+}
+
+/// Preview on Program: `Cut` and `Preview` of that one input leave both buses.
+#[tokio::test]
+async fn an_operator_action_on_an_input_on_both_buses_changes_nothing() {
+    let same = buses(1, 1);
+    let (sim, mut stream) = subscribed(&same).await;
+    sim.operate(OperatorAction::Cut(1)).await;
+    sim.operate(OperatorAction::Preview(1)).await;
+    assert_eq!(pushes(&mut stream).await, ["TALLY OK 100\r\n"]);
+    assert_eq!(sim.xml().await, same);
+    assert!(sim.applied_effects().await.is_empty());
+}
+
+/// Whatever a take does, it never pushes the off and on of one input in a
+/// row: the pair of a change, which a take that leaves the bus where it is
+/// must not send. Each take is made against each input on each bus.
+#[tokio::test]
+async fn no_take_pushes_an_off_on_pair_for_one_input() {
+    enum Take {
+        Function(String),
+        Operator(OperatorAction),
+    }
+    let mut takes = Vec::new();
+    for input in 1..=3 {
+        for request_line in [
+            format!("PreviewInput Input={input}"),
+            format!("PreviewInput Input={input}&Mix=0"),
+            format!("CutDirect Input={input}"),
+            format!("Cut Input={input}"),
+            format!("Fade Input={input}&Duration=100"),
+            format!("Fade Input={input}"),
+            format!("Merge Input={input}"),
+            format!("Zoom Input={input}"),
+            format!("Wipe Input={input}"),
+            format!("Slide Input={input}"),
+            format!("Stinger1 Input={input}"),
+        ] {
+            takes.push(Take::Function(request_line));
+        }
+        takes.push(Take::Operator(OperatorAction::Preview(input)));
+        takes.push(Take::Operator(OperatorAction::Cut(input)));
+        takes.push(Take::Operator(OperatorAction::Transition {
+            input,
+            duration: Duration::from_millis(100),
+        }));
+    }
+    for request_line in ["Cut", "Fade", "Transition1"] {
+        takes.push(Take::Function(request_line.to_owned()));
+    }
+    let mut unchanged = 0;
+    for program in 1..=3 {
+        for preview in 1..=3 {
+            for take in &takes {
+                let xml = buses(program, preview);
+                let (sim, mut stream) = subscribed(&xml).await;
+                let what = match take {
+                    Take::Function(request_line) => {
+                        let reply = request(&mut stream, &format!("FUNCTION {request_line}")).await;
+                        assert_eq!(reply, OK);
+                        request_line.clone()
+                    }
+                    Take::Operator(action) => {
+                        sim.operate(*action).await;
+                        format!("{action:?}")
+                    }
+                };
+                sim.advance(Duration::from_secs(10)).await;
+                let lines = pushes(&mut stream).await;
+                assert!(
+                    !has_an_off_on_pair(&lines),
+                    "{what} on Program {program}, Preview {preview}: {lines:?}"
+                );
+                if sim.xml().await == xml {
+                    unchanged += 1;
+                }
+            }
+        }
+    }
+    assert!(unchanged > 0, "the sweep includes takes that move no bus");
 }

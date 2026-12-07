@@ -122,7 +122,7 @@
 //!
 //! | Function | Effect | Delay | Capture |
 //! |---|---|---|---|
-//! | `PreviewInput Input=<i>` | `<i>` on Preview | none | `preview` in `drive-20261123-corrected`; with `Mix=0`, `main-mix` in `edges-20261123` |
+//! | `PreviewInput Input=<i>` | `<i>` on Preview; with `<i>` already there, the reply and a TALLY push only, with no `InputPreview` event | none | `preview` in `drive-20261123-corrected`; with `Mix=0`, `main-mix` in `edges-20261123`; the restore steps of `events-20261123` for `<i>` already on Preview |
 //! | `CutDirect Input=<i>` | `<i>` on Program | 20 ms | `cut` in `drive-20261123-corrected`, `cut-events` in `events-20261123` |
 //! | `Cut` | swaps Program and Preview | 20 ms, or 50 ms with [`BareCutTiming::Late`] | `cut-swap` in the `outputs-*` captures |
 //! | `Cut Input=<i>` | stages `<i>` on Preview unless it is there, then swaps Program and Preview | staging: none; swap: as `Cut` | `gaps-20261206`, `contracts-switching-20261206` |
@@ -162,7 +162,8 @@
 //! recorded as uncharacterised: `PreviewInput` naming no input (`Input=99`
 //! in `missing-preview-input`) or a missing mix (`Mix=99` in `missing-mix`
 //! of `edges-20261123`), `CutDirect` naming the input already on Program
-//! (`pipeline-current-drop` in `events-20261123`), `StopStreaming` while
+//! (`pipeline-current-drop` in `events-20261123`), an
+//! [`OperatorAction::Cut`] of that input, `StopStreaming` while
 //! streaming is off. `PTZMoveToVirtualInputPosition` of a virtual input
 //! acknowledges with no XML change beyond meter fluctuations and no pushes in `gaps-20261206` and
 //! `contracts-ptz-20261206`. The latter independently measured the camera move
@@ -189,8 +190,12 @@
 //!   `PreviewInput` or `input` for `Input`, a `Mix` other than the captured
 //!   0 and 99, or a `Duration` or fade time other than a plain number;
 //! - `Merge`, `Zoom`, `Wipe` or `Slide` without `Input`, `Fade` without
-//!   `Input` or a Preview, `StingerN` without `Input`, and `Cut` naming the
-//!   input on Program;
+//!   `Input` or a Preview, `StingerN` without `Input`, `Cut` naming the
+//!   input on Program, and a transition to the input on Program: `Fade`,
+//!   `Merge`, `Zoom`, `Wipe`, `Slide` or `StingerN` naming it, and
+//!   `TransitionN` or `Fade` without `Input` with Preview on Program. No
+//!   capture sends one, and each changes nothing. So does an
+//!   [`OperatorAction::Transition`] to that input;
 //! - audio functions on an input or switcher whose document lacks the
 //!   attribute they change, `SoloAllOff` unless exactly one input is
 //!   soloed, `AudioBusOff`, and `AudioBusOn` or `AudioBus` of a bus the

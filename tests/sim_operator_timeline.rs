@@ -771,7 +771,12 @@ async fn connections_are_identified_in_accept_order_and_carry_their_own_faults()
             request(&mut second, preview).await,
             "FUNCTION ER Second only\r\n"
         );
-        assert_eq!(request(&mut second, preview).await, OK);
+        // The first request left input 3 on Preview, so this one names an
+        // input off it and takes effect.
+        assert_eq!(
+            request(&mut second, "FUNCTION PreviewInput Input=2").await,
+            OK
+        );
 
         // Each row and effect names its connection, and the sequence orders
         // them all.
