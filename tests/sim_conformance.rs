@@ -2536,7 +2536,15 @@ fn percent_encoded(text: &str) -> String {
 /// after each that the state model reads that title, short title and text,
 /// and the rest of the document unchanged.
 async fn assert_titles_read_as_written(titles: Vec<String>) {
+    // Virtual inputs 6, 7 and 17 name input 1 by its title, and no capture
+    // renames an input a Virtual input names: point them elsewhere, so input
+    // 1 is an ordinary input to rename.
+    let xml = grafton_vmix::sim::BASELINE_XML.replace(
+        "shortTitle=\"NDI Camera1 (Chan 1)\" state=\"Paused\"",
+        "shortTitle=\"Unlinked\" state=\"Paused\"",
+    );
     let sim = SimServer::builder()
+        .xml(xml)
         .clock(ClockMode::Manual)
         .start()
         .await
