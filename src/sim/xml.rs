@@ -15,6 +15,11 @@ use std::ops::Range;
 pub(super) const OVERLAY_CHANNELS: u32 = 16;
 
 /// Escape text for an XML attribute value or element content.
+///
+/// An XML parser normalises a raw line break or tab in an attribute to a
+/// space, so carriage return, line feed and tab are written as character
+/// references, which it keeps. A parsed title then equals the one that was
+/// set.
 pub(super) fn escape(value: &str) -> String {
     value
         .replace('&', "&amp;")
@@ -22,6 +27,9 @@ pub(super) fn escape(value: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&apos;")
+        .replace('\r', "&#13;")
+        .replace('\n', "&#10;")
+        .replace('\t', "&#9;")
 }
 
 /// Decode the five predefined entities and character references in `text`,
@@ -650,8 +658,13 @@ pub(super) fn highest_number(inputs: &[String]) -> u32 {
         .unwrap_or(0)
 }
 
-/// The number of the input `value` names by number, key or title.
+/// The number of the input `value` names by number, key or title. An empty
+/// value names none, as the client's `State::find_input` documents, even when
+/// a title is empty.
 pub(super) fn resolve(xml: &str, value: &str) -> Option<u32> {
+    if value.is_empty() {
+        return None;
+    }
     inputs(xml)
         .iter()
         .find(|input| {

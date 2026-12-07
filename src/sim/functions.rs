@@ -406,6 +406,9 @@ fn plan(state: &mut State, function: Function<'_>) -> Outcome {
         )),
         "SetInputName" => input.required(name).and_then(|input| {
             let title = required(name, "Value", value)?.to_owned();
+            if let Some(uncovered) = uncovered_rename(&state.xml, input, &title) {
+                return Err(Outcome::Uncharacterised(format!("{name} {uncovered}")));
+            }
             let titled = ["title", "shortTitle"]
                 .iter()
                 .all(|key| xml::input_attr(&state.xml, input, key).is_some());
@@ -577,6 +580,40 @@ fn other_parameters(name: &str, keys: &[&str]) -> Outcome {
             keys.join(", ")
         ),
     })
+}
+
+/// What no capture covers about renaming input `input` to `title`, as the
+/// end of a record, or `None` when the rename is covered.
+///
+/// `catalog-20261123` renames a Colour input to `Capture Colour`. No capture
+/// renames to an empty title or one with a control character, renames a
+/// Virtual input, or renames the NDI input a Virtual input's short title
+/// names, which the tally rule ties to it by that title. Those renames are
+/// not performed.
+fn uncovered_rename(xml: &str, input: u32, title: &str) -> Option<&'static str> {
+    if title.is_empty() {
+        return Some("with an empty Value");
+    }
+    if title.chars().any(char::is_control) {
+        return Some("with a control character in the Value");
+    }
+    let list = xml::inputs(xml);
+    let number = |header: &String| attr(header, "number").and_then(|value| value.parse().ok());
+    let kind = |header: &String, wanted: &str| attr(header, "type").as_deref() == Some(wanted);
+    let renamed = list.iter().find(|header| number(header) == Some(input))?;
+    if kind(renamed, "Virtual") {
+        return Some("of a Virtual input");
+    }
+    let names_source = list
+        .iter()
+        .filter(|header| kind(header, "Virtual"))
+        .filter_map(|header| attr(header, "shortTitle"))
+        .filter_map(|short| {
+            list.iter()
+                .find(|other| kind(other, "NDI") && attr(other, "title").as_deref() == Some(&short))
+        })
+        .any(|source| number(source) == Some(input));
+    names_source.then_some("of an input a Virtual input names")
 }
 
 /// Parameter `key` of a `name` request, or the outcome of a request
