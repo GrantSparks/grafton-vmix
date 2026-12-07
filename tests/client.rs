@@ -12,7 +12,7 @@ use grafton_vmix::client::{
     Subscription,
 };
 use grafton_vmix::endpoint::EndpointError;
-use grafton_vmix::function::CommandError;
+use grafton_vmix::function::{CommandError, Stinger, TransitionButton};
 use grafton_vmix::gate::{Delivery, Disposition, SendGate, Unsent};
 use grafton_vmix::sim::{
     self, ClockMode, ConnectFaults, Direction, Faults, OperatorAction, SimServer,
@@ -1261,6 +1261,65 @@ async fn function_replies() {
     );
     assert_eq!(client.connection().map(|info| info.id.get()), Some(1));
     assert_eq!(sim.function_commands().await.len(), 4);
+}
+
+/// A function with a `Mix` other than `0` addresses another mix:
+/// [`Function::bus_effect`] does not classify it, and the simulator, which
+/// no capture shows taking `Mix=1`, moves neither main bus and records it.
+#[tokio::test]
+async fn a_switching_function_on_another_mix_moves_neither_main_bus() {
+    let sim = SimServer::builder()
+        .clock(ClockMode::Manual)
+        .start()
+        .await
+        .unwrap();
+    let client = builder().build();
+    client.connect(sim.local_addr()).await.unwrap();
+    let mut functions = vec![
+        Function::preview_input(3),
+        Function::preview_input_next(),
+        Function::preview_input_previous(),
+        Function::cut_direct(3),
+        Function::active_input(3),
+        Function::cut(),
+        Function::cut().input(3),
+        Function::fade_to_black(),
+    ];
+    let named: [fn() -> Function; 5] = [
+        Function::fade,
+        Function::zoom,
+        Function::wipe,
+        Function::slide,
+        Function::merge,
+    ];
+    for transition in named {
+        functions.push(transition());
+        functions.push(transition().input(3).duration(ms(100)));
+    }
+    functions.extend(TransitionButton::ALL.map(Function::transition));
+    for stinger in Stinger::ALL {
+        functions.push(Function::stinger(stinger));
+        functions.push(Function::stinger(stinger).input(3));
+    }
+    for function in functions {
+        assert!(function.bus_effect().is_some(), "{function}");
+        let function = function.param("Mix", 1);
+        let sent = function.to_string();
+        let name = function.name().to_owned();
+        assert_eq!(function.bus_effect(), None, "{sent}");
+        assert_eq!(client.function(function).await.unwrap(), "Completed");
+        let recorded = sim.uncharacterised().await;
+        assert!(
+            recorded
+                .iter()
+                .any(|record| record == &name || record.starts_with(&format!("{name} "))),
+            "{sent}: {recorded:?}"
+        );
+    }
+    sim.advance(Duration::from_secs(10)).await;
+    assert!(sim.applied_effects().await.is_empty());
+    let state = client.state().await.unwrap();
+    assert_eq!((state.program, state.preview), (Some(1), Some(4)));
 }
 
 #[tokio::test]

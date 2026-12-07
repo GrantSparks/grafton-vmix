@@ -285,6 +285,31 @@ fn an_unreadable_or_invalid_document_fails_before_listening() {
 }
 
 #[test]
+fn a_document_with_a_bus_on_an_unlisted_input_fails_before_listening() {
+    let baseline = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/corpus/29.0.0.47/disposable-catalog-20261123/baseline.xml"
+    );
+    let xml = std::fs::read_to_string(baseline)
+        .expect("captured baseline")
+        .replace("<active>1</active>", "<active>9</active>");
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("unlisted-bus.xml");
+    std::fs::write(&path, xml).expect("write the document");
+    let path = path.to_str().expect("UTF-8 path");
+    let output = run(&["--listen", "127.0.0.1:0", "--xml", path]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).expect("UTF-8 message");
+    assert!(
+        stderr.starts_with(&format!(
+            "grafton-vmix-sim: {path}: expected a vMix state document"
+        )),
+        "{stderr}"
+    );
+    assert!(stderr.contains("<active> names input 9"), "{stderr}");
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
 fn a_flag_that_takes_no_value_rejects_an_inline_one() {
     for (argument, flag) in [
         ("--quiet=false", "--quiet"),
@@ -312,4 +337,16 @@ fn a_flag_that_takes_a_value_accepts_it_inline_or_separately() {
         let server = Server::start(arguments);
         assert!(server.address.ip().is_loopback(), "{arguments:?}");
     }
+}
+
+#[test]
+fn an_uncaptured_acts_name_is_reported_on_standard_error() {
+    let server = Server::start(&["--listen", "127.0.0.1:0"]);
+    let mut stream = server.connect();
+    assert_eq!(read_line(&mut stream), "VERSION OK 29.0.0.47\r\n");
+    assert_eq!(request(&mut stream, "ACTS Bogus"), "ACTS ER No Input\r\n");
+    assert_eq!(
+        server.stderr.recv_timeout(DEADLINE).expect("a report"),
+        "uncharacterised: ACTS of an activator other than Input, InputPreview or Overlay<n>"
+    );
 }

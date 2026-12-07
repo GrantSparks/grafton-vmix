@@ -6,6 +6,7 @@ use std::time::Duration;
 use super::{
     records::EffectOrigin,
     switcher::{Action, AudioEvent, State},
+    xml,
 };
 
 /// An action a person at the vMix console takes. It changes the switcher and
@@ -14,10 +15,12 @@ use super::{
 ///
 /// [`SimServer::operate`](super::SimServer::operate) performs one now and
 /// [`SimServer::schedule`](super::SimServer::schedule) at a time on the
-/// simulator's clock. The simulator performs an action as given: name inputs
-/// and overlay channels the document lists. An action whose element or
-/// attribute the document lacks changes nothing, records no effect, and is
-/// listed by [`SimServer::uncharacterised`](super::SimServer::uncharacterised).
+/// simulator's clock. An action that names an input or an overlay channel the
+/// document does not list changes nothing, records no effect, pushes nothing,
+/// and is listed by
+/// [`SimServer::uncharacterised`](super::SimServer::uncharacterised), so no
+/// bus or overlay ever names an unlisted input. So is an action whose element
+/// or attribute the document lacks.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -134,6 +137,12 @@ impl State {
     /// Perform `action` as a person at the console. Effects it queues for
     /// later, such as a transition's completion, wait for the clock.
     pub(super) fn operate(&mut self, action: OperatorAction, schedule: Option<Schedule>) {
+        // No capture shows vMix put an input it does not list on a bus or an
+        // overlay, or act on one.
+        if let Some(request) = self.unlisted(&action) {
+            self.uncharacterised(request);
+            return;
+        }
         // No capture shows a fader moved, or an input removed, while a
         // `SetVolumeFade` runs on it or, removed, renumbers it.
         match action {
@@ -144,6 +153,13 @@ impl State {
             OperatorAction::Remove(input) if self.fading_from(input) => {
                 self.uncharacterised("an operator's removal of a fading input or one before it");
                 return;
+            }
+            // Only the captured removal of an input on a bus is modelled.
+            OperatorAction::Remove(input) => {
+                if let Some(gap) = self.removal_gap(input) {
+                    self.uncharacterised(format!("an operator's removal of {gap}"));
+                    return;
+                }
             }
             _ => {}
         }
@@ -177,6 +193,30 @@ impl State {
             },
         };
         self.apply(action, EffectOrigin::Console, schedule);
+    }
+
+    /// The request to record when `action` names an input the document does
+    /// not list, or an overlay channel it does not list.
+    fn unlisted(&self, action: &OperatorAction) -> Option<String> {
+        let (input, channel, what) = match *action {
+            OperatorAction::AddColour => return None,
+            OperatorAction::Preview(input) => (Some(input), None, "preview"),
+            OperatorAction::Cut(input) => (Some(input), None, "cut"),
+            OperatorAction::Transition { input, .. } => (Some(input), None, "transition"),
+            OperatorAction::Remove(input) => (Some(input), None, "removal"),
+            OperatorAction::Overlay { channel, input } => (input, Some(channel), "overlay"),
+            OperatorAction::Volume { input, .. } => (Some(input), None, "volume change"),
+            OperatorAction::Mute { input, .. } => (Some(input), None, "mute"),
+        };
+        if channel.is_some_and(|channel| !xml::has_overlay(&self.xml, channel)) {
+            return Some("an overlay change that the document cannot record".to_owned());
+        }
+        if input.is_some_and(|input| xml::input(&self.xml, input).is_none()) {
+            return Some(format!(
+                "an operator's {what} of an input the document does not list"
+            ));
+        }
+        None
     }
 
     /// Schedule `action` at `offset`. The caller applies due work, so an

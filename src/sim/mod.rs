@@ -11,9 +11,9 @@
 //! conformance tests replay each against the simulator byte for byte.
 //!
 //! It models only what a capture shows. A request no capture characterises,
-//! such as an unknown function or a modelled function with parameters no
-//! capture used, receives the reply vMix gives every unknown function,
-//! `FUNCTION OK Completed`, changes nothing, and is recorded:
+//! such as an unknown function or a modelled function with parameters or
+//! spellings no capture used, receives the reply vMix gives every unknown
+//! function, `FUNCTION OK Completed`, changes nothing, and is recorded:
 //! [`SimServer::uncharacterised`] lists it. A test that passes while that
 //! list is not empty relied on behaviour nobody captured.
 //!
@@ -98,7 +98,7 @@
 //! | `UNSUBSCRIBE TALLY`, `UNSUBSCRIBE ACTS` | `UNSUBSCRIBE OK TALLY Unsubscribed`, `UNSUBSCRIBE OK ACTS Unsubscribed` | `disposable-readonly-20261123` |
 //! | `FUNCTION <name> <query>` | `FUNCTION OK Completed`, or `FUNCTION ER <message>`: see [Functions](#functions) | |
 //! | `QUIT` | `QUIT OK Bye`, then the connection closes | `edges-20261123` |
-//! | anything else | `<first word> ER Unknown Command` | `edges-20261123` |
+//! | a first word that is no keyword above | `<first word> ER Unknown Command` | `edges-20261123` |
 //!
 //! Queries report the switcher as clients observe it: see
 //! [`ObservationDelay`].
@@ -108,9 +108,13 @@
 //! A FUNCTION's name follows the keyword after a single space, and its
 //! query, if any, follows the name after another. The query is
 //! `&`-separated `Key=Value` pairs, decoded as vMix decodes them: `+` is a
-//! space, then `%XX` escapes. `Input` names an input by number, key or
-//! title. The reply comes first; each effect applies its
-//! delay after the reply, and pushes for it follow the reply. The audio
+//! space, then `%XX` escapes. A function takes only the parameters its
+//! captures sent, which the table and the notes after it name: each once,
+//! its key matched exactly, case included. A number, in a function's name,
+//! a `Duration`, a fade time or a level, is plain, as every capture writes
+//! one: ASCII digits without a sign or a leading zero. `Input` names an
+//! input by number, key or title. The reply comes first; each effect
+//! applies its delay after the reply, and pushes for it follow the reply. The audio
 //! functions but `SetVolumeFade` and `SoloAllOff` are the exception: as
 //! `gaps-20261206` shows, they change the switcher before the reply, and
 //! their events precede it. Captures are directories under
@@ -125,7 +129,7 @@
 //! | `Fade`, `Merge`, `Zoom`, `Wipe`, `Slide` with `Input=<i>&Duration=<ms>` | stages `<i>` on Preview, adds it to the Program tally, then swaps the buses | `<ms>` | the scenario of each name in `drive-20261123-corrected`; `cut-during-fade-20261123` |
 //! | `Fade`, `Merge`, `Zoom`, `Wipe`, `Slide` with `Input=<i>` and no `Duration` | stages and takes `<i>` independently of the transition buttons' durations. [`StartedTransitionTallies`] selects the first TALLY for `Fade`, `Merge` and `Zoom` | 500 ms | `gaps-20261206`, `contracts-switching-20261206` |
 //! | `Fade` without `Input` | transitions the input on Preview, over `Duration` or 500 ms | `<ms>`, or 500 ms | `fade-without-input`, `fade-without-input-or-duration` in `gaps-20261206` |
-//! | `Transition1` to `Transition4` | transitions the input on Preview with the button's duration; parameters are ignored | the button's duration | `slot-ignores-parameters` in `drive-20261123-corrected` |
+//! | `Transition1` to `Transition4` | transitions the input on Preview with the button's duration; `Input` and `Duration` are ignored | the button's duration | `slot-ignores-parameters` in `drive-20261123-corrected` |
 //! | `Stinger1` to `Stinger4` with `Input=<i>` | without a GT source, transitions to `<i>` | 500 ms | `stinger-unconfigured` in `drive-20261123-corrected` |
 //! | `SetStingerGTInput1 Input=<gt>` then `Stinger1 Input=<i>` | runs the GT title fixture's stinger: see [GT stinger](#delays) | phases to 1141 ms | `media-title-stinger-20261123`, `media-title-stinger-repeat-20261123`, `media-stinger-target-20261123` |
 //! | `SetVolume Input=<i>&Value=<0-100>` | sets the fader; the document records the gain, the level's fourth power; `ACTS OK InputVolume <i> <gain / 100>` | before the reply | `volume` in `drive-20261123-corrected` and `gaps-20261206` |
@@ -137,7 +141,7 @@
 //! | `SoloAllOff` with one input soloed | `ACTS OK InputSolo <i> 0`, then unsolos `<i>` | event: at the reply; solo: 50 ms | `solo-all-off` in `gaps-20261206` |
 //! | `MasterAudioOn`, `MasterAudioOff`, `MasterAudio` | unmutes, mutes or toggles the master bus; `ACTS OK MasterAudio <1 on, 0 muted>` | before the reply | `master-audio-off`, `master-audio-toggle` in `gaps-20261206` |
 //! | `AudioBusOn Input=<i>&Value=<A-G>`, `AudioBus` alike, of a bus the document does not list | `ACTS OK InputBus<A-G>Audio <i> 1`; nothing changes | before the reply | `input-bus-on`, `input-bus-toggle` in `gaps-20261206` |
-//! | `OverlayInput<n>In Input=<i>` | `<i>` on overlay channel `<n>` | 1 ms | `overlay-in` in `events-20261123` |
+//! | `OverlayInput<n>In Input=<i>`, `<n>` from 1 to 8 | `<i>` on overlay channel `<n>` | 1 ms | `overlay-in` in `events-20261123` |
 //! | `OverlayInput<n> Input=<i>` | toggles `<i>` on channel `<n>` | on: 1 ms; off: 530 ms | `overlay-toggle` in `events-20261123` |
 //! | `OverlayInput<n>Out` | clears channel `<n>` | 530 ms | `overlay-out` in `events-20261123` |
 //! | `OverlayInput<n>Off` | clears channel `<n>` | none | `overlay-off` in the `outputs-*` captures |
@@ -147,7 +151,7 @@
 //! | `StopStreaming` with streaming off | nothing | | `streaming-stop-idle` in the `outputs-*` captures |
 //! | `AddInput Value=Colour\|<colour>` | adds a Colour input, replacing the first Blank input or after the last | 160 ms; in real time the reply waits 160 ms too | `catalog-20261123`, `disposable-catalog-20261123` |
 //! | `SetInputName Input=<i>&Value=<title>` | retitles `<i>` | 1 ms | `catalog-20261123` |
-//! | `RemoveInput Input=<i>` | removes `<i>`, renumbering later inputs; Blank inputs keep two listed | 1 ms | `catalog-20261123`, `disposable-catalog-20261123` |
+//! | `RemoveInput Input=<i>` | removes `<i>`, renumbering later inputs; Program, Preview, the overlay channels and every other held input number follow their inputs; Blank inputs keep two listed; an input on a bus is removed only as `disposable-catalog-20261123` shows (see Uncharacterised requests) | 1 ms | `catalog-20261123`, `disposable-catalog-20261123` |
 //! | `SetText Input=<i>&SelectedName=<field>&Value=<text>` | sets a text field the input has | none | the `media-*` captures |
 //! | `SavePreset Value=<path>`, `OpenPreset Value=<path>` | saves the document; reopens a saved project | 1 ms | `project-20261123`, `project-colour-20261123`, the `media-*` captures |
 //!
@@ -173,30 +177,52 @@
 //! acknowledged without a capture to follow, once, without its values.
 //! Common ones:
 //!
-//! - functions no capture sent, by name, such as `PTZMoveUp` or
-//!   `StartRecording`;
+//! - functions no capture sent, by name, whatever their query, such as
+//!   `PTZMoveUp`, `StartRecording`, `Stinger5` or `OverlayInput9In`, and
+//!   names whose number is not plain, such as `Transition02`;
 //! - a FUNCTION whose name does not follow the keyword after a single
 //!   space, such as `FUNCTION` alone or with a tab or two spaces before the
 //!   name, which no fault naming a function matches;
+//! - a modelled function with parameters or spellings no capture used: a
+//!   query part that is not `Key=Value`, a repeated parameter, a parameter
+//!   its captures never sent, such as `Mix` on any function but
+//!   `PreviewInput` or `input` for `Input`, a `Mix` other than the captured
+//!   0 and 99, or a `Duration` or fade time other than a plain number;
 //! - `Merge`, `Zoom`, `Wipe` or `Slide` without `Input`, `Fade` without
-//!   `Input` or a Preview, `StingerN`
-//!   without `Input`, and `Cut` with parameters other than `Input` or naming
-//!   the input on Program;
+//!   `Input` or a Preview, `StingerN` without `Input`, and `Cut` naming the
+//!   input on Program;
 //! - audio functions on an input or switcher whose document lacks the
 //!   attribute they change, `SoloAllOff` unless exactly one input is
 //!   soloed, `AudioBusOff`, and `AudioBusOn` or `AudioBus` of a bus the
 //!   document lists or with a `Value` other than a bus letter;
 //! - `PTZMoveToVirtualInputPosition` of an input that is not virtual;
 //! - a function whose `Input` names no input, other than `PreviewInput`;
+//! - an operator's preview, cut, transition, removal, overlay, volume change
+//!   or mute of an input the document does not list, or of an overlay channel
+//!   it does not list: it changes nothing, and no bus or overlay ever names an
+//!   unlisted input. [`SimBuilder::start`] and [`SimServer::replace_document`]
+//!   refuse such a document too;
 //! - `OverlayInput` requests on a channel the document lacks, with a suffix
 //!   other than `In`, `Out` or `Off`, on an empty channel (`Out`, `Off`), on
 //!   a busy channel (`In`), or toggling a channel showing another input;
-//! - `PreviewInput` with a `Mix` other than 0 or 99;
-//! - levels other than a whole number from 0 to 100;
+//! - levels other than a plain number from 0 to 100;
 //! - `SetVolume`, `SetVolumeFade` or an operator's volume change for an
 //!   input a `SetVolumeFade` is moving, removing that input or one before
 //!   it, and `SetVolumeFade` over no time, of an input without audio, or
 //!   too slow ever to move a single-precision fader;
+//! - `RemoveInput`, or an operator's removal, of an input on Program,
+//!   Preview or an overlay channel, other than the one removal captured: in
+//!   `disposable-catalog-20261123` the Program input, number 1 of two, with
+//!   the other input on Preview and none on an overlay, was removed, Program
+//!   stayed on 1 and Preview followed its input from 2 to 1. Any other such
+//!   removal, and one of an input that a queued change, a running
+//!   transition or a configured GT stinger source names, changes nothing;
+//! - the notifications of a removal that moves Program, Preview or an
+//!   overlay channel to a new number, recorded while a connection is
+//!   subscribed: the simulator sends the captured `InputPlaying` event and
+//!   TALLY push only. Changes queued for the clock follow their inputs'
+//!   new numbers, but an operator action scheduled by number is performed
+//!   on the number it names;
 //! - `AddInput` of anything but a Colour, `SetText` of a field the input
 //!   lacks, `SetStingerGTInput1` of an input that is not GT, a configured
 //!   stinger of any GT animation but the captured fixture or while one runs;
@@ -205,6 +231,24 @@
 //!   captured ones;
 //! - an `XMLTEXT` value containing an XML entity, which no capture read: it
 //!   is decoded as XML defines;
+//! - an `XMLTEXT` of an element with child elements, which no capture read:
+//!   the reply is the element's text content without markup, which is an
+//!   inference of what vMix answers, never markup;
+//! - an `XMLTEXT` of a path other than `vmix/<element>` or
+//!   `vmix/inputs/input[<n>]/@<attribute>`, with `n` a plain decimal number
+//!   (digits only, no sign, no leading zero), or with no path: it is
+//!   answered as before, with the value of the first element of that name
+//!   under the root or `XMLTEXT ER XML Entry Not Found`;
+//! - an `ACTS` of an activator other than `Input`, `InputPreview` or
+//!   `Overlay<n>` with `n` a plain decimal number, or with no name: it is
+//!   answered as before;
+//! - `SUBSCRIBE` or `UNSUBSCRIBE` of a topic other than `TALLY` or `ACTS`,
+//!   or of none;
+//! - `XML`, `TALLY`, `VERSION` or `QUIT` followed by anything, a trailing
+//!   space included;
+//! - an empty line, or a line that starts with whitespace; these and the
+//!   forms above, but for the `XMLTEXT` of an element with child elements,
+//!   keep their replies and change nothing;
 //! - functions that edit an element or attribute the document lacks, which
 //!   every captured document had: `PreviewInput` without `<preview>`,
 //!   `CutDirect` without `<active>`, the named transitions, the transition
@@ -279,8 +323,8 @@
 //! single; the document writes it as a percentage. 44 of the 53 levels
 //! those fades published on their way match the model exactly, and the
 //! rest lie within 10⁻⁴ of its fader level.
-//! Stinger slots, transition buttons and overlay channels other than the
-//! captured ones behave as the captured one does.
+//! Stinger slots and transition buttons 1 to 4, and the channels 1 to 8 of
+//! the `OverlayInput` functions, behave as the captured one does.
 //!
 //! # Clocks
 //!

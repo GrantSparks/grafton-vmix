@@ -227,7 +227,11 @@ production use, whatever its state.
 every XML file round-trips byte for byte, and each session's commands are
 replayed with replies, ordered pushes and XML compared to the recorded bytes,
 audio meters aside. Each replay also requires that it relied on nothing
-uncharacterised, except where a capture documents the gap.
+uncharacterised, except where a capture documents the gap. The simulator
+performs a function only with the parameters its captures sent, so a walk
+over every captured `FUNCTION` also sends each to it and requires that none
+is recorded for its name, its parameters or the spelling of its numbers:
+the simulator's declarations cannot drift from the corpus.
 
 The exact replays send each command at its captured time, so effects the
 simulator times from its acknowledgment start as vMix's started from
