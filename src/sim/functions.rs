@@ -3,11 +3,14 @@
 //!
 //! [`plan`] is the table of modelled functions: one arm per function or
 //! family decides, from the request and the switcher, what happens and when.
+//! Beside it, [`captured_parameters`] declares the parameters the captures
+//! send with each, and a request with any other, a query part that is not
+//! `Key=Value` or a repeated parameter is recorded before its arm runs.
 //! Every request either performs captured behaviour, is ignored or rejected
 //! as a capture shows vMix doing, or is recorded as uncharacterised. Capture
 //! directories named here are under `tests/corpus/29.0.0.47/`.
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, str::FromStr, time::Duration};
 
 use super::{
     clock::Step,
@@ -44,6 +47,12 @@ const AUDIO_BUSES: std::ops::RangeInclusive<char> = 'A'..='G';
 /// The stinger and transition button slots, `Stinger1` to `Stinger4` and
 /// `Transition1` to `Transition4`.
 const SLOTS: std::ops::RangeInclusive<u32> = 1..=4;
+
+/// The overlay channels of the modelled `OverlayInput` functions,
+/// `OverlayInput1` to `OverlayInput8`: the functions the client's catalogue
+/// names. The captures exercise channel 1. The documents list sixteen
+/// channels, but no function of channels 9 to 16 is modelled.
+const OVERLAY_FUNCTION_CHANNELS: std::ops::RangeInclusive<u32> = 1..=8;
 
 /// The title of the synthetic GT title fixture, `media-title-setup-20261123`.
 /// Only its configured stinger is characterised.
@@ -85,19 +94,46 @@ struct Request<'a> {
 
 impl<'a> Request<'a> {
     /// The name of `function` and its query's `&`-separated `Key=Value`
-    /// parameters, decoded as vMix decodes them: `+` is a space, then `%XX`
-    /// escapes. A repeated key keeps its last value.
-    fn parse(function: Function<'a>) -> Self {
-        let parameters = function
-            .query
-            .split('&')
-            .filter_map(|part| part.split_once('='))
-            .map(|(key, value)| (key, percent_decode(&value.replace('+', " "))))
-            .collect();
-        Self {
-            name: function.name,
-            parameters,
+    /// parameters, their values decoded as vMix decodes them: `+` is a
+    /// space, then `%XX` escapes. `keys` are the parameters the captures
+    /// send with the function.
+    ///
+    /// Every captured query has that shape, its keys among its function's,
+    /// matched exactly, case included, and none repeated. Any other query is
+    /// the outcome of a request no capture characterises, described by the
+    /// first of these it has: a part that is not `Key=Value`, a key not
+    /// among `keys`, a repeated key.
+    fn parse(function: Function<'a>, keys: &[&str]) -> Result<Self, Outcome> {
+        let name = function.name;
+        let parts = if function.query.is_empty() {
+            Vec::new()
+        } else {
+            function
+                .query
+                .split('&')
+                .map(|part| part.split_once('=').filter(|(key, _)| !key.is_empty()))
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| {
+                    Outcome::Uncharacterised(format!(
+                        "{name} with a query part that is not Key=Value"
+                    ))
+                })?
+        };
+        if parts.iter().any(|(key, _)| !keys.contains(key)) {
+            return Err(other_parameters(name, keys));
         }
+        let mut parameters = BTreeMap::new();
+        for (key, value) in parts {
+            if parameters
+                .insert(key, percent_decode(&value.replace('+', " ")))
+                .is_some()
+            {
+                return Err(Outcome::Uncharacterised(format!(
+                    "{name} with a repeated parameter"
+                )));
+            }
+        }
+        Ok(Self { name, parameters })
     }
 
     /// The decoded value of parameter `key`.
@@ -206,11 +242,11 @@ impl InputParameter {
 
 /// How vMix reads a fader level parameter, 0 to 100.
 enum Level {
-    /// A whole number from 0 to 100. The captures set 50 and 100.
+    /// A [plain number](number) from 0 to 100. The captures set 50 and 100.
     Whole(f64),
-    /// A decimal such as `100.00000000`, which vMix rejected with
-    /// [`INVALID_PARAMETERS`] in the restoration commands of
-    /// `drive-20261123` while it accepted `100`.
+    /// A decimal such as `100.00000000`, a plain number, a point and
+    /// digits, which vMix rejected with [`INVALID_PARAMETERS`] in the
+    /// restoration commands of `drive-20261123` while it accepted `100`.
     Decimal,
     /// Anything else, which no capture characterises.
     Other,
@@ -224,16 +260,14 @@ impl Level {
         let Some(value) = value else {
             return Self::Other;
         };
-        if digits(value) {
-            return value
-                .parse::<u8>()
-                .ok()
-                .filter(|level| *level <= 100)
-                .map_or(Self::Other, |level| Self::Whole(f64::from(level)));
-        }
         match value.split_once('.') {
-            Some((whole, fraction)) if digits(whole) && digits(fraction) => Self::Decimal,
-            _ => Self::Other,
+            None => number::<u8>(value)
+                .filter(|level| *level <= 100)
+                .map_or(Self::Other, |level| Self::Whole(f64::from(level))),
+            Some((whole, fraction)) if number::<u64>(whole).is_some() && digits(fraction) => {
+                Self::Decimal
+            }
+            Some(_) => Self::Other,
         }
     }
 
@@ -244,7 +278,7 @@ impl Level {
             Self::Whole(level) => Ok(level),
             Self::Decimal => Err(Outcome::Reject(INVALID_PARAMETERS)),
             Self::Other => Err(Outcome::Uncharacterised(format!(
-                "{name} with a Value other than a whole level from 0 to 100"
+                "{name} with a Value other than a plain number from 0 to 100"
             ))),
         }
     }
@@ -260,7 +294,7 @@ pub(super) fn prepare(
     origin: &EffectOrigin,
 ) -> &'static str {
     let outcome = match function {
-        Some(function) => plan(state, &Request::parse(function)),
+        Some(function) => plan(state, function),
         // Every captured FUNCTION names its function a single space after
         // the keyword.
         None => Outcome::Uncharacterised("FUNCTION without a name after a single space".to_owned()),
@@ -282,9 +316,18 @@ pub(super) fn prepare(
     }
 }
 
-/// What `request` does on `state`, with the delay of each effect.
-fn plan(state: &mut State, request: &Request<'_>) -> Outcome {
-    let name = request.name;
+/// What `function` does on `state`, with the delay of each effect.
+fn plan(state: &mut State, function: Function<'_>) -> Outcome {
+    let name = function.name;
+    // A function no capture sent is recorded by name, whatever its query.
+    let Some(keys) = captured_parameters(name) else {
+        return Outcome::Uncharacterised(name.to_owned());
+    };
+    let request = match Request::parse(function, keys) {
+        Ok(request) => request,
+        Err(outcome) => return outcome,
+    };
+    let request = &request;
     if TRANSITION_EFFECTS.contains(&name) {
         return named_transition(state, request);
     }
@@ -464,17 +507,103 @@ fn plan(state: &mut State, request: &Request<'_>) -> Outcome {
     result.unwrap_or_else(|outcome| outcome)
 }
 
+/// The parameters the captures send with function `name`, the only keys a
+/// request for it may use; `None` for a function [`plan`] does not model.
+/// `tests/sim_conformance.rs` checks every captured FUNCTION against these
+/// lists.
+fn captured_parameters(name: &str) -> Option<&'static [&'static str]> {
+    const NONE: &[&str] = &[];
+    const INPUT: &[&str] = &["Input"];
+    const VALUE: &[&str] = &["Value"];
+    const INPUT_AND_VALUE: &[&str] = &["Input", "Value"];
+    // The named transitions, and `Transition2 Input=3&Duration=2000` in
+    // `slot-ignores-parameters` of `drive-20261123-corrected`, whose button
+    // ignores both.
+    const INPUT_AND_DURATION: &[&str] = &["Input", "Duration"];
+    if TRANSITION_EFFECTS.contains(&name) || slot(name, "Transition").is_some() {
+        return Some(INPUT_AND_DURATION);
+    }
+    if slot(name, "Stinger").is_some() {
+        return Some(INPUT);
+    }
+    if let Some(suffix) = name.strip_prefix("OverlayInput") {
+        if suffix == "AllOff" {
+            return Some(NONE);
+        }
+        // `OverlayInput1 Input=5` and `OverlayInput1In Input=5` in
+        // `events-20261123`; `OverlayInput1Out` and `OverlayInput1Off` alone.
+        return overlay_function(suffix).map(|(_, operation)| match operation {
+            "" | "In" => INPUT,
+            _ => NONE,
+        });
+    }
+    let keys: &'static [&'static str] = match name {
+        // `Mix` in `main-mix` and `missing-mix` of `edges-20261123`.
+        "PreviewInput" => &["Input", "Mix"],
+        "CutDirect"
+        | "Cut"
+        | "AudioOn"
+        | "AudioOff"
+        | "Audio"
+        | "SoloOn"
+        | "SoloOff"
+        | "Solo"
+        | "SoloPFL"
+        | "PTZMoveToVirtualInputPosition"
+        | "RemoveInput"
+        | "SetStingerGTInput1" => INPUT,
+        "SetVolume" | "AudioBusOn" | "AudioBus" | "SetInputName" => INPUT_AND_VALUE,
+        // `Duration` in `volume-fade-invalid`, which vMix rejected.
+        "SetVolumeFade" => &["Input", "Value", "Duration"],
+        "SetText" => &["Input", "SelectedName", "Value"],
+        "SetMasterVolume" | "SetHeadphonesVolume" | "AddInput" | "SavePreset" | "OpenPreset" => {
+            VALUE
+        }
+        "SoloAllOff" | "MasterAudioOn" | "MasterAudioOff" | "MasterAudio" | "FadeToBlack"
+        | "StartStreaming" | "StopStreaming" => NONE,
+        _ => return None,
+    };
+    Some(keys)
+}
+
+/// The outcome of a `name` request with a parameter other than `keys`, the
+/// parameters the captures send with the function.
+fn other_parameters(name: &str, keys: &[&str]) -> Outcome {
+    Outcome::Uncharacterised(match keys {
+        [] => format!("{name} with parameters"),
+        [key] => format!("{name} with parameters other than {key}"),
+        [keys @ .., last] => format!(
+            "{name} with parameters other than {} and {last}",
+            keys.join(", ")
+        ),
+    })
+}
+
 /// Parameter `key` of a `name` request, or the outcome of a request
 /// without it.
 fn required<'a>(name: &str, key: &str, value: Option<&'a str>) -> Result<&'a str, Outcome> {
     value.ok_or_else(|| Outcome::Uncharacterised(format!("{name} without {key}")))
 }
 
-/// The slot `name` names after `prefix`, as `Stinger2` names 2.
+/// A plain number: `text` when it is written as every captured number is,
+/// in ASCII digits without a sign or a leading zero, read as a `T`.
+/// The numbers in captured function names, durations, fade times and
+/// levels use no other spelling, so any other is uncharacterised:
+/// `str::parse` alone would read `+2` and `02` as 2.
+fn number<T: FromStr>(text: &str) -> Option<T> {
+    let digits = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+    if digits && (text == "0" || !text.starts_with('0')) {
+        text.parse().ok()
+    } else {
+        None
+    }
+}
+
+/// The slot `name` names after `prefix` in a [plain number](number), as
+/// `Stinger2` names 2.
 fn slot(name: &str, prefix: &str) -> Option<u32> {
-    name.strip_prefix(prefix)?
-        .parse()
-        .ok()
+    name.strip_prefix(prefix)
+        .and_then(number)
         .filter(|slot| SLOTS.contains(slot))
 }
 
@@ -520,11 +649,6 @@ fn cut(
     input: InputParameter,
 ) -> Result<Outcome, Outcome> {
     let name = request.name;
-    if request.parameters.keys().any(|key| *key != "Input") {
-        return Err(Outcome::Uncharacterised(format!(
-            "{name} with parameters other than Input"
-        )));
-    }
     let (Some(program), Some(preview)) = (xml::program(&state.xml), xml::preview(&state.xml))
     else {
         return Err(Outcome::Uncharacterised(format!(
@@ -757,10 +881,12 @@ fn named_transition(state: &mut State, request: &Request<'_>) -> Outcome {
     if !xml::has_buses(&state.xml) {
         return Outcome::Uncharacterised(format!("{name} without a preview or active element"));
     }
-    let (duration, started_tally) = match request.get("Duration").map(str::parse::<u64>) {
-        Some(Ok(milliseconds)) => (Duration::from_millis(milliseconds), false),
-        Some(Err(_)) => {
-            return Outcome::Uncharacterised(format!("{name} with a Duration that is not whole"));
+    let (duration, started_tally) = match request.get("Duration").map(number::<u64>) {
+        Some(Some(milliseconds)) => (Duration::from_millis(milliseconds), false),
+        Some(None) => {
+            return Outcome::Uncharacterised(format!(
+                "{name} with a Duration other than a plain number"
+            ));
         }
         None => (
             UNTIMED_TRANSITION_DURATION,
@@ -811,30 +937,37 @@ fn stinger(state: &mut State, request: &Request<'_>, slot: u32) -> Outcome {
     }
 }
 
+/// The channel and the operation after it that `OverlayInput<suffix>`
+/// names, when [`plan`] models the function: `OverlayInput1In` names
+/// channel 1 and `In`. The channel is a [plain number](number) in
+/// [`OVERLAY_FUNCTION_CHANNELS`], and the operation is empty, for a toggle,
+/// or `In`, `Out` or `Off`.
+fn overlay_function(suffix: &str) -> Option<(u32, &str)> {
+    let digits = suffix
+        .find(|character: char| !character.is_ascii_digit())
+        .unwrap_or(suffix.len());
+    let (channel, operation) = suffix.split_at(digits);
+    let channel = number(channel).filter(|channel| OVERLAY_FUNCTION_CHANNELS.contains(channel))?;
+    ["", "In", "Out", "Off"]
+        .contains(&operation)
+        .then_some((channel, operation))
+}
+
 /// `OverlayInputN`, `OverlayInputNIn`, `OverlayInputNOut`,
 /// `OverlayInputNOff` and `OverlayInputAllOff`, named by `suffix`, the name
-/// after `OverlayInput`. The captures exercise channel 1; the other channels
-/// the document lists behave alike.
+/// after `OverlayInput`. The captures exercise channel 1; channels 2 to 8
+/// behave alike when the document lists them.
 fn overlay(state: &mut State, request: &Request<'_>, suffix: &str) -> Outcome {
     let name = request.name;
     if suffix == "AllOff" {
         // `all-overlays-off` in `events-20261123`.
         return Outcome::after(AFTER_ACKNOWLEDGMENT, Action::ClearOverlays);
     }
-    let digits = suffix
-        .find(|character: char| !character.is_ascii_digit())
-        .unwrap_or(suffix.len());
-    let (channel, operation) = suffix.split_at(digits);
-    let Some(channel) = channel
-        .parse::<u32>()
-        .ok()
-        .filter(|channel| xml::has_overlay(&state.xml, *channel))
+    let Some((channel, operation)) =
+        overlay_function(suffix).filter(|(channel, _)| xml::has_overlay(&state.xml, *channel))
     else {
         return Outcome::Uncharacterised(format!("{name}, naming no overlay channel"));
     };
-    if !["", "In", "Out", "Off"].contains(&operation) {
-        return Outcome::Uncharacterised(name.to_owned());
-    }
     // A request acts on the channel as the queued changes will leave it.
     let current = state
         .pending
@@ -921,15 +1054,12 @@ fn volume_fade(
     let (level, milliseconds) = value.and_then(|value| value.split_once(',')).unzip();
     let Level::Whole(target) = Level::parse(level) else {
         return Err(Outcome::Uncharacterised(format!(
-            "{name} with a level other than a whole level from 0 to 100"
+            "{name} with a level other than a plain number from 0 to 100"
         )));
     };
-    let Some(duration) = milliseconds
-        .and_then(|milliseconds| milliseconds.parse().ok())
-        .map(Duration::from_millis)
-    else {
+    let Some(duration) = milliseconds.and_then(number).map(Duration::from_millis) else {
         return Err(Outcome::Uncharacterised(format!(
-            "{name} with a duration that is not whole"
+            "{name} with a duration other than a plain number"
         )));
     };
     if duration.is_zero() {
@@ -1021,7 +1151,8 @@ mod tests {
 
     use super::*;
     use crate::sim::{
-        EffectKind, OperatorAction, StartedTransitionTallies, command::Command, observation::Push,
+        BASELINE_XML, EffectKind, OperatorAction, StartedTransitionTallies, command::Command,
+        observation::Push,
     };
 
     /// Two NDI inputs with audio: Program 1, Preview 2.
@@ -1046,20 +1177,77 @@ mod tests {
     }
 
     #[test]
-    fn parameters_decode_plus_as_space_and_keep_the_last_repeat() {
-        let request = Request::parse(Function {
-            name: "SetText",
-            query: "Input=1&Value=a+b%2B&Value=c+d",
-        });
+    fn parameters_decode_plus_as_space_and_parse_only_in_the_captured_shape() {
+        const SET_TEXT: [&str; 3] = ["Input", "SelectedName", "Value"];
+        let parse = |name, query, keys: &[&str]| Request::parse(Function { name, query }, keys);
+        let Ok(request) = parse("SetText", "Input=1&Value=a+b%2B", &SET_TEXT) else {
+            panic!("a captured shape parses");
+        };
         assert_eq!(request.name, "SetText");
         assert_eq!(request.get("Input"), Some("1"));
-        assert_eq!(request.get("Value"), Some("c d"));
-        let bare = Request::parse(Function {
-            name: "Cut",
-            query: "",
-        });
+        assert_eq!(request.get("Value"), Some("a b+"));
+        let Ok(bare) = parse("Cut", "", &["Input"]) else {
+            panic!("a bare function parses");
+        };
         assert_eq!(bare.name, "Cut");
         assert!(bare.parameters.is_empty());
+
+        let malformed = "SetText with a query part that is not Key=Value";
+        let other = "SetText with parameters other than Input, SelectedName and Value";
+        let repeated = "SetText with a repeated parameter";
+        for (query, record) in [
+            ("Input", malformed),
+            ("Input%3D1", malformed),
+            ("=1", malformed),
+            ("Input=1&", malformed),
+            ("&Input=1", malformed),
+            ("Input=1&&Value=a", malformed),
+            ("input=1", other),
+            (" Input=1", other),
+            ("In%70ut=1", other),
+            ("Input=1&Mix=0", other),
+            ("Input=1&Value=a&Value=b", repeated),
+            ("Value=a&Input=1&Value=a", repeated),
+            // A malformed part is described before another key, and another
+            // key before a repeat, wherever each comes in the query.
+            ("Mix=1&Input", malformed),
+            ("Input=1&Input=2&Mix=1", other),
+        ] {
+            match parse("SetText", query, &SET_TEXT) {
+                Err(Outcome::Uncharacterised(recorded)) => assert_eq!(recorded, record, "{query}"),
+                _ => panic!("{query:?} is not uncharacterised"),
+            }
+        }
+        let described: [(&str, &[&str], &str); 3] = [
+            ("FadeToBlack", &[], "FadeToBlack with parameters"),
+            ("Cut", &["Input"], "Cut with parameters other than Input"),
+            (
+                "Fade",
+                &["Input", "Duration"],
+                "Fade with parameters other than Input and Duration",
+            ),
+        ];
+        for (name, keys, record) in described {
+            match parse(name, "Mix=1", keys) {
+                Err(Outcome::Uncharacterised(recorded)) => assert_eq!(recorded, record),
+                _ => panic!("{name} with Mix is not uncharacterised"),
+            }
+        }
+    }
+
+    #[test]
+    fn numbers_are_plain_digits_without_a_sign_or_a_leading_zero() {
+        assert_eq!(number::<u32>("0"), Some(0));
+        assert_eq!(number::<u32>("7"), Some(7));
+        assert_eq!(number::<u64>("2000"), Some(2000));
+        for text in [
+            "", "00", "02", "0002", "+2", "-2", " 2", "2 ", "2.0", "1e3", "\u{662}", "x",
+        ] {
+            assert_eq!(number::<u64>(text), None, "{text:?}");
+        }
+        // Too large for the type.
+        assert_eq!(number::<u8>("256"), None);
+        assert_eq!(number::<u64>("18446744073709551616"), None);
     }
 
     #[test]
@@ -1085,7 +1273,13 @@ mod tests {
     fn levels_are_whole_decimal_or_uncharacterised() {
         assert!(matches!(Level::parse(Some("50")), Level::Whole(50.0)));
         assert!(matches!(Level::parse(Some("0")), Level::Whole(0.0)));
-        assert!(matches!(Level::parse(Some("100.00000000")), Level::Decimal));
+        // The captured rejection, and decimals like it.
+        for value in ["100.00000000", "50.5", "0.5"] {
+            assert!(
+                matches!(Level::parse(Some(value)), Level::Decimal),
+                "{value}"
+            );
+        }
         for value in [
             None,
             Some(""),
@@ -1093,6 +1287,13 @@ mod tests {
             Some("-1"),
             Some("5e1"),
             Some(".5"),
+            // Spellings no capture used, whole or as a decimal's whole part.
+            Some("050"),
+            Some("+50"),
+            Some("00"),
+            Some("050.5"),
+            Some("+50.5"),
+            Some("50."),
         ] {
             assert!(matches!(Level::parse(value), Level::Other), "{value:?}");
         }
@@ -1216,16 +1417,168 @@ mod tests {
                 "PreviewInput with a Mix other than 0 or 99",
                 "PreviewInput without Input",
                 "SetText of a field the input lacks",
-                "SetVolume with a Value other than a whole level from 0 to 100",
+                "SetVolume with a Value other than a plain number from 0 to 100",
                 "SetVolumeFade over no time",
                 "SetVolumeFade too slow to move the fader",
                 "Solo of an input without audio",
                 "SoloAllOff unless exactly one input is soloed",
                 "Stinger2 without Input",
                 "Transition3 without a button duration",
-                "Wipe with a Duration that is not whole",
+                "Wipe with a Duration other than a plain number",
             ]
         );
+    }
+
+    /// Requests no capture sent, each with the record it makes on the
+    /// baseline document, Program 1 and Preview 4: with a parameter no
+    /// capture of the function used, with a query part that is not
+    /// `Key=Value`, or with a number spelt as no capture spells one. A
+    /// lenient reading performed most of them, as if the parameter were
+    /// absent or the number plain.
+    const UNCAPTURED_SHAPES: [(&str, &str); 33] = [
+        // Parameters no capture used.
+        (
+            "FUNCTION CutDirect Input=3&Mix=1",
+            "CutDirect with parameters other than Input",
+        ),
+        (
+            "FUNCTION Fade Input=3&Duration=100&Mix=1",
+            "Fade with parameters other than Input and Duration",
+        ),
+        (
+            "FUNCTION Merge Input=3&Mix=1",
+            "Merge with parameters other than Input and Duration",
+        ),
+        (
+            "FUNCTION Stinger1 Input=3&Mix=1",
+            "Stinger1 with parameters other than Input",
+        ),
+        (
+            "FUNCTION Transition1 Mix=1",
+            "Transition1 with parameters other than Input and Duration",
+        ),
+        (
+            "FUNCTION OverlayInput1In Input=5&Mix=1",
+            "OverlayInput1In with parameters other than Input",
+        ),
+        (
+            "FUNCTION PreviewInput Input=3&mix=1",
+            "PreviewInput with parameters other than Input and Mix",
+        ),
+        (
+            "FUNCTION PreviewInput Input=3&Mix=1&Mix=0",
+            "PreviewInput with a repeated parameter",
+        ),
+        (
+            "FUNCTION PreviewInput Input=3&Mix=0&Mix=1",
+            "PreviewInput with a repeated parameter",
+        ),
+        (
+            "FUNCTION PreviewInput Input=3&Mix=1",
+            "PreviewInput with a Mix other than 0 or 99",
+        ),
+        ("FUNCTION Cut Mix=1", "Cut with parameters other than Input"),
+        // Parts the parser dropped or did not match.
+        (
+            "FUNCTION Fade input=3&duration=100",
+            "Fade with parameters other than Input and Duration",
+        ),
+        (
+            "FUNCTION Fade  Input=3&Duration=100",
+            "Fade with parameters other than Input and Duration",
+        ),
+        (
+            "FUNCTION Fade Input",
+            "Fade with a query part that is not Key=Value",
+        ),
+        (
+            "FUNCTION Fade Input%3D3",
+            "Fade with a query part that is not Key=Value",
+        ),
+        (
+            "FUNCTION Cut junk",
+            "Cut with a query part that is not Key=Value",
+        ),
+        (
+            "FUNCTION Cut Input",
+            "Cut with a query part that is not Key=Value",
+        ),
+        // Number spellings and channels.
+        ("FUNCTION Transition02", "Transition02"),
+        ("FUNCTION Transition+2", "Transition+2"),
+        ("FUNCTION Transition0002", "Transition0002"),
+        ("FUNCTION Stinger01 Input=3", "Stinger01"),
+        ("FUNCTION Stinger+1 Input=3", "Stinger+1"),
+        ("FUNCTION OverlayInput01In Input=5", "OverlayInput01In"),
+        ("FUNCTION OverlayInput0001 Input=5", "OverlayInput0001"),
+        ("FUNCTION OverlayInput+1In Input=5", "OverlayInput+1In"),
+        (
+            "FUNCTION Fade Input=3&Duration=%2B500",
+            "Fade with a Duration other than a plain number",
+        ),
+        (
+            "FUNCTION Fade Input=3&Duration=0500",
+            "Fade with a Duration other than a plain number",
+        ),
+        (
+            "FUNCTION SetVolumeFade Input=1&Value=50,%2B200",
+            "SetVolumeFade with a duration other than a plain number",
+        ),
+        (
+            "FUNCTION SetVolumeFade Input=1&Value=50,0200",
+            "SetVolumeFade with a duration other than a plain number",
+        ),
+        (
+            "FUNCTION SetVolume Input=1&Value=050",
+            "SetVolume with a Value other than a plain number from 0 to 100",
+        ),
+        (
+            "FUNCTION SetVolume Input=1&Value=%2B50",
+            "SetVolume with a Value other than a plain number from 0 to 100",
+        ),
+        ("FUNCTION OverlayInput9In Input=5", "OverlayInput9In"),
+        ("FUNCTION OverlayInput16 Input=5", "OverlayInput16"),
+    ];
+
+    #[test]
+    fn parameters_and_spellings_no_capture_used_change_nothing() {
+        let further = [
+            (
+                "FUNCTION OverlayInput1Out Input=5",
+                "OverlayInput1Out with parameters",
+            ),
+            ("FUNCTION FadeToBlack Mix=1", "FadeToBlack with parameters"),
+            (
+                "FUNCTION SetText Input=1&SelectedName=Headline.Text&Value=x&Mix=1",
+                "SetText with parameters other than Input, SelectedName and Value",
+            ),
+            (
+                "FUNCTION Fade Input=3&Input=4",
+                "Fade with a repeated parameter",
+            ),
+            (
+                "FUNCTION Fade Input=3&",
+                "Fade with a query part that is not Key=Value",
+            ),
+            ("FUNCTION Transition5", "Transition5"),
+            ("FUNCTION Stinger5 Input=3", "Stinger5"),
+            ("FUNCTION OverlayInput0In Input=5", "OverlayInput0In"),
+            // A function no capture sent is recorded by name, whatever its
+            // query.
+            ("FUNCTION PTZMoveUp junk", "PTZMoveUp"),
+            ("FUNCTION OverlayInput9In Input=5&Mix=1", "OverlayInput9In"),
+        ];
+        for (command, record) in UNCAPTURED_SHAPES.into_iter().chain(further) {
+            let mut state = State::new(BASELINE_XML.to_owned());
+            let mut receiver = state.signals.pushes.subscribe();
+            assert_eq!(prepared(&mut state, command), COMPLETED, "{command}");
+            state.step_to(Duration::from_secs(10));
+            assert_eq!(state.xml, BASELINE_XML, "{command}");
+            assert!(state.applied.is_empty(), "{command}");
+            assert!(sent(&mut receiver).is_empty(), "{command}");
+            let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+            assert_eq!(recorded, [record], "{command}");
+        }
     }
 
     #[test]
@@ -1455,6 +1808,43 @@ mod tests {
             let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
             assert_eq!(recorded, [record], "{command}");
         }
+    }
+
+    #[test]
+    fn the_captured_shapes_beside_them_are_performed() {
+        // `slot-ignores-parameters` in `drive-20261123-corrected`: button 2,
+        // a 1000 ms Merge, takes Preview whatever the request names.
+        for (command, input, duration) in [
+            ("FUNCTION Transition2 Input=3&Duration=2000", 4, 1000),
+            // `fade` in `drive-20261123-corrected`.
+            ("FUNCTION Fade Input=3&Duration=2000", 3, 2000),
+            // `stinger-unconfigured` in `drive-20261123-corrected`.
+            ("FUNCTION Stinger1 Input=3", 3, 500),
+        ] {
+            let mut state = State::new(BASELINE_XML.to_owned());
+            assert_eq!(prepared(&mut state, command), COMPLETED, "{command}");
+            state.step_to(Duration::from_millis(duration - 1));
+            assert_eq!(xml::program(&state.xml), Some(1), "{command}");
+            state.step_to(Duration::from_millis(duration));
+            assert_eq!(xml::program(&state.xml), Some(input), "{command}");
+            assert!(state.uncharacterised_requests.is_empty(), "{command}");
+        }
+
+        // `main-mix` in `edges-20261123`.
+        let mut state = State::new(BASELINE_XML.to_owned());
+        let command = "FUNCTION PreviewInput Input=3&Mix=0";
+        assert_eq!(prepared(&mut state, command), COMPLETED);
+        state.step_to(Duration::from_secs(1));
+        assert_eq!(xml::preview(&state.xml), Some(3));
+        // `overlay-in` in `events-20261123`, and the last channel the
+        // `OverlayInput` functions name.
+        for (channel, at) in [(1, 2), (8, 3)] {
+            let command = format!("FUNCTION OverlayInput{channel}In Input=5");
+            assert_eq!(prepared(&mut state, &command), COMPLETED);
+            state.step_to(Duration::from_secs(at));
+            assert_eq!(xml::overlay(&state.xml, channel), Some(5), "{command}");
+        }
+        assert!(state.uncharacterised_requests.is_empty());
     }
 
     /// The pushes `receiver` has been sent, in order.
