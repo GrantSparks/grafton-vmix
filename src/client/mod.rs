@@ -1,7 +1,7 @@
 //! A connection to a vMix TCP API, kept by a [`Client`].
 //!
 //! A [`Client`] has at most one connection at a time. A background task
-//! owns the socket: it writes one command at a time, reads its reply, and
+//! owns the socket: it runs one command at a time, reads its reply, and
 //! reads the socket continuously so pushed `TALLY OK` and `ACTS OK` lines
 //! and a closed connection are noticed at once. Pushes and connection
 //! changes arrive on [`Events`], and [`Client::pushes`] counts the pushes.
@@ -30,6 +30,14 @@
 //! [`Client::unsubscribe`], through `connect`, reconnects and `disconnect`,
 //! and every new connection sends the remembered subscriptions before any
 //! other command. Subscribing while disconnected only remembers.
+//!
+//! Every pushed line is delivered as an event. While a connection is
+//! subscribed to tally, the reply to [`Client::tally`] has the shape of a
+//! push, and so, while it is subscribed to activators, does the reply to
+//! [`Client::activator`]. Such a query is written together with `VERSION`,
+//! whose reply no push imitates, and every line of its reply's shape read
+//! before that reply is delivered as an event, the reply included. The
+//! query is answered with the last of them, or with vMix's refusal.
 //!
 //! # Example
 //!
@@ -1033,16 +1041,18 @@ impl Client {
     /// its [`Event::Tally`] or [`Event::Activator`], so a caller that has
     /// received the event reads a count that includes it, and a caller
     /// answered by a command reads a count that includes every push read
-    /// before the command's reply.
+    /// before the command was answered.
     ///
-    /// The pushes counted are exactly those delivered as events. The
-    /// `TALLY OK` that follows `SUBSCRIBE TALLY` is one: it carries the
-    /// current tally. Not counted are the reply to [`Client::tally`] or
-    /// [`Client::activator`], a malformed push, which ends the connection,
-    /// and a push read on a connection the client has already ended. As
-    /// those methods say, a push that arrives while one of them waits for
-    /// its reply can be taken for the reply; the reply then arrives as a
-    /// push, and is counted in its place.
+    /// The pushes counted are exactly those delivered as events, whatever
+    /// their timing. The `TALLY OK` that follows `SUBSCRIBE TALLY` is one:
+    /// it carries the current tally. On a connection that has sent
+    /// `SUBSCRIBE TALLY`, until vMix acknowledges its `UNSUBSCRIBE TALLY`,
+    /// the reply to [`Client::tally`] is delivered and counted like a push,
+    /// because it cannot be told apart from one; so, on a connection that has
+    /// sent `SUBSCRIBE ACTS`, is the reply to [`Client::activator`]. On any
+    /// other connection those replies are neither delivered nor counted. Nor
+    /// are a malformed push, which ends the connection, and a push read on a
+    /// connection the client has already ended.
     ///
     /// ```no_run
     /// # async fn example(client: grafton_vmix::Client) -> Result<(), grafton_vmix::Error> {
@@ -1262,13 +1272,19 @@ impl Client {
 
     /// The current tally.
     ///
-    /// While subscribed to tally, a pushed tally has the same shape as this
-    /// reply and may be taken for it. [`State::tally`] gives a tally from
-    /// one consistent document.
+    /// On a connection subscribed to tally, the reply cannot be told apart
+    /// from a pushed tally, so `VERSION` is written with the query as a
+    /// fence, and every tally line read before the fence's reply, the reply
+    /// included, is delivered as an [`Event::Tally`]. The last of them is
+    /// returned: the reply, or a tally vMix pushed after it, so never a
+    /// tally older than the reply. [`State::tally`] gives a tally from one
+    /// consistent document.
     ///
     /// # Errors
     ///
-    /// Fails on a connection error, an `ER` reply or invalid digits.
+    /// Fails on a connection error, an `ER` reply or invalid digits. On a
+    /// connection subscribed to tally, a tally line with invalid digits ends
+    /// the connection, as any malformed push does.
     pub async fn tally(&self) -> Result<Tally, Error> {
         let digits = self.shared().query(Command::Tally).await?;
         Ok(Tally::parse(&digits)?)
@@ -1277,9 +1293,15 @@ impl Client {
     /// The current value of one activator, such as `Input` or
     /// `InputPreview`.
     ///
-    /// While subscribed to activators, a pushed change of this activator has
-    /// the same shape as this reply and may be taken for it. A change of
-    /// another activator is delivered as an event.
+    /// On a connection subscribed to activators, the reply cannot be told
+    /// apart from a pushed change of this activator, so `VERSION` is written
+    /// with the query as a fence, and every activator line read before the
+    /// fence's reply, the reply included, is delivered as an
+    /// [`Event::Activator`]. The last of them that names this activator is
+    /// returned: the reply, or a change vMix pushed after it, which can be a
+    /// deactivation whose matching activation comes later. Either way it is
+    /// also the last event of this activator delivered before the call
+    /// returns, so the value and the events agree.
     ///
     /// # Errors
     ///

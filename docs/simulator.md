@@ -46,6 +46,7 @@ name and keep the old one.
 | `volume-fades-20261206` | `--drive-volume-fades` | 12 `SetVolumeFade`s of Input 1 with ACTS subscribed and `TALLY` polled every 5 ms: from 100 to 50 over 50 ms to 2000 ms, from 50 to 100, to 0, and to the current level |
 | `contracts-switching-20261206` | `--drive-contracts-config`, switching | Five named transitions to a percent-escaped GUID with omitted `Duration`, and `Cut Input=24` with Input 23 on Preview. Each scenario starts on Program 22 and restores both buses. |
 | `contracts-ptz-20261206` | `--drive-contracts-config`, PTZ | Recall of Virtual Input 16 by percent-escaped GUID, independent pan/tilt/zoom readings and a verified return to the original pose. Captured before `--ptz-helper` existed: its configuration's `ptz` object and its `ptzProtocolVersion` describe the camera service that took the readings. |
+| `fenced-queries-20261207` | `--drive-fenced-queries` | Subscribed: `TALLY` and `ACTS Input` each written with a `VERSION` fence, unraced, behind a `CutDirect` in the same write and just after a `CutDirect` on a second connection, and a refused `ACTS Overlay1`. Each query's reply preceded the fence's, and every cut's pushes followed it |
 
 `readonly-20261123/state-01.xml` is the simulator's `BASELINE_XML`. The
 title fixture is the synthetic GT title
@@ -74,10 +75,43 @@ make capture VMIX_HOST=vmix.example VMIX_CAPTURE_OUTPUT=captures/events-new VMIX
 `VMIX_CAPTURE_OUTPUT` must not exist yet. `captures/` is ignored by Git:
 review a capture there before copying it into the corpus. The vMix traffic
 itself is recorded as sent, so check the preset paths and input titles in
-the XML before a capture goes public. `make capture`
-takes exactly one switching mode, and `make capture-contracts` runs the
-contract mode below; run the script directly for the project, fixture and
-connection modes.
+the XML before a capture goes public. `make capture` takes exactly one of the
+switching modes the Makefile lists in `DRIVE_MODES`: `--drive`,
+`--drive-events`, `--drive-catalog`, `--drive-cut-interrupt`,
+`--drive-output-edges`, `--edge-queries`, `--drive-gaps`,
+`--drive-volume-fades` and `--drive-fenced-queries`. `make capture-contracts`
+runs the contract mode below; run the script directly for the project,
+fixture and connection modes.
+
+### Fenced query captures
+
+`--drive-fenced-queries` captures what the client relies on to answer
+`TALLY` and `ACTS` on a connection subscribed to their pushes, where a push
+has the shape of the reply. One connection subscribes to `TALLY` and `ACTS`.
+Each exchange writes a query and a `VERSION` fence in one write, reads
+through the fence's reply, and then reads for half a second more. The cases:
+
+- `TALLY` + `VERSION`, and `ACTS Input` + `VERSION`, with nothing changing;
+- each of them behind `FUNCTION CutDirect` in the same write, so that the
+  cut's pushes race the query on its own connection;
+- each of them written just after a second, unsubscribed connection writes
+  the `CutDirect`, so that the pushes of a cut made elsewhere race it;
+- `ACTS Overlay1` + `VERSION` with overlay 1 empty, which vMix refuses.
+
+A cut case makes two exchanges, cutting to Input 4 and then to Input 5, and
+runs again cutting to 5 and then to 4. Each case starts by reading for half a
+second, keeping any line as `beforeCase`, and is restored and verified before
+the next.
+
+On the subscribed connection the transcript records every `TALLY OK` and
+`ACTS OK` line as an event, the query's own answer included, since nothing
+tells the two apart, and every other line as a reply. Each exchange in the
+manifest lists its `commands`, the racing cut if any, the `lines` read
+through the fence with their kinds, the `answers` among them (lines of the
+reply's shape, naming the activator asked for, or a refusal) with the last as
+`answer`, the lines read after the fence as `afterFence`, and the transcript
+rows it spans: `transcriptStart`, `fenceEnd` just after the fence's reply,
+and `transcriptEnd`. The racing connection's reply is read after the fence.
 
 ### Contract captures
 
@@ -149,7 +183,9 @@ production use, whatever its state.
   audio; it drives bus A only when the preset has one.
   `--drive-volume-fades` needs audio on Input 1 at fader level 100, and
   every input and bus gain at a whole fader level, so that it can restore
-  them exactly. `--drive-catalog` refuses Blank inputs.
+  them exactly. `--drive-fenced-queries` needs Inputs 4 and 5, both on
+  neither Program nor Preview, and empty overlays. `--drive-catalog` refuses
+  Blank inputs.
   `--drive-output-edges` requires Colour inputs only, different inputs on
   Program and Preview, empty overlays and Fade to Black off.
   `--drive-fixture-config` requires the preset and inputs its configuration
@@ -206,6 +242,14 @@ In `fade-without-duration` from `gaps-20261206`, vMix sent two TALLY pushes
 after replying to the next XML query. Both showed Input 3 fading in. The replay
 selects that Fade behavior, holds the two pushes until the recorded point,
 and compares both payloads exactly.
+
+`fenced-queries-20261207` is replayed case by case, each on a simulator
+started from the baseline and subscribed as the capture was, with each
+exchange's commands written at once. The lines read through each fence's
+reply, the racing cut's reply and the document after the case are compared
+exactly, and the pushes read after the fence in order. vMix sent a cut's
+first push 7.2 to 27.1 ms after acknowledging the cut, so the replay
+advances the clock to the capture's next command before reading them.
 
 `volume-fades-20261206` is not replayed exactly, because vMix's publish
 timer jitters: its fades, and the simulator's runs of the same fades, are
