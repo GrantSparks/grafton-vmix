@@ -466,13 +466,7 @@ fn plan(state: &mut State, function: Function<'_>) -> Outcome {
             ))
         }),
         "RemoveInput" => input.required(name).and_then(|input| {
-            // Removing an input renumbers those after it.
-            if state.fading_from(input) {
-                return Err(Outcome::Uncharacterised(format!(
-                    "{name} of a fading input or one before it"
-                )));
-            }
-            // Only the captured removal of an input on a bus is modelled.
+            // Only a removal the captures cover is modelled.
             if let Some(gap) = state.removal_gap(input) {
                 return Err(Outcome::Uncharacterised(format!("{name} of {gap}")));
             }
@@ -2868,10 +2862,10 @@ mod tests {
         assert_eq!(
             recorded,
             [
-                "RemoveInput of a fading input or one before it",
+                "RemoveInput of a fading input or one whose removal renumbers it",
                 "SetVolume of an input during a SetVolumeFade",
                 "SetVolumeFade of an input during a SetVolumeFade",
-                "an operator's removal of a fading input or one before it",
+                "an operator's removal of a fading input or one whose removal renumbers it",
                 "an operator's volume change during a SetVolumeFade",
             ]
         );

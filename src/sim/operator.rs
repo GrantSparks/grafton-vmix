@@ -149,18 +149,14 @@ impl State {
             self.uncharacterised(request);
             return;
         }
-        // No capture shows a fader moved, or an input removed, while a
-        // `SetVolumeFade` runs on it or, removed, renumbers it.
         match action {
+            // No capture shows a fader moved while a `SetVolumeFade` runs on
+            // it.
             OperatorAction::Volume { input, .. } if self.fading(input) => {
                 self.uncharacterised("an operator's volume change during a SetVolumeFade");
                 return;
             }
-            OperatorAction::Remove(input) if self.fading_from(input) => {
-                self.uncharacterised("an operator's removal of a fading input or one before it");
-                return;
-            }
-            // Only the captured removal of an input on a bus is modelled.
+            // Only a removal the captures cover is modelled.
             OperatorAction::Remove(input) => {
                 if let Some(gap) = self.removal_gap(input) {
                     self.uncharacterised(format!("an operator's removal of {gap}"));

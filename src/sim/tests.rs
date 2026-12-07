@@ -2044,6 +2044,10 @@ async fn title(sim: &SimServer, number: u32) -> String {
     xml::input_attr(&sim.xml().await, number, "title").expect("input title")
 }
 
+async fn volume(sim: &SimServer, number: u32) -> String {
+    xml::input_attr(&sim.xml().await, number, "volume").expect("input volume")
+}
+
 async fn preview(sim: &SimServer) -> Option<u32> {
     xml::preview(&sim.xml().await)
 }
@@ -2279,6 +2283,86 @@ async fn a_removal_renumbers_an_earlier_input_of_a_document_not_numbered_in_orde
     assert_eq!(title(&sim, 2).await, "Camera 3");
     assert_eq!(title(&sim, 3).await, "Camera 7");
     assert_eq!(sim.uncharacterised().await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_removal_that_removes_or_renumbers_a_fading_input_is_uncharacterised() {
+    // A hand-written document numbers its inputs 1, 3, 5 and 7, and a
+    // removal numbers the three it leaves 1, 2 and 3. Program and Preview
+    // are on input 1, and the fader of input 3 fades to silence over 2 s.
+    let inputs: String = [1, 3, 5, 7]
+        .iter()
+        .map(|number| ndi(*number, &format!("Camera {number}")))
+        .collect();
+    let xml = three_inputs(&inputs).replace("<preview>2</preview>", "<preview>1</preview>");
+    let sim = manual(&xml).await;
+    let mut stream = connect(&sim).await;
+    let fade = "FUNCTION SetVolumeFade Input=3&Value=0%2C2000";
+    assert_eq!(request(&mut stream, fade).await, OK);
+    sim.advance(ms(300)).await;
+    let fading = sim.xml().await;
+    // Removing input 3 removes the fading input, and removing input 5 or
+    // 7, both after it, would number it 2.
+    for input in [3, 5, 7] {
+        let command = format!("FUNCTION RemoveInput Input={input}");
+        assert_eq!(request(&mut stream, &command).await, OK, "{command}");
+        sim.operate(OperatorAction::Remove(input)).await;
+        assert_eq!(sim.xml().await, fading, "input {input}");
+    }
+    assert_eq!(
+        sim.uncharacterised().await,
+        [
+            "RemoveInput of a fading input or one whose removal renumbers it",
+            "an operator's removal of a fading input or one whose removal renumbers it"
+        ]
+    );
+
+    // The fade runs on to its target, and then the input after it goes.
+    sim.advance(ms(2000)).await;
+    assert_eq!(volume(&sim, 3).await, "0");
+    acknowledged(&sim, &mut stream, &["FUNCTION RemoveInput Input=5"]).await;
+    assert_eq!(xml::inputs(&sim.xml().await).len(), 3);
+    assert_eq!(title(&sim, 2).await, "Camera 3");
+    assert_eq!(volume(&sim, 2).await, "0");
+    assert_eq!(title(&sim, 3).await, "Camera 7");
+    assert_eq!(sim.uncharacterised().await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_fade_begun_before_a_removal_takes_effect_stops_the_removal() {
+    // Inputs 1 to 4, Program and Preview on input 1.
+    let inputs: String = (1..=4)
+        .map(|number| ndi(number, &format!("Camera {number}")))
+        .collect();
+    let xml = three_inputs(&inputs).replace("<preview>2</preview>", "<preview>1</preview>");
+    let sim = manual(&xml).await;
+    let mut stream = connect(&sim).await;
+    // The removal of input 2 is acknowledged while no fade runs and takes
+    // effect 1 ms later. The fade of input 3, which the removal would
+    // number 2, begins in between.
+    let removal = "FUNCTION RemoveInput Input=2";
+    assert_eq!(request(&mut stream, removal).await, OK);
+    let fade = "FUNCTION SetVolumeFade Input=3&Value=0%2C2000";
+    assert_eq!(request(&mut stream, fade).await, OK);
+    assert!(sim.uncharacterised().await.is_empty());
+    sim.advance(ms(300)).await;
+    assert_eq!(xml::inputs(&sim.xml().await).len(), 4);
+    assert_eq!(
+        sim.uncharacterised().await,
+        ["RemoveInput of a fading input or one whose removal renumbers it"]
+    );
+
+    // The removal of an input after the fading one leaves it its number.
+    acknowledged(&sim, &mut stream, &["FUNCTION RemoveInput Input=4"]).await;
+    assert_eq!(xml::inputs(&sim.xml().await).len(), 3);
+    // The fade lands on its target, and input 2 is then removed.
+    sim.advance(ms(2000)).await;
+    assert_eq!(volume(&sim, 3).await, "0");
+    acknowledged(&sim, &mut stream, &[removal]).await;
+    assert_eq!(xml::inputs(&sim.xml().await).len(), 2);
+    assert_eq!(title(&sim, 2).await, "Camera 3");
+    assert_eq!(volume(&sim, 2).await, "0");
+    assert_eq!(sim.uncharacterised().await.len(), 1);
 }
 
 #[tokio::test]

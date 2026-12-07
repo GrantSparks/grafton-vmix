@@ -154,7 +154,7 @@
 //! | `StopStreaming` with streaming off | nothing | | `streaming-stop-idle` in the `outputs-*` captures |
 //! | `AddInput Value=Colour\|<colour>` | adds a Colour input, replacing the first Blank input or after the last; a Blank input an output shows is not replaced (see Uncharacterised requests) | 160 ms; in real time the reply waits 160 ms too | `catalog-20261123`, `disposable-catalog-20261123` |
 //! | `SetInputName Input=<i>&Value=<title>` | retitles `<i>` | 1 ms | `catalog-20261123` |
-//! | `RemoveInput Input=<i>` | removes `<i>`, renumbering later inputs; Program, Preview, the overlay channels and every other held input number follow their inputs; Blank inputs keep two listed; an input on a bus is removed only as `disposable-catalog-20261123` shows, and no removal takes away or renumbers an input an output shows (see Uncharacterised requests) | 1 ms | `catalog-20261123`, `disposable-catalog-20261123` |
+//! | `RemoveInput Input=<i>` | removes `<i>`, renumbering later inputs; Program, Preview, the overlay channels and every other held input number follow their inputs; Blank inputs keep two listed; an input on a bus is removed only as `disposable-catalog-20261123` shows, and no removal takes away or renumbers an input an output shows or a `SetVolumeFade` is moving (see Uncharacterised requests) | 1 ms | `catalog-20261123`, `disposable-catalog-20261123` |
 //! | `SetText Input=<i>&SelectedName=<field>&Value=<text>` | sets a text field the input has | none | the `media-*` captures |
 //! | `SavePreset Value=<path>`, `OpenPreset Value=<path>` | saves the document; reopens a saved project | 1 ms | `project-20261123`, `project-colour-20261123`, the `media-*` captures |
 //! | `SetOutput2`, `SetOutput3`, `SetOutput4`, `SetOutputExternal2`, `SetOutputFullscreen`, `SetOutputFullscreen2` with `Value=<source>` | the output's row in `<outputs>` shows the source and nothing of the one before it: `Output`, `Preview`, `MultiView` or `Replay`; `Input`, with `Input=<i>` naming an input that is not Virtual, the row carrying `inputNumber="<i's number>"`; `Mix`, with `Mix=<0-2>`, the row carrying `mix`. `Value` names its source in either ASCII case, and any other `Value`, an empty one included, shows `Preview`. `SetOutput2` to `SetOutput4` set the rows of type `output` numbered 2 to 4, `SetOutputExternal2` the row `SetOutput2` sets, and the fullscreen functions the rows of type `fullscreen` numbered 1 and 2. No push | none | `output-sources-20261207`: Preview and an input, an NDI camera, for each function, every other source for `SetOutput2` |
@@ -250,9 +250,11 @@
 //!   a busy channel (`In`), or toggling a channel showing another input;
 //! - levels other than a plain number from 0 to 100;
 //! - `SetVolume`, `SetVolumeFade` or an operator's volume change for an
-//!   input a `SetVolumeFade` is moving, removing that input or one before
-//!   it, and `SetVolumeFade` over no time, of an input without audio, or
-//!   too slow ever to move a single-precision fader;
+//!   input a `SetVolumeFade` is moving, a removal that would remove that
+//!   input or give it another number, whether the fade began before the
+//!   removal was asked for or before it took effect, and `SetVolumeFade`
+//!   over no time, of an input without audio, or too slow ever to move a
+//!   single-precision fader;
 //! - `RemoveInput`, or an operator's removal, of an input on Program,
 //!   Preview or an overlay channel, other than the one removal captured: in
 //!   `disposable-catalog-20261123` the Program input, number 1 of two, with

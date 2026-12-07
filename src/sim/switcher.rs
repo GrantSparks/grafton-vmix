@@ -1118,7 +1118,9 @@ impl State {
     /// removal changes nothing and is recorded as uncharacterised. `None`
     /// when it is.
     ///
-    /// Only one removal of an input on a bus is captured: in
+    /// No capture removes an input while a `SetVolumeFade` moves a fader, so
+    /// none shows what the fade does once its input is removed or takes
+    /// another number. Only one removal of an input on a bus is captured: in
     /// `disposable-catalog-20261123` the Program input, number 1 of two
     /// inputs, with the other on Preview and no overlay showing it, was
     /// removed and Preview followed its input from 2 to 1 while Program
@@ -1132,6 +1134,18 @@ impl State {
     /// an earlier one too in a document that does not number its inputs 1,
     /// 2, 3 in order.
     pub(super) fn removal_gap(&self, number: u32) -> Option<&'static str> {
+        // Whether the removal would remove an input or give it another
+        // number. A removal the document cannot record names no numbers: it
+        // gives no gap here and fails where it applies.
+        let numbers = xml::renumbering(&self.xml, number);
+        let moves = |input: &u32| {
+            numbers
+                .as_ref()
+                .is_some_and(|numbers| numbers.get(input) != Some(input))
+        };
+        if self.volume_fades.keys().any(moves) {
+            return Some("a fading input or one whose removal renumbers it");
+        }
         let buses = Buses::of(&self.xml);
         let on_bus = self.bus_inputs().contains(&number);
         let captured = buses.program == Some(1)
@@ -1142,14 +1156,7 @@ impl State {
         if on_bus && !captured {
             return Some("an input on Program, Preview or an overlay");
         }
-        // A removal the document cannot record names no numbers: it gives no
-        // gap here and fails where it applies.
-        let moves_shown = xml::renumbering(&self.xml, number).is_some_and(|numbers| {
-            xml::output_inputs(&self.xml)
-                .iter()
-                .any(|input| numbers.get(input) != Some(input))
-        });
-        if moves_shown {
+        if xml::output_inputs(&self.xml).iter().any(moves) {
             return Some("an input an output shows or one whose removal renumbers it");
         }
         let named = self.transitioning == Some(number)
