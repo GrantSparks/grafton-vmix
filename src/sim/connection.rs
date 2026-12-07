@@ -280,7 +280,12 @@ impl Connection {
         self.drain(pushes).await?;
         let mut state = self.inner.synchronized().await;
         let reply = self.perform(&mut state, command, sequence);
-        let drop_reply = mem::take(&mut state.faults.of_mut(self.id).drop_next_function_reply);
+        let faults = state.faults.of_mut(self.id);
+        let mut drop_reply = mem::take(&mut faults.drop_next_function_reply);
+        if faults.drop_function_reply_named.as_deref() == Some(functions::name(command)) {
+            faults.drop_function_reply_named = None;
+            drop_reply = true;
+        }
         if let Some(reply_hold) = state.function_reply_hold.take() {
             // Only the reply waits: effects due now apply without it.
             state.apply_due();

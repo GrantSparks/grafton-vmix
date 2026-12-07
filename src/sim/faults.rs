@@ -55,14 +55,16 @@ pub struct ConnectFaults {
 /// before each command. The one-shot faults,
 /// [`next_function_error`](Self::next_function_error),
 /// [`ignore_next_function`](Self::ignore_next_function),
-/// [`drop_next_function_reply`](Self::drop_next_function_reply) and
-/// [`raw_replies`](Self::raw_replies), are taken from the faults it uses
-/// when they are used.
+/// [`drop_next_function_reply`](Self::drop_next_function_reply),
+/// [`drop_function_reply_named`](Self::drop_function_reply_named) and
+/// [`raw_replies`](Self::raw_replies), are taken from the faults it uses when
+/// they are used.
 ///
 /// A raw reply stands in for its command, so a FUNCTION it replaces uses
 /// none of the FUNCTION faults. Of the others, `next_function_error` is
-/// checked before `ignore_next_function`, and `drop_next_function_reply`
-/// applies to whichever reply results.
+/// checked before `ignore_next_function`. Both reply-drop faults apply to
+/// whichever reply results, and both are consumed if they match the same
+/// FUNCTION.
 ///
 /// Delays run on the wall clock, even with
 /// [`ClockMode::Manual`](super::ClockMode::Manual): they hold back bytes on
@@ -88,6 +90,12 @@ pub struct Faults {
     /// effects apply at their usual times as if the reply had been sent.
     /// One-shot.
     pub drop_next_function_reply: bool,
+    /// Close the connection instead of replying to the next FUNCTION with
+    /// this name, with the same timing and recorded effects as
+    /// [`drop_next_function_reply`](Self::drop_next_function_reply).
+    /// The name is matched exactly, case included. One-shot: other commands
+    /// leave it armed.
+    pub drop_function_reply_named: Option<String>,
     /// Reply to every `TALLY` with `TALLY OK <value>`, written verbatim even
     /// when it is not tally digits, instead of the computed tally. The tally
     /// line after `SUBSCRIBE TALLY` and pushes are unaffected:

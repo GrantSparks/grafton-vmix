@@ -6,6 +6,10 @@ All notable changes to this crate are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `sim::Faults::drop_function_reply_named` drops the reply to a single matching FUNCTION after it runs. Unrelated commands leave the fault armed.
+
 ## [1.0.0] - 2026-12-06
 
 The first release.

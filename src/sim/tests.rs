@@ -884,6 +884,70 @@ async fn a_dropped_function_reply_closes_the_connection_after_the_function_runs(
 }
 
 #[tokio::test]
+async fn a_named_function_reply_drop_matches_once_after_other_requests() {
+    let sim = manual(XML).await;
+    sim.set_faults(Faults {
+        drop_function_reply_named: Some("CutDirect".into()),
+        ..Faults::default()
+    })
+    .await;
+    let mut stream = connect(&sim).await;
+    let id = newest(&sim).await;
+    assert_eq!(
+        request(&mut stream, "VERSION").await,
+        "VERSION OK 29.0.0.47\r\n"
+    );
+    assert_eq!(
+        request(&mut stream, "FUNCTION PreviewInput Input=1").await,
+        OK
+    );
+    assert_eq!(request(&mut stream, "FUNCTION cutdirect Input=2").await, OK);
+    assert_eq!(sim.uncharacterised().await, ["cutdirect"]);
+
+    send(&mut stream, "FUNCTION CutDirect Input=2").await;
+    assert!(line(&mut stream).await.is_empty(), "closed without a reply");
+    sim.wait_for_connection_closed(id).await.expect("closed");
+    assert_eq!(program(&sim).await, Some(1));
+    sim.advance(ms(20)).await;
+    let effects = sim.applied_effects().await;
+    assert_eq!(effects.len(), 2);
+    assert_eq!(effects[0].kind, EffectKind::Preview { input: 1 });
+    assert_eq!(effects[1].kind, EffectKind::Cut { input: 2 });
+    assert_eq!(effects[1].elapsed, ms(20));
+    assert_eq!(program(&sim).await, Some(2));
+
+    let mut next = connect(&sim).await;
+    assert_eq!(request(&mut next, "FUNCTION CutDirect Input=1").await, OK);
+}
+
+#[tokio::test]
+async fn a_named_function_reply_drop_can_be_confined_to_one_connection() {
+    let sim = manual(XML).await;
+    let mut armed = connect(&sim).await;
+    let id = newest(&sim).await;
+    let faults = Faults {
+        drop_function_reply_named: Some("PreviewInput".into()),
+        ..Faults::default()
+    };
+    assert!(sim.set_connection_faults(id, faults).await);
+    let mut other = connect(&sim).await;
+    assert_eq!(
+        request(&mut other, "FUNCTION PreviewInput Input=1").await,
+        OK
+    );
+
+    send(&mut armed, "FUNCTION PreviewInput Input=2").await;
+    assert!(line(&mut armed).await.is_empty(), "closed without a reply");
+    sim.wait_for_connection_closed(id).await.expect("closed");
+    assert_eq!(request(&mut other, "TALLY").await, "TALLY OK 12\r\n");
+    let mut next = connect(&sim).await;
+    assert_eq!(
+        request(&mut next, "FUNCTION PreviewInput Input=1").await,
+        OK
+    );
+}
+
+#[tokio::test]
 async fn an_ignored_function_is_acknowledged_and_changes_nothing() {
     let sim = manual(XML).await;
     let mut stream = connect(&sim).await;
