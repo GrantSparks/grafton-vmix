@@ -154,6 +154,13 @@ impl State {
                 self.uncharacterised("an operator's removal of a fading input or one before it");
                 return;
             }
+            // Only the captured removal of an input on a bus is modelled.
+            OperatorAction::Remove(input) => {
+                if let Some(gap) = self.removal_gap(input) {
+                    self.uncharacterised(format!("an operator's removal of {gap}"));
+                    return;
+                }
+            }
             _ => {}
         }
         let action = match action {

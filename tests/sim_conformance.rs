@@ -644,6 +644,86 @@ async fn captured_catalog_commands_and_xml_match() {
     assert_eq!(simulator.uncharacterised().await, Vec::<String>::new());
 }
 
+/// The documents of `disposable-catalog-20261123`, whose transcript a
+/// recovery run overwrote (`capture-gap.json`): its steps are driven and
+/// each document compared, not its pushes. Removing the Program input of two
+/// left Program on 1, and Preview followed its input from 2 to 1.
+#[tokio::test]
+async fn captured_disposable_catalog_documents_match() {
+    let directory = corpus_root().join("disposable-catalog-20261123");
+    let read = |name: &str| std::fs::read_to_string(directory.join(name)).expect(name);
+    let manifest: serde_json::Value =
+        serde_json::from_str(&read("manifest.json")).expect("catalog JSON");
+    let captured_key = manifest["createdKey"].as_str().expect("created key");
+    let baseline = read("baseline.xml");
+    let simulator = SimServer::builder()
+        .xml(&baseline)
+        .clock(ClockMode::Manual)
+        .start()
+        .await
+        .expect("catalog simulator");
+    let mut stream = connect(simulator.local_addr()).await.expect("stream");
+    for (request, snapshot, wait) in [
+        ("FUNCTION AddInput Value=Colour|%23FF0000", "added.xml", 200),
+        ("rename", "renamed.xml", 100),
+        ("remove", "restored.xml", 200),
+    ] {
+        let request = match request {
+            "rename" => format!(
+                "FUNCTION SetInputName Input={}&Value=Capture%20Colour",
+                input_key_for_title(&simulator.xml().await, "Colour").expect("new input key")
+            ),
+            "remove" => format!(
+                "FUNCTION RemoveInput Input={}",
+                input_key_for_title(&simulator.xml().await, "Capture Colour")
+                    .expect("renamed input key")
+            ),
+            request => request.to_owned(),
+        };
+        assert_eq!(
+            command(&mut stream, &request).await.expect("reply"),
+            b"FUNCTION OK Completed\r\n"
+        );
+        simulator.advance(Duration::from_millis(wait)).await;
+        let actual = simulator.xml().await;
+        let expected = read(snapshot);
+        let expected = if snapshot == "restored.xml" {
+            // The placeholder vMix created has a key of its own, which the
+            // simulator generates differently: the second input's.
+            let key_of_second = |xml: &str| {
+                xml.split("key=\"")
+                    .nth(2)
+                    .and_then(|rest| rest.split('"').next())
+                    .expect("second input key")
+                    .to_owned()
+            };
+            expected.replace(&key_of_second(&expected), &key_of_second(&actual))
+        } else {
+            let title = if snapshot == "added.xml" {
+                "Colour"
+            } else {
+                "Capture Colour"
+            };
+            let actual_key = input_key_for_title(&actual, title).expect("simulated created key");
+            expected.replace(captured_key, &actual_key)
+        };
+        for element in ["active", "preview"] {
+            assert_eq!(
+                xml_element(&actual, element),
+                xml_element(&expected, element),
+                "{snapshot} {element}"
+            );
+        }
+        assert_eq!(
+            normalise_meters(&actual),
+            normalise_meters(&expected),
+            "{snapshot}"
+        );
+    }
+    assert_eq!(xml_element(&simulator.xml().await, "preview"), "1");
+    assert_eq!(simulator.uncharacterised().await, Vec::<String>::new());
+}
+
 #[tokio::test]
 #[ignore = "drives a disposable vMix: requires VMIX_HOST and VMIX_CONFORMANCE_DRIVE=1"]
 async fn live_driving_conformance() {
