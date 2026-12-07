@@ -11,6 +11,7 @@ use tokio::{
 
 use super::{
     clock::ClockMode,
+    command::{Argument, Command, Function},
     functions,
     observation::Push,
     records::{ConnectionId, Direction, EffectOrigin, Sequence},
@@ -98,7 +99,10 @@ pub(super) async fn serve(
         let Some(sequence) = connection.receive(&command, &line, count).await else {
             return Ok(());
         };
-        if connection.respond(&command, sequence, &mut pushes).await? == Next::Close {
+        let next = connection
+            .respond(&command, Command::parse(&command), sequence, &mut pushes)
+            .await?;
+        if next == Next::Close {
             return Ok(());
         }
     }
@@ -121,10 +125,11 @@ impl Connection {
         (!closes).then_some(sequence)
     }
 
-    /// Answer `command`, received as `sequence`.
+    /// Answer `command`, read from `line`, received as `sequence`.
     async fn respond(
         &mut self,
-        command: &str,
+        line: &str,
+        command: Command<'_>,
         sequence: Sequence,
         pushes: &mut broadcast::Receiver<Push>,
     ) -> io::Result<Next> {
@@ -147,55 +152,53 @@ impl Connection {
             return Ok(Next::Continue);
         }
         let reply = match command {
-            "QUIT" => {
+            Command::Quit(Argument::Absent) => {
                 self.drain(pushes).await?;
                 self.send(b"QUIT OK Bye\r\n").await?;
                 return Ok(Next::Close);
             }
-            "VERSION" => VERSION_REPLY.to_owned(),
-            "SUBSCRIBE TALLY" => {
+            Command::Version(Argument::Absent) => VERSION_REPLY.to_owned(),
+            Command::Subscribe(Argument::Spaced("TALLY")) => {
                 self.tally = true;
                 let mut state = self.inner.state.lock().await;
                 self.publish_subscriptions(&mut state);
                 let tally = state.observed_tally();
                 format!("SUBSCRIBE OK TALLY Subscribed\r\nTALLY OK {tally}\r\n")
             }
-            "SUBSCRIBE ACTS" => {
+            Command::Subscribe(Argument::Spaced("ACTS")) => {
                 self.acts = true;
                 self.publish_subscriptions(&mut *self.inner.state.lock().await);
                 "SUBSCRIBE OK ACTS Subscribed\r\n".to_owned()
             }
-            "UNSUBSCRIBE TALLY" => {
+            Command::Unsubscribe(Argument::Spaced("TALLY")) => {
                 self.tally = false;
                 self.publish_subscriptions(&mut *self.inner.state.lock().await);
                 "UNSUBSCRIBE OK TALLY Unsubscribed\r\n".to_owned()
             }
-            "UNSUBSCRIBE ACTS" => {
+            Command::Unsubscribe(Argument::Spaced("ACTS")) => {
                 self.acts = false;
                 self.publish_subscriptions(&mut *self.inner.state.lock().await);
                 "UNSUBSCRIBE OK ACTS Unsubscribed\r\n".to_owned()
             }
-            "TALLY" => {
+            Command::Tally(Argument::Absent) => {
                 let state = self.inner.state.lock().await;
                 match &state.faults.of(self.id).tally_reply {
                     Some(value) => format!("TALLY OK {value}\r\n"),
                     None => format!("TALLY OK {}\r\n", state.observed_tally()),
                 }
             }
-            "XML" => match self.xml().await? {
+            Command::Xml(Argument::Absent) => match self.xml().await? {
                 Some(reply) => reply,
                 None => return Ok(Next::Close),
             },
-            _ if command.starts_with("FUNCTION") => {
-                return self.function(command, sequence, pushes).await;
+            Command::Function(function) => {
+                return self.function(line, function, sequence, pushes).await;
             }
-            _ if command.starts_with("XMLTEXT ") => {
-                let path = command.trim_start_matches("XMLTEXT ");
+            Command::XmlText(Argument::Spaced(path)) => {
                 let mut state = self.inner.state.lock().await;
                 xmltext(&mut state, path)
             }
-            _ if command.starts_with("ACTS ") => {
-                let name = command.trim_start_matches("ACTS ");
+            Command::Activator(Argument::Spaced(name)) => {
                 let state = self.inner.state.lock().await;
                 let observed = state.observed_xml();
                 let input = match name {
@@ -211,10 +214,9 @@ impl Connection {
                     |input| format!("ACTS OK {name} {input} 1\r\n"),
                 )
             }
-            _ => format!(
-                "{} ER Unknown Command\r\n",
-                command.split_whitespace().next().unwrap_or("")
-            ),
+            // An unknown word, or a form of a command no arm above takes,
+            // is answered as vMix answers an unknown command.
+            _ => format!("{} ER Unknown Command\r\n", command.word()),
         };
         self.drain(pushes).await?;
         self.send(reply.as_bytes()).await?;
@@ -246,8 +248,8 @@ impl Connection {
         Ok(None)
     }
 
-    /// Perform the FUNCTION `command`, received as `sequence`, and
-    /// acknowledge it.
+    /// Perform the FUNCTION on `line`, received as `sequence`, and
+    /// acknowledge it. It names `function`, or no function when `None`.
     ///
     /// The reply is recorded and written in the critical section that
     /// queues the command's effects, before any of them, or any effect the
@@ -265,11 +267,13 @@ impl Connection {
     /// acknowledged and the connection closes.
     async fn function(
         &mut self,
-        command: &str,
+        line: &str,
+        function: Option<Function<'_>>,
         sequence: Sequence,
         pushes: &mut broadcast::Receiver<Push>,
     ) -> io::Result<Next> {
-        if command.starts_with("FUNCTION AddInput ") && self.inner.mode == ClockMode::RealTime {
+        let name = function.map(|function| function.name);
+        if name == Some("AddInput") && self.inner.mode == ClockMode::RealTime {
             tokio::time::sleep(ADD_INPUT_DELAY).await;
         }
         let hold = self.inner.state.lock().await.function_hold.take();
@@ -279,10 +283,12 @@ impl Connection {
         // Pushes sent while the command waited precede its reply.
         self.drain(pushes).await?;
         let mut state = self.inner.synchronized().await;
-        let reply = self.perform(&mut state, command, sequence);
+        let reply = self.perform(&mut state, line, function, sequence);
         let faults = state.faults.of_mut(self.id);
         let mut drop_reply = mem::take(&mut faults.drop_next_function_reply);
-        if faults.drop_function_reply_named.as_deref() == Some(functions::name(command)) {
+        if let Some(name) = name
+            && faults.drop_function_reply_named.as_deref() == Some(name)
+        {
             faults.drop_function_reply_named = None;
             drop_reply = true;
         }
@@ -349,23 +355,32 @@ impl Connection {
         Ok(Next::Continue)
     }
 
-    /// Perform the FUNCTION `command`, received as `sequence`, as the faults
-    /// of this connection allow, queueing its effects, and return its reply.
-    fn perform(&self, state: &mut State, command: &str, sequence: Sequence) -> String {
+    /// Perform the FUNCTION on `line`, received as `sequence`, which names
+    /// `function`, as the faults of this connection allow, queueing its
+    /// effects, and return its reply.
+    fn perform(
+        &self,
+        state: &mut State,
+        line: &str,
+        function: Option<Function<'_>>,
+        sequence: Sequence,
+    ) -> String {
         let faults = state.faults.of_mut(self.id);
         if let Some(message) = faults.next_function_error.take() {
             return format!("FUNCTION ER {message}\r\n");
         }
-        if faults.ignore_next_function.as_deref() == Some(functions::name(command)) {
+        if let Some(function) = function
+            && faults.ignore_next_function.as_deref() == Some(function.name)
+        {
             faults.ignore_next_function = None;
             return functions::COMPLETED.to_owned();
         }
         let origin = EffectOrigin::Tcp {
             connection: self.id,
             sequence,
-            command: command.to_owned(),
+            command: line.to_owned(),
         };
-        functions::prepare(state, command, &origin).to_owned()
+        functions::prepare(state, function, &origin).to_owned()
     }
 
     /// Forward pushes until `hold` is released or dropped.

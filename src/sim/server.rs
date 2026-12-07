@@ -17,6 +17,7 @@ use tokio::{
 use super::{
     BASELINE_XML,
     clock::{self, ClockMode},
+    command::Command,
     connection,
     faults::{ConnectFaults, Faults},
     observation::ObservationDelay,
@@ -215,7 +216,9 @@ impl SimBuilder {
     /// # Errors
     ///
     /// Fails with [`io::ErrorKind::InvalidData`] when the document does not
-    /// start with `<vmix>`, or with the error binding the listener.
+    /// start with `<vmix>` or its markup cannot be read to its end (see the
+    /// [module documentation](super)), or with the error binding the
+    /// listener.
     pub async fn start(self) -> io::Result<SimServer> {
         let xml = served_document(self.xml.as_deref().unwrap_or(BASELINE_XML))?;
         let listener = TcpListener::bind(self.bind).await?;
@@ -244,13 +247,21 @@ impl SimBuilder {
 }
 
 /// `xml` as the simulator stores it: without a byte order mark or
-/// surrounding whitespace, and ending in CRLF.
+/// surrounding whitespace, and ending in CRLF. It must start with `<vmix>`,
+/// and its markup must be one the simulator reads to its end, so that every
+/// later read and edit finds what it looks for.
 fn served_document(xml: &str) -> io::Result<String> {
     let xml = xml.trim_start_matches('\u{feff}').trim();
     if !xml.starts_with("<vmix>") {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "expected a vMix state document, which starts with <vmix>",
+        ));
+    }
+    if !super::xml::scannable(xml) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "expected a vMix state document whose markup can be read to its end",
         ));
     }
     Ok(format!("{xml}\r\n"))
@@ -460,7 +471,9 @@ impl SimServer {
         self.inner.state.lock().await.commands.clone()
     }
 
-    /// The received commands that start with `FUNCTION`.
+    /// The received commands whose first word is `FUNCTION`, in order of
+    /// receipt, including those that name no function and are
+    /// [uncharacterised](Self::uncharacterised).
     pub async fn function_commands(&self) -> Vec<String> {
         self.inner
             .state
@@ -468,7 +481,7 @@ impl SimServer {
             .await
             .commands
             .iter()
-            .filter(|command| command.starts_with("FUNCTION"))
+            .filter(|command| matches!(Command::parse(command), Command::Function(_)))
             .cloned()
             .collect()
     }
@@ -750,7 +763,8 @@ impl SimServer {
     /// # Errors
     ///
     /// Fails with [`io::ErrorKind::InvalidData`] when the document does not
-    /// start with `<vmix>`, and then changes nothing.
+    /// start with `<vmix>` or its markup cannot be read to its end (see the
+    /// [module documentation](super)), and then changes nothing.
     pub async fn replace_document(&self, xml: impl Into<String>) -> io::Result<()> {
         let xml = served_document(&xml.into())?;
         self.inner.synchronized().await.replace_document(xml);
@@ -838,5 +852,27 @@ mod tests {
             let error = served_document(rejected).expect_err(rejected);
             assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         }
+    }
+
+    #[test]
+    fn a_served_document_is_one_the_scanner_reads_to_its_end() {
+        for rejected in [
+            "<vmix>",
+            "<vmix><inputs></vmix>",
+            "<vmix><input title=\"open></input></vmix>",
+            "<vmix><!-- open </vmix>",
+            "<vmix></vmix><vmix></vmix>",
+            "<vmix></vmix>trailing",
+            "<vmix><![CDATA[x]]></vmix>",
+        ] {
+            let error = served_document(rejected).expect_err(rejected);
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{rejected}");
+            assert!(error.to_string().contains("read to its end"), "{rejected}");
+        }
+        let commented = "<vmix><!-- a > b --><a title='x > \"y\"' /></vmix>\r\n";
+        assert_eq!(
+            served_document(commented).expect("a document with a comment"),
+            commented
+        );
     }
 }

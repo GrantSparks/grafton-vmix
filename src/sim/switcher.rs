@@ -505,19 +505,27 @@ impl State {
     }
 
     /// Set attribute `key` of input `number` to `value`, and report whether
-    /// that changed it.
-    fn set_input_attr(&mut self, number: u32, key: &str, value: &str) -> bool {
-        let before = xml::input(&self.xml, number).and_then(|header| attr(&header, key));
-        xml::set_attr(&mut self.xml, number, key, value);
-        before.is_some_and(|before| before != value)
+    /// that changed it: `None`, changing nothing, when the input lacks the
+    /// attribute.
+    fn set_input_attr(&mut self, number: u32, key: &str, value: &str) -> Option<bool> {
+        let before = xml::input_attr(&self.xml, number, key)?;
+        xml::set_attr(&mut self.xml, number, key, value).then(|| before != value)
     }
 
     /// Set attribute `key` of the master bus to `value`, and report whether
-    /// that changed it.
-    fn set_master_attr(&mut self, key: &str, value: &str) -> bool {
-        let before = xml::master_attr(&self.xml, key);
-        xml::set_named_attr(&mut self.xml, "master", key, value);
-        before.is_some_and(|before| before != value)
+    /// that changed it: `None`, changing nothing, when the master bus lacks
+    /// the attribute.
+    fn set_master_attr(&mut self, key: &str, value: &str) -> Option<bool> {
+        let before = xml::master_attr(&self.xml, key)?;
+        xml::set_master_attr(&mut self.xml, key, value).then(|| before != value)
+    }
+
+    /// Record `change` as uncharacterised, because the document lacks the
+    /// element or attribute that would record it, and change nothing: what
+    /// [`State::perform`] returns for such a change.
+    fn unrecorded<T>(&mut self, change: &str) -> Option<T> {
+        self.uncharacterised(format!("{change} that the document cannot record"));
+        None
     }
 
     /// Start a new Program take, superseding any queued one.
@@ -634,13 +642,16 @@ impl State {
     }
 
     /// Change the switcher as `action` asks, and return what changed and
-    /// what it pushes; `None` when it does nothing. `before` holds the buses
-    /// before it.
+    /// what it pushes; `None` when it does nothing. An action whose element
+    /// or attribute the document lacks changes nothing and is recorded as
+    /// uncharacterised. `before` holds the buses before it.
     fn perform(&mut self, action: Action, before: Buses) -> Option<(EffectKind, Pushes)> {
         let performed = match action {
             Action::Preview { input } | Action::TransitionPreview { input } => {
                 let old = before.preview.unwrap_or(0);
-                xml::set_preview(&mut self.xml, input);
+                if !xml::set_preview(&mut self.xml, input) {
+                    return self.unrecorded("a Preview change");
+                }
                 let pushes = Pushes::events([
                     format!("ACTS OK InputPreview {old} 0"),
                     format!("ACTS OK InputPreview {input} 1"),
@@ -652,8 +663,10 @@ impl State {
                     return None;
                 }
                 let old = before.program.unwrap_or(0);
+                if !xml::set_program(&mut self.xml, input) {
+                    return self.unrecorded("a Program change");
+                }
                 self.transitioning = None;
-                xml::set_program(&mut self.xml, input);
                 let pushes = Pushes::events([
                     format!("ACTS OK Input {old} 0"),
                     format!("ACTS OK Input {input} 1"),
@@ -672,9 +685,10 @@ impl State {
                 if generation != self.cut_generation {
                     return None;
                 }
+                if !xml::set_buses(&mut self.xml, input, original) {
+                    return self.unrecorded("a completed transition");
+                }
                 self.transitioning = None;
-                xml::set_program(&mut self.xml, input);
-                xml::set_preview(&mut self.xml, original);
                 let pushes = Pushes::events([
                     format!("ACTS OK Input {original} 0"),
                     format!("ACTS OK Input {input} 1"),
@@ -689,7 +703,9 @@ impl State {
                 tally_pushes,
             } => {
                 let previous = xml::overlay(&self.xml, channel);
-                xml::put_overlay(&mut self.xml, channel, input);
+                if !xml::put_overlay(&mut self.xml, channel, input) {
+                    return self.unrecorded("an overlay change");
+                }
                 let event = match input {
                     Some(input) => Some(format!("ACTS OK Overlay{channel} {input} 1")),
                     None => {
@@ -710,7 +726,10 @@ impl State {
                 event,
             } => {
                 let fraction = fraction(level);
-                let changed = self.set_input_attr(input, "volume", &gain_text(fraction));
+                let Some(changed) = self.set_input_attr(input, "volume", &gain_text(fraction))
+                else {
+                    return self.unrecorded("an input volume change");
+                };
                 let line = format!("ACTS OK InputVolume {input} {}", gain_event(fraction));
                 let pushes = self.audio_pushes(event, changed, line, "an input volume change");
                 (EffectKind::Volume { input, level }, pushes)
@@ -720,25 +739,35 @@ impl State {
                 muted,
                 event,
             } => {
-                let changed = self.set_input_attr(input, "muted", xml::boolean(muted));
+                let Some(changed) = self.set_input_attr(input, "muted", xml::boolean(muted)) else {
+                    return self.unrecorded("an input mute change");
+                };
                 let line = format!("ACTS OK InputAudio {input} {}", u8::from(!muted));
                 let pushes = self.audio_pushes(event, changed, line, "an input mute change");
                 (EffectKind::Mute { input, muted }, pushes)
             }
             Action::Solo { input, on, event } => {
-                let changed = self.set_input_attr(input, "solo", xml::boolean(on));
+                let Some(changed) = self.set_input_attr(input, "solo", xml::boolean(on)) else {
+                    return self.unrecorded("an input solo change");
+                };
                 let line = format!("ACTS OK InputSolo {input} {}", u8::from(on));
                 let pushes = self.audio_pushes(event, changed, line, "an input solo change");
                 (EffectKind::Solo { input, on }, pushes)
             }
             Action::SoloPfl { input } => {
                 let on = xml::input_flag(&self.xml, input, "soloPFL") != Some(true);
-                xml::set_attr(&mut self.xml, input, "soloPFL", xml::boolean(on));
+                if !xml::set_attr(&mut self.xml, input, "soloPFL", xml::boolean(on)) {
+                    return self.unrecorded("an input solo PFL change");
+                }
                 // `solo-pfl` in `gaps-20261206` sent no event.
                 (EffectKind::SoloPfl { input, on }, Pushes::none())
             }
             Action::MasterLevel { which, level } => {
-                let changed = self.set_master_attr(which.attribute(), &gain_text(fraction(level)));
+                let Some(changed) =
+                    self.set_master_attr(which.attribute(), &gain_text(fraction(level)))
+                else {
+                    return self.unrecorded("a master level change");
+                };
                 let line = master_level_event(which, level);
                 let pushes =
                     self.audio_pushes(AudioEvent::Sent, changed, line, "a master level change");
@@ -749,7 +778,9 @@ impl State {
                 (kind, pushes)
             }
             Action::MasterMute { muted } => {
-                let changed = self.set_master_attr("muted", xml::boolean(muted));
+                let Some(changed) = self.set_master_attr("muted", xml::boolean(muted)) else {
+                    return self.unrecorded("a master mute change");
+                };
                 let line = format!("ACTS OK MasterAudio {}", u8::from(!muted));
                 let pushes =
                     self.audio_pushes(AudioEvent::Sent, changed, line, "a master mute change");
@@ -758,8 +789,9 @@ impl State {
             Action::Event(_) => return None,
             Action::ToggleBlack => {
                 let on = xml::flag(&self.xml, "fadeToBlack") != Some(true);
-                let value = if on { "True" } else { "False" };
-                xml::put_element(&mut self.xml, "fadeToBlack", value);
+                if !xml::put_element(&mut self.xml, "fadeToBlack", xml::boolean(on)) {
+                    return self.unrecorded("a Fade to Black change");
+                }
                 // One TALLY push precedes the event when Fade to Black turns
                 // on, none when it turns off (`fade-black-on` and
                 // `fade-black-off` in the output captures).
@@ -773,10 +805,13 @@ impl State {
             Action::ClearOverlays => {
                 let mut events = Vec::new();
                 for channel in 1..=OVERLAY_CHANNELS {
-                    if let Some(input) = xml::overlay(&self.xml, channel) {
+                    // Only a channel showing an input changes. The document
+                    // lists it, so clearing it finds it.
+                    if let Some(input) = xml::overlay(&self.xml, channel)
+                        && xml::put_overlay(&mut self.xml, channel, None)
+                    {
                         events.push(format!("ACTS OK Overlay{channel} {input} 0"));
                     }
-                    xml::put_overlay(&mut self.xml, channel, None);
                 }
                 let pushes = Pushes {
                     tally_before: ALL_OVERLAYS_OFF_TALLY_PUSHES,
@@ -785,14 +820,15 @@ impl State {
                 (EffectKind::ClearOverlays, pushes)
             }
             Action::Rename { input, title } => {
-                let escaped = xml::escape(&title);
-                xml::set_attr(&mut self.xml, input, "title", &escaped);
-                xml::set_attr(&mut self.xml, input, "shortTitle", &escaped);
-                xml::set_input_body(&mut self.xml, input, &escaped);
+                if !xml::rename_input(&mut self.xml, input, &title) {
+                    return self.unrecorded("an input rename");
+                }
                 (EffectKind::Rename { input, title }, Pushes::none())
             }
             Action::Text { input, name, value } => {
-                xml::set_text(&mut self.xml, input, &name, &value);
+                if !xml::set_text(&mut self.xml, input, &name, &value) {
+                    return self.unrecorded("a text field change");
+                }
                 (EffectKind::Text { input, name, value }, Pushes::none())
             }
             Action::StingerGtInput { slot, input } => {
@@ -812,22 +848,24 @@ impl State {
                 (EffectKind::GtStinger { source, phase }, pushes)
             }
             Action::Remove { input } => {
-                self.remove_input(input);
+                if !self.remove_input(input) {
+                    return self.unrecorded("an input removal");
+                }
                 let pushes = Pushes::events([format!("ACTS OK InputPlaying {input} 0")]);
                 (EffectKind::Remove { input }, pushes)
             }
             Action::AddColour => {
                 let number = xml::next_colour_number(&self.xml);
                 let element = self.new_input(number, "Colour");
-                if let Some(range) = xml::input_range(&self.xml, number) {
-                    self.xml.replace_range(range, &element);
-                } else if let Some(at) = self.xml.find("</inputs>") {
-                    self.xml.insert_str(at, &element);
+                if !xml::place_input(&mut self.xml, number, &element) {
+                    return self.unrecorded("an added input");
                 }
                 (EffectKind::AddColour { input: number }, Pushes::events([]))
             }
             Action::SavePreset { path } => {
-                xml::put_preset(&mut self.xml, &path);
+                if !xml::put_preset(&mut self.xml, &path) {
+                    return self.unrecorded("a saved preset");
+                }
                 self.presets.insert(path.clone(), self.xml.clone());
                 let pushes = self.uncaptured_pushes("SavePreset");
                 (EffectKind::SavePreset { path }, pushes)
@@ -837,7 +875,9 @@ impl State {
                 (EffectKind::OpenPreset { path }, pushes)
             }
             Action::StreamingStopped => {
-                xml::put_element(&mut self.xml, "streaming", "False");
+                if !xml::put_element(&mut self.xml, "streaming", "False") {
+                    return self.unrecorded("a streaming stop");
+                }
                 // No TALLY push follows (`streaming-start-unconfigured`).
                 let pushes = Pushes {
                     tally_after: false,
@@ -860,11 +900,13 @@ impl State {
         }
         let pushes = match phase {
             GtStingerPhase::Started => {
+                if !xml::put_overlay(&mut self.xml, GT_STINGER_OVERLAY, Some(source)) {
+                    return self.unrecorded("a GT stinger's start");
+                }
                 self.gt_stinger = Some(GtStinger {
                     source,
                     on_air: false,
                 });
-                xml::put_overlay(&mut self.xml, GT_STINGER_OVERLAY, Some(source));
                 Pushes::none()
             }
             GtStingerPhase::Playing => Pushes {
@@ -872,7 +914,9 @@ impl State {
                 ..Pushes::none()
             },
             GtStingerPhase::Running => {
-                xml::set_attr(&mut self.xml, source, "state", "Running");
+                if !xml::set_attr(&mut self.xml, source, "state", "Running") {
+                    return self.unrecorded("a GT stinger's playback");
+                }
                 Pushes::none()
             }
             GtStingerPhase::OnAir => {
@@ -883,9 +927,16 @@ impl State {
                 Pushes::events([])
             }
             GtStingerPhase::Stopped => {
+                // The stinger ends whether or not the document can record
+                // its stop. The source's state is checked first, so that
+                // the stop changes both or neither.
                 self.gt_stinger = None;
-                xml::put_overlay(&mut self.xml, GT_STINGER_OVERLAY, None);
-                xml::set_attr(&mut self.xml, source, "state", "Paused");
+                if xml::input_attr(&self.xml, source, "state").is_none()
+                    || !xml::put_overlay(&mut self.xml, GT_STINGER_OVERLAY, None)
+                    || !xml::set_attr(&mut self.xml, source, "state", "Paused")
+                {
+                    return self.unrecorded("a GT stinger's stop");
+                }
                 Pushes {
                     events: vec![format!("ACTS OK InputPlaying {source} 0")],
                     ..Pushes::none()
@@ -896,20 +947,19 @@ impl State {
     }
 
     /// Remove input `number` and renumber the inputs after it, keeping at
-    /// least [`MINIMUM_INPUTS`] listed with Blank placeholders.
-    fn remove_input(&mut self, number: u32) {
-        let Some(range) = xml::input_range(&self.xml, number) else {
-            return;
-        };
-        self.xml.replace_range(range, "");
-        xml::renumber_inputs(&mut self.xml);
-        let listed = u32::try_from(xml::inputs(&self.xml).len()).unwrap_or(u32::MAX);
-        for number in listed.saturating_add(1)..=MINIMUM_INPUTS {
-            let blank = self.new_input(number, "Blank");
-            if let Some(at) = self.xml.find("</inputs>") {
-                self.xml.insert_str(at, &blank);
-            }
+    /// least [`MINIMUM_INPUTS`] listed with Blank placeholders, and report
+    /// whether it could. A document without the input, or with another
+    /// input without a number, is left unchanged.
+    fn remove_input(&mut self, number: u32) -> bool {
+        if !xml::remove_input(&mut self.xml, number) {
+            return false;
         }
+        let listed = u32::try_from(xml::inputs(&self.xml).len()).unwrap_or(u32::MAX);
+        // The inputs element held the removed input, so it holds these too.
+        (listed.saturating_add(1)..=MINIMUM_INPUTS).all(|number| {
+            let blank = self.new_input(number, "Blank");
+            xml::place_input(&mut self.xml, number, &blank)
+        })
     }
 
     /// A new input element of type `kind` numbered `number`, titled after
@@ -1088,7 +1138,12 @@ mod tests {
 
     #[test]
     fn a_gt_source_joins_program_only_on_air() {
-        let mut state = State::new(XML.to_owned());
+        // The stinger's source records its playback state, as GT inputs do.
+        let source = XML.replace(
+            "title=\"B\" shortTitle=\"B\"",
+            "title=\"B\" shortTitle=\"B\" state=\"Paused\"",
+        );
+        let mut state = State::new(source);
         let mut receiver = state.signals.pushes.subscribe();
         let phase = |phase, tally_pushes| Action::GtStinger {
             source: 2,
@@ -1195,10 +1250,95 @@ mod tests {
 
     #[test]
     fn a_document_without_buses_records_none() {
-        let mut state = State::new("<vmix><inputs /></vmix>\r\n".to_owned());
+        let xml = "<vmix><inputs /><streaming>True</streaming></vmix>\r\n";
+        let mut state = State::new(xml.to_owned());
         assert_eq!(state.tally(), "");
         console(&mut state, Action::StreamingStopped);
         let effect = &state.applied[0];
         assert_eq!((effect.before_program, effect.before_preview), (None, None));
+    }
+
+    #[test]
+    fn an_action_the_document_cannot_record_changes_nothing() {
+        let xml = "<vmix><inputs><input key=\"a\" number=\"1\" type=\"Virtual\" title=\"A\" />\
+            </inputs><overlays><overlay number=\"1\" /></overlays></vmix>\r\n";
+        let mut state = State::new(xml.to_owned());
+        let actions = [
+            Action::Preview { input: 1 },
+            Action::Cut {
+                input: 1,
+                generation: 0,
+            },
+            Action::Transition {
+                input: 1,
+                original: 1,
+                generation: 0,
+            },
+            Action::Overlay {
+                channel: 2,
+                input: Some(1),
+                tally_pushes: 0,
+            },
+            Action::Volume {
+                input: 1,
+                level: 50.0,
+                event: AudioEvent::Uncaptured,
+            },
+            Action::Mute {
+                input: 1,
+                muted: true,
+                event: AudioEvent::Sent,
+            },
+            Action::Solo {
+                input: 1,
+                on: true,
+                event: AudioEvent::Preceded,
+            },
+            Action::SoloPfl { input: 1 },
+            Action::MasterLevel {
+                which: MasterLevel::Volume,
+                level: 50.0,
+            },
+            Action::MasterMute { muted: true },
+            Action::ToggleBlack,
+            Action::Rename {
+                input: 2,
+                title: "B".to_owned(),
+            },
+            Action::Text {
+                input: 1,
+                name: "Headline.Text".to_owned(),
+                value: "x".to_owned(),
+            },
+            Action::Remove { input: 2 },
+            Action::StreamingStopped,
+        ];
+        for action in actions {
+            console(&mut state, action);
+        }
+        assert_eq!(state.xml, xml);
+        assert!(state.applied.is_empty());
+        let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+        assert_eq!(
+            recorded,
+            [
+                "a Fade to Black change",
+                "a Preview change",
+                "a Program change",
+                "a completed transition",
+                "a master level change",
+                "a master mute change",
+                "a streaming stop",
+                "a text field change",
+                "an input mute change",
+                "an input removal",
+                "an input rename",
+                "an input solo PFL change",
+                "an input solo change",
+                "an input volume change",
+                "an overlay change",
+            ]
+            .map(|change| format!("{change} that the document cannot record"))
+        );
     }
 }

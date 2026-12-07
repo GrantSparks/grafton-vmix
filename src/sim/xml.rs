@@ -1,9 +1,13 @@
-//! String-level reading and editing of the vMix XML state document.
+//! Reading and editing the vMix XML state document in place.
 //!
 //! The simulator edits the captured document in place, so every byte it does
-//! not change is served exactly as captured. These helpers find elements and
-//! attributes by their literal text, which is enough for the documents vMix
-//! writes.
+//! not change is served exactly as captured. One scanner, [`scan`], walks the
+//! markup: start, end and self-closing tags, comments, and attribute values
+//! in either quote. Every helper here reads and writes through it. An element
+//! is found by its place under its parent, from the root `<vmix>`, and an
+//! attribute by walking its start tag's `name="value"` pairs, so a write
+//! lands only where a read looks. Every write reports whether it found what
+//! it edits; one that did not leaves the document unchanged.
 
 use std::ops::Range;
 
@@ -63,65 +67,408 @@ fn decode_entity(name: &str) -> Option<char> {
     char::from_u32(code)
 }
 
-/// The contents of the first element `name`.
-pub(super) fn element(xml: &str, name: &str) -> Option<String> {
-    let start = xml.find(&format!("<{name}>"))? + name.len() + 2;
-    let end = xml[start..].find(&format!("</{name}>"))? + start;
-    Some(xml[start..end].to_owned())
+// The scanner.
+
+/// An element of a scanned document, as byte ranges of the document's text.
+struct Element {
+    /// Its name.
+    name: Range<usize>,
+    /// Its start tag from the end of its name to the `>` or `/>` that closes
+    /// the tag: whitespace and the `name="value"` pairs.
+    attributes: Range<usize>,
+    /// What lies between its start and end tags; `None` when its start tag
+    /// closes it.
+    content: Option<Range<usize>>,
+    /// The whole element, from its start tag's `<` to the `>` that ends it.
+    whole: Range<usize>,
+    /// Where its parent is among the scanned elements; `None` for the root.
+    parent: Option<usize>,
 }
 
-/// Replace the contents of the first element `name`, preserving the rest
-/// verbatim. A document without the element is left unchanged.
-pub(super) fn put_element(xml: &mut String, name: &str, value: &str) {
-    if let Some(start) = xml
-        .find(&format!("<{name}>"))
-        .map(|start| start + name.len() + 2)
-        && let Some(end) = xml[start..].find(&format!("</{name}>"))
+/// A document the scanner walked to its end.
+struct Scan<'a> {
+    /// The document.
+    text: &'a str,
+    /// Its elements in document order, the root first.
+    elements: Vec<Element>,
+}
+
+/// What follows a position inside a start tag.
+enum Next {
+    /// An attribute: its name, its value inside its quotes, and the position
+    /// after the closing quote.
+    Attribute {
+        name: Range<usize>,
+        value: Range<usize>,
+        next: usize,
+    },
+    /// The end of the attributes, at this position: the `>` or `/>` that
+    /// closes the tag, or the end of the text.
+    End(usize),
+}
+
+/// Whether `character` is XML whitespace: a space, a tab, a carriage return
+/// or a line feed.
+fn is_space(character: char) -> bool {
+    matches!(character, ' ' | '\t' | '\r' | '\n')
+}
+
+/// The first position at or after `at` in `text` that is not whitespace.
+fn skip_space(text: &str, at: usize) -> usize {
+    text[at..]
+        .find(|character| !is_space(character))
+        .map_or(text.len(), |offset| at + offset)
+}
+
+/// The end of the element or attribute name that starts at `at` in `text`:
+/// `at` itself when no name starts there.
+fn name_end(text: &str, at: usize) -> usize {
+    let rest = &text[at..];
+    if rest
+        .starts_with(|character: char| character.is_ascii_digit() || matches!(character, '-' | '.'))
     {
-        xml.replace_range(start..start + end, value);
+        return at;
+    }
+    rest.find(|character: char| {
+        !(character.is_alphanumeric() || matches!(character, '_' | '-' | '.' | ':'))
+    })
+    .map_or(text.len(), |offset| at + offset)
+}
+
+/// Read what follows `at` inside a start tag in `text`: `None` when it is
+/// not an attribute, written `name="value"` or `name='value'` after
+/// whitespace, or the end of the attributes.
+fn next_attribute(text: &str, at: usize) -> Option<Next> {
+    let start = skip_space(text, at);
+    let rest = &text[start..];
+    if rest.is_empty() || rest.starts_with('>') || rest.starts_with("/>") {
+        return Some(Next::End(start));
+    }
+    // Whitespace separates an attribute from what precedes it.
+    if start == at {
+        return None;
+    }
+    let name = start..name_end(text, start);
+    if name.is_empty() {
+        return None;
+    }
+    let equals = skip_space(text, name.end);
+    if !text[equals..].starts_with('=') {
+        return None;
+    }
+    let open = skip_space(text, equals + 1);
+    let quote = text[open..]
+        .chars()
+        .next()
+        .filter(|quote| matches!(quote, '"' | '\''))?;
+    let value_start = open + 1;
+    let value_end = value_start + text[value_start..].find(quote)?;
+    Some(Next::Attribute {
+        name,
+        value: value_start..value_end,
+        next: value_end + 1,
+    })
+}
+
+/// Scan `text`: one root element, with nothing but whitespace and comments
+/// around it. `None` when the scanner cannot walk it to its end: a tag,
+/// comment or quote left open, an end tag that does not match the open
+/// element, attributes other than `name="value"` or `name='value'` pairs
+/// after whitespace, text or a second element outside the root, or markup
+/// it does not read, such as a CDATA section, a processing instruction or a
+/// document type declaration.
+fn scan(text: &str) -> Option<Scan<'_>> {
+    let mut elements: Vec<Element> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    let mut at = 0;
+    loop {
+        let markup = text[at..]
+            .find('<')
+            .map_or(text.len(), |offset| at + offset);
+        if open.is_empty() && !text[at..markup].chars().all(is_space) {
+            return None;
+        }
+        if markup == text.len() {
+            break;
+        }
+        let rest = &text[markup..];
+        at = if let Some(comment) = rest.strip_prefix("<!--") {
+            markup + "<!--".len() + comment.find("-->")? + "-->".len()
+        } else if rest.starts_with("</") {
+            let element = &mut elements[open.pop()?];
+            let name = markup + 2..name_end(text, markup + 2);
+            if text[name.clone()] != text[element.name.clone()] {
+                return None;
+            }
+            let close = skip_space(text, name.end);
+            if !text[close..].starts_with('>') {
+                return None;
+            }
+            if let Some(content) = &mut element.content {
+                content.end = markup;
+            }
+            element.whole.end = close + 1;
+            close + 1
+        } else {
+            if open.is_empty() && !elements.is_empty() {
+                return None;
+            }
+            let name = markup + 1..name_end(text, markup + 1);
+            if name.is_empty() {
+                return None;
+            }
+            let mut cursor = name.end;
+            let end = loop {
+                match next_attribute(text, cursor)? {
+                    Next::Attribute { next, .. } => cursor = next,
+                    Next::End(end) => break end,
+                }
+            };
+            let closed = text[end..].starts_with("/>");
+            if !closed && !text[end..].starts_with('>') {
+                return None;
+            }
+            let tag_end = end + if closed { 2 } else { 1 };
+            let parent = open.last().copied();
+            if !closed {
+                open.push(elements.len());
+            }
+            elements.push(Element {
+                attributes: name.end..end,
+                name,
+                content: (!closed).then_some(tag_end..tag_end),
+                whole: markup..tag_end,
+                parent,
+            });
+            tag_end
+        };
+    }
+    (open.is_empty() && !elements.is_empty()).then_some(Scan { text, elements })
+}
+
+/// The `name="value"` pairs of `attributes`, a start tag's text after its
+/// name, as the byte ranges of each name and of each value inside its
+/// quotes. The walk stops at the end of the pairs, or at the first that is
+/// not well-formed.
+fn pairs(attributes: &str) -> impl Iterator<Item = (Range<usize>, Range<usize>)> + '_ {
+    let mut at = 0;
+    std::iter::from_fn(move || match next_attribute(attributes, at)? {
+        Next::Attribute { name, value, next } => {
+            at = next;
+            Some((name, value))
+        }
+        Next::End(_) => None,
+    })
+}
+
+/// The byte range of the value of attribute `key` in `attributes`, inside
+/// its quotes: the first attribute with exactly that name.
+fn value_range(attributes: &str, key: &str) -> Option<Range<usize>> {
+    pairs(attributes)
+        .find(|(name, _)| &attributes[name.clone()] == key)
+        .map(|(_, value)| value)
+}
+
+/// The value of attribute `key` in `attributes`, a start tag's text after
+/// its name, as written: entities are not decoded.
+fn raw_attr<'a>(attributes: &'a str, key: &str) -> Option<&'a str> {
+    value_range(attributes, key).map(|value| &attributes[value])
+}
+
+/// The value of attribute `key` in `attributes`, a start tag's text after
+/// its name, with its entities decoded.
+pub(super) fn attr(attributes: &str, key: &str) -> Option<String> {
+    raw_attr(attributes, key).map(unescape)
+}
+
+impl<'a> Scan<'a> {
+    /// The name of `element`.
+    fn name(&self, element: usize) -> &'a str {
+        &self.text[self.elements[element].name.clone()]
+    }
+
+    /// The text of `element`'s start tag after its name.
+    fn attributes(&self, element: usize) -> &'a str {
+        &self.text[self.elements[element].attributes.clone()]
+    }
+
+    /// Attribute `key` of `element`, with its entities decoded.
+    fn attr(&self, element: usize, key: &str) -> Option<String> {
+        attr(self.attributes(element), key)
+    }
+
+    /// The byte range in the document of the value of attribute `key` of
+    /// `element`, inside its quotes.
+    fn value_range(&self, element: usize, key: &str) -> Option<Range<usize>> {
+        let offset = self.elements[element].attributes.start;
+        value_range(self.attributes(element), key)
+            .map(|value| offset + value.start..offset + value.end)
+    }
+
+    /// What lies between `element`'s start and end tags, child markup
+    /// included: nothing when its start tag closes it.
+    fn content(&self, element: usize) -> &'a str {
+        self.elements[element]
+            .content
+            .clone()
+            .map_or("", |content| &self.text[content])
+    }
+
+    /// The end of `element`'s start tag before the whitespace and the `>`
+    /// or `/>` that close it.
+    fn opening_end(&self, element: usize) -> usize {
+        let element = &self.elements[element];
+        let opening = &self.text[element.whole.start..element.attributes.end];
+        element.whole.start + opening.trim_end_matches(is_space).len()
+    }
+
+    /// The children of `parent`, in document order.
+    fn children(&self, parent: usize) -> impl Iterator<Item = usize> + '_ {
+        let end = self.elements[parent].whole.end;
+        (parent + 1..self.elements.len())
+            .take_while(move |&element| self.elements[element].whole.start < end)
+            .filter(move |&element| self.elements[element].parent == Some(parent))
+    }
+
+    /// The children named `name` of `parent`, in document order: none
+    /// without a parent.
+    fn children_named<'s>(
+        &'s self,
+        parent: Option<usize>,
+        name: &'s str,
+    ) -> impl Iterator<Item = usize> + 's {
+        parent
+            .into_iter()
+            .flat_map(move |parent| self.children(parent))
+            .filter(move |&child| self.name(child) == name)
+    }
+
+    /// The element at `path` under the root `<vmix>`, each step the first
+    /// child of that name: the root itself for an empty path.
+    fn find(&self, path: &[&str]) -> Option<usize> {
+        let root = (self.name(0) == "vmix").then_some(0)?;
+        path.iter().try_fold(root, |parent, name| {
+            self.children_named(Some(parent), name).next()
+        })
+    }
+
+    /// The inputs the document lists, in document order.
+    fn inputs(&self) -> impl Iterator<Item = usize> + '_ {
+        self.children_named(self.find(&["inputs"]), "input")
+    }
+
+    /// The first input numbered `number`.
+    fn input(&self, number: u32) -> Option<usize> {
+        let number = number.to_string();
+        self.inputs()
+            .find(|&input| self.attr(input, "number").as_deref() == Some(number.as_str()))
+    }
+
+    /// Overlay channel `channel`.
+    fn overlay(&self, channel: u32) -> Option<usize> {
+        let channel = channel.to_string();
+        self.children_named(self.find(&["overlays"]), "overlay")
+            .find(|&overlay| self.attr(overlay, "number").as_deref() == Some(channel.as_str()))
+    }
+
+    /// The `<text>` field `name` of input `number`.
+    fn text_field(&self, number: u32, name: &str) -> Option<usize> {
+        self.children_named(Some(self.input(number)?), "text")
+            .find(|&field| self.attr(field, "name").as_deref() == Some(name))
     }
 }
 
-/// The value of a `True`/`False` element such as `fadeToBlack`: `None` when
-/// the element is missing or holds anything else.
-pub(super) fn flag(xml: &str, name: &str) -> Option<bool> {
-    match element(xml, name).as_deref() {
+/// Whether the scanner walks `xml` to its end: see [`scan`].
+pub(super) fn scannable(xml: &str) -> bool {
+    scan(xml).is_some()
+}
+
+// Editing.
+
+/// A change to the document: a byte range and the text that replaces it.
+type Edit = (Range<usize>, String);
+
+/// Apply the edits `plan` finds in the document `xml`, which must not
+/// overlap: all of them, or none when it finds none. Report whether it
+/// found them.
+fn edit(xml: &mut String, plan: impl FnOnce(&Scan<'_>) -> Option<Vec<Edit>>) -> bool {
+    let Some(mut edits) = scan(xml).and_then(|scan| plan(&scan)) else {
+        return false;
+    };
+    edits.sort_by_key(|(range, _)| range.start);
+    for (range, replacement) in edits.into_iter().rev() {
+        xml.replace_range(range, &replacement);
+    }
+    true
+}
+
+/// The edit that makes `value`, already escaped, the content of `element`.
+/// A self-closing element gains an end tag: `<text name="a" />` becomes
+/// `<text name="a">value</text>`.
+fn fill(scan: &Scan<'_>, element: usize, value: &str) -> Edit {
+    match &scan.elements[element].content {
+        Some(content) => (content.clone(), value.to_owned()),
+        None => (
+            scan.opening_end(element)..scan.elements[element].whole.end,
+            format!(">{value}</{}>", scan.name(element)),
+        ),
+    }
+}
+
+/// The edit that empties `element`, closing it in its start tag as vMix
+/// writes an empty overlay channel, `<overlay number="1" />`. An element
+/// that is already self-closing is left as it is.
+fn empty(scan: &Scan<'_>, element: usize) -> Edit {
+    let end = scan.elements[element].whole.end;
+    match scan.elements[element].content {
+        Some(_) => (scan.opening_end(element)..end, " />".to_owned()),
+        None => (end..end, String::new()),
+    }
+}
+
+// The document's elements.
+
+/// The text of the root's element `name`: what lies between its start and
+/// end tags, child markup included, and nothing when its start tag closes
+/// it.
+fn element(xml: &str, name: &str) -> Option<String> {
+    let scan = scan(xml)?;
+    Some(scan.content(scan.find(&[name])?).to_owned())
+}
+
+/// Whether the root has an element `name`.
+pub(super) fn has_element(xml: &str, name: &str) -> bool {
+    scan(xml).is_some_and(|scan| scan.find(&[name]).is_some())
+}
+
+/// Make `value`, already escaped, the text of the root's element `name`,
+/// preserving the rest verbatim. A document without the element is left
+/// unchanged, and the result is false.
+pub(super) fn put_element(xml: &mut String, name: &str, value: &str) -> bool {
+    edit(xml, |scan| {
+        Some(vec![fill(scan, scan.find(&[name])?, value)])
+    })
+}
+
+/// `True` or `False` as a boolean; `None` for anything else.
+fn parse_flag(value: Option<&str>) -> Option<bool> {
+    match value {
         Some("True") => Some(true),
         Some("False") => Some(false),
         _ => None,
     }
+}
+
+/// The value of a `True`/`False` element of the root, such as
+/// `fadeToBlack`: `None` when the element is missing or holds anything
+/// else.
+pub(super) fn flag(xml: &str, name: &str) -> Option<bool> {
+    parse_flag(element(xml, name).as_deref())
 }
 
 /// `value` as the document writes a boolean: `True` or `False`.
 pub(super) fn boolean(value: bool) -> &'static str {
     if value { "True" } else { "False" }
-}
-
-/// The value of boolean attribute `key` of input `number`: `None` when the
-/// input or the attribute is missing or holds anything else.
-pub(super) fn input_flag(xml: &str, number: u32, key: &str) -> Option<bool> {
-    match input(xml, number)
-        .and_then(|header| attr(&header, key))
-        .as_deref()
-    {
-        Some("True") => Some(true),
-        Some("False") => Some(false),
-        _ => None,
-    }
-}
-
-/// The value of boolean attribute `key` of the master audio bus.
-pub(super) fn master_flag(xml: &str, key: &str) -> Option<bool> {
-    match master_attr(xml, key).as_deref() {
-        Some("True") => Some(true),
-        Some("False") => Some(false),
-        _ => None,
-    }
-}
-
-/// Whether the document lists audio bus `letter`, such as `A`.
-pub(super) fn has_bus(xml: &str, letter: char) -> bool {
-    xml.contains(&format!("<bus{letter} ")) || xml.contains(&format!("<bus{letter}>"))
 }
 
 /// The input on Program, if the document names one.
@@ -134,58 +481,103 @@ pub(super) fn preview(xml: &str) -> Option<u32> {
     bus(xml, "preview")
 }
 
-/// Put `input` on Program.
-pub(super) fn set_program(xml: &mut String, input: u32) {
-    put_element(xml, "active", &input.to_string());
-}
-
-/// Put `input` on Preview.
-pub(super) fn set_preview(xml: &mut String, input: u32) {
-    put_element(xml, "preview", &input.to_string());
-}
-
-/// The input number in element `name`, if it holds one.
+/// The input number in the root's element `name`, if it holds one.
 fn bus(xml: &str, name: &str) -> Option<u32> {
     element(xml, name)?.parse().ok()
 }
 
-/// The value of attribute `key` in `text`, the inside of a start tag, as
-/// written: entities are not decoded.
-fn raw_attr<'a>(text: &'a str, key: &str) -> Option<&'a str> {
-    let pattern = format!("{key}=\"");
-    let start = text
-        .match_indices(&pattern)
-        .find(|(at, _)| *at == 0 || text[..*at].ends_with(char::is_whitespace))?
-        .0
-        + pattern.len();
-    text[start..].split('"').next()
+/// Whether the root has both elements a take writes, `<active>` for
+/// Program and `<preview>` for Preview.
+pub(super) fn has_buses(xml: &str) -> bool {
+    scan(xml)
+        .is_some_and(|scan| scan.find(&["active"]).is_some() && scan.find(&["preview"]).is_some())
 }
 
-/// The value of attribute `key` in `text`, the inside of a start tag, with
-/// its entities decoded.
-pub(super) fn attr(text: &str, key: &str) -> Option<String> {
-    raw_attr(text, key).map(unescape)
+/// Put `input` on Program. A document without `<active>` is left
+/// unchanged, and the result is false.
+pub(super) fn set_program(xml: &mut String, input: u32) -> bool {
+    put_element(xml, "active", &input.to_string())
 }
 
-/// The inside of every input's start tag, in document order: the text
-/// between `<input ` and `>`.
+/// Put `input` on Preview. A document without `<preview>` is left
+/// unchanged, and the result is false.
+pub(super) fn set_preview(xml: &mut String, input: u32) -> bool {
+    put_element(xml, "preview", &input.to_string())
+}
+
+/// Put `program` on Program and `preview` on Preview. A document without
+/// either element is left unchanged, and the result is false.
+pub(super) fn set_buses(xml: &mut String, program: u32, preview: u32) -> bool {
+    edit(xml, |scan| {
+        Some(vec![
+            fill(scan, scan.find(&["active"])?, &program.to_string()),
+            fill(scan, scan.find(&["preview"])?, &preview.to_string()),
+        ])
+    })
+}
+
+/// Record `path` as the document's preset: the text of the root's
+/// `<preset>`, or a new `<preset>` before `<inputs>` when there is none. A
+/// document with neither is left unchanged, and the result is false.
+pub(super) fn put_preset(xml: &mut String, path: &str) -> bool {
+    let path = escape(path);
+    edit(xml, |scan| {
+        let edit = match scan.find(&["preset"]) {
+            Some(preset) => fill(scan, preset, &path),
+            None => {
+                let at = scan.elements[scan.find(&["inputs"])?].whole.start;
+                (at..at, format!("<preset>{path}</preset>"))
+            }
+        };
+        Some(vec![edit])
+    })
+}
+
+/// The text an `XMLTEXT` query for `path` reads, as written in the
+/// document, entities not decoded: an input attribute, as
+/// `vmix/inputs/input[1]/@title` names the title of the first input listed,
+/// or the text of an element of the root, as `vmix/version`.
+pub(super) fn xmltext(xml: &str, path: &str) -> Option<String> {
+    let scan = scan(xml)?;
+    let path = path.strip_prefix("vmix/")?;
+    if let Some(selector) = path.strip_prefix("inputs/input[") {
+        let (position, attribute) = selector.split_once("]/@")?;
+        let position = position.parse::<usize>().ok()?.checked_sub(1)?;
+        let input = scan.inputs().nth(position)?;
+        return raw_attr(scan.attributes(input), attribute).map(str::to_owned);
+    }
+    Some(scan.content(scan.find(&[path])?).to_owned())
+}
+
+// Inputs.
+
+/// The text of every input's start tag after its name, in document order:
+/// its attributes, as [`attr`] reads them.
 pub(super) fn inputs(xml: &str) -> Vec<String> {
-    xml.split("<input ")
-        .skip(1)
-        .filter_map(|part| part.find('>').map(|end| part[..end].to_owned()))
-        .collect()
+    scan(xml).map_or_else(Vec::new, |scan| {
+        scan.inputs()
+            .map(|input| scan.attributes(input).to_owned())
+            .collect()
+    })
 }
 
-/// Whether the input start tag `header` carries number `number`.
-fn has_number(header: &str, number: u32) -> bool {
-    attr(header, "number").as_deref() == Some(number.to_string().as_str())
-}
-
-/// The start tag of the first input numbered `number`.
+/// The text of the start tag after its name of the first input numbered
+/// `number`: its attributes, as [`attr`] reads them.
 pub(super) fn input(xml: &str, number: u32) -> Option<String> {
-    inputs(xml)
-        .into_iter()
-        .find(|header| has_number(header, number))
+    let scan = scan(xml)?;
+    Some(scan.attributes(scan.input(number)?).to_owned())
+}
+
+/// Attribute `key` of input `number`, with its entities decoded.
+pub(super) fn input_attr(xml: &str, number: u32, key: &str) -> Option<String> {
+    let scan = scan(xml)?;
+    scan.attr(scan.input(number)?, key)
+}
+
+/// The value of boolean attribute `key` of input `number`: `None` when the
+/// input or the attribute is missing or holds anything else.
+pub(super) fn input_flag(xml: &str, number: u32, key: &str) -> Option<bool> {
+    parse_flag(input_attr(xml, number, key).as_deref())
 }
 
 /// The highest number among the input start tags `inputs`, or 0.
@@ -197,22 +589,17 @@ pub(super) fn highest_number(inputs: &[String]) -> u32 {
         .unwrap_or(0)
 }
 
-/// The byte range of the whole element of the input numbered `number`.
-pub(super) fn input_range(xml: &str, number: u32) -> Option<Range<usize>> {
-    for (start, _) in xml.match_indices("<input ") {
-        let header_end = start + xml[start..].find('>')?;
-        let header = &xml[start..header_end];
-        if !has_number(header, number) {
-            continue;
-        }
-        let end = if header.ends_with('/') {
-            header_end + 1
-        } else {
-            header_end + 1 + xml[header_end + 1..].find("</input>")? + "</input>".len()
-        };
-        return Some(start..end);
-    }
-    None
+/// The number of the input `value` names by number, key or title.
+pub(super) fn resolve(xml: &str, value: &str) -> Option<u32> {
+    inputs(xml)
+        .iter()
+        .find(|input| {
+            attr(input, "number").as_deref() == Some(value)
+                || attr(input, "key").as_deref() == Some(value)
+                || attr(input, "title").as_deref() == Some(value)
+        })
+        .and_then(|input| attr(input, "number"))
+        .and_then(|number| number.parse().ok())
 }
 
 /// The GUID-shaped key of the `index`th input key the simulator generates.
@@ -243,195 +630,156 @@ pub(super) fn next_colour_number(xml: &str) -> u32 {
         .unwrap_or_else(|| highest_number(&list) + 1)
 }
 
-/// Number the inputs 1, 2, 3 and so on, in document order.
-pub(super) fn renumber_inputs(xml: &mut String) {
-    const NUMBER: &str = " number=\"";
-    let replacements: Vec<_> = xml
-        .match_indices("<input ")
-        .enumerate()
-        .filter_map(|(index, (start, _))| {
-            let header_end = start + xml[start..].find('>')?;
-            let number_start = start + xml[start..header_end].find(NUMBER)? + NUMBER.len();
-            let number_end = number_start + xml[number_start..header_end].find('"')?;
-            Some((number_start..number_end, (index + 1).to_string()))
-        })
-        .collect();
-    for (range, number) in replacements.into_iter().rev() {
-        xml.replace_range(range, &number);
-    }
+/// Put the input element `element` in place of the input numbered
+/// `number`, or after the last input when none has that number. A document
+/// without an `<inputs>` element that can hold it, one with an end tag, is
+/// left unchanged, and the result is false.
+pub(super) fn place_input(xml: &mut String, number: u32, element: &str) -> bool {
+    edit(xml, |scan| {
+        let range = match scan.input(number) {
+            Some(input) => scan.elements[input].whole.clone(),
+            None => {
+                let end = match scan.inputs().last() {
+                    Some(last) => scan.elements[last].whole.end,
+                    None => scan.elements[scan.find(&["inputs"])?].content.as_ref()?.end,
+                };
+                end..end
+            }
+        };
+        Some(vec![(range, element.to_owned())])
+    })
 }
 
-/// Record `path` as the document's preset, adding a `<preset>` element
-/// before the inputs when there is none.
-pub(super) fn put_preset(xml: &mut String, path: &str) {
-    let path = escape(path);
-    if element(xml, "preset").is_some() {
-        put_element(xml, "preset", &path);
-    } else if let Some(at) = xml.find("<inputs>") {
-        xml.insert_str(at, &format!("<preset>{path}</preset>"));
-    }
+/// Remove input `number` and number the inputs left 1, 2, 3 and so on, in
+/// document order. A document without the input, or with another input
+/// without a number, is left unchanged, and the result is false.
+pub(super) fn remove_input(xml: &mut String, number: u32) -> bool {
+    edit(xml, |scan| {
+        let removed = scan.input(number)?;
+        let mut edits = vec![(scan.elements[removed].whole.clone(), String::new())];
+        let kept = scan.inputs().filter(|&input| input != removed);
+        for (index, input) in kept.enumerate() {
+            edits.push((scan.value_range(input, "number")?, (index + 1).to_string()));
+        }
+        Some(edits)
+    })
+}
+
+/// Set attribute `key` of input `number` to `value`, which must already be
+/// escaped. A document without the input, or an input without the
+/// attribute, is left unchanged, and the result is false.
+pub(super) fn set_attr(xml: &mut String, number: u32, key: &str, value: &str) -> bool {
+    edit(xml, |scan| {
+        let range = scan.value_range(scan.input(number)?, key)?;
+        Some(vec![(range, value.to_owned())])
+    })
+}
+
+/// Retitle input `number` `title`, as vMix does: its title, its short title
+/// and its text up to any child element (`catalog-20261123`). A
+/// self-closing input gains the text and an end tag. A document without the
+/// input, or an input without a title or a short title, is left unchanged,
+/// and the result is false.
+pub(super) fn rename_input(xml: &mut String, number: u32, title: &str) -> bool {
+    let title = escape(title);
+    edit(xml, |scan| {
+        let input = scan.input(number)?;
+        let text = match &scan.elements[input].content {
+            Some(content) => {
+                let leading = scan.content(input);
+                let end = content.start + leading.find('<').unwrap_or(leading.len());
+                (content.start..end, title.clone())
+            }
+            None => fill(scan, input, &title),
+        };
+        Some(vec![
+            (scan.value_range(input, "title")?, title.clone()),
+            (scan.value_range(input, "shortTitle")?, title.clone()),
+            text,
+        ])
+    })
 }
 
 /// Whether input `number` has a `<text>` field `name`.
 pub(super) fn has_text(xml: &str, number: u32, name: &str) -> bool {
-    input_range(xml, number).is_some_and(|range| {
-        xml[range].split("<text ").skip(1).any(|field| {
-            attr(field.split('>').next().unwrap_or(""), "name").as_deref() == Some(name)
-        })
+    scan(xml).is_some_and(|scan| scan.text_field(number, name).is_some())
+}
+
+/// Make `value` the text of the `<text>` field `name` of input `number`. A
+/// self-closing field gains the text and an end tag. A document without the
+/// field is left unchanged, and the result is false.
+pub(super) fn set_text(xml: &mut String, number: u32, name: &str, value: &str) -> bool {
+    let value = escape(value);
+    edit(xml, |scan| {
+        Some(vec![fill(scan, scan.text_field(number, name)?, &value)])
     })
 }
 
-/// Replace the text of the `<text>` field `name` of input `number`.
-pub(super) fn set_text(xml: &mut String, number: u32, name: &str, value: &str) {
-    let Some(range) = input_range(xml, number) else {
-        return;
-    };
-    let input = &xml[range.start..range.end];
-    let text_range = input.match_indices("<text ").find_map(|(start, _)| {
-        let header_end = start + input[start..].find('>')?;
-        if attr(&input[start..header_end], "name").as_deref() != Some(name) {
-            return None;
-        }
-        let text_start = header_end + 1;
-        let text_end = text_start + input[text_start..].find("</text>")?;
-        Some(range.start + text_start..range.start + text_end)
-    });
-    if let Some(range) = text_range {
-        xml.replace_range(range, &escape(value));
-    }
-}
+// Audio.
 
-/// Set attribute `key` of input `number` to `value`, which must already be
-/// escaped. An input without the attribute is left unchanged.
-pub(super) fn set_attr(xml: &mut String, number: u32, key: &str, value: &str) {
-    let Some(header) = input(xml, number) else {
-        return;
-    };
-    let Some(offset) = xml.find(&format!("<input {header}")) else {
-        return;
-    };
-    let Some(start) = header.find(&format!("{key}=\"")) else {
-        return;
-    };
-    let start = offset + "<input ".len() + start + key.len() + 2;
-    if let Some(end) = xml[start..].find('"') {
-        xml.replace_range(start..start + end, value);
-    }
-}
-
-/// Replace the text inside input `number`'s element, up to the next tag,
-/// with `body`, which must already be escaped. A self-closing input has no
-/// body to replace.
-pub(super) fn set_input_body(xml: &mut String, number: u32, body: &str) {
-    let Some(header) = input(xml, number).filter(|header| !header.ends_with('/')) else {
-        return;
-    };
-    let Some(start) = xml.find(&format!("<input {header}>")) else {
-        return;
-    };
-    let text_start = start + "<input ".len() + header.len() + 1;
-    if let Some(end) = xml[text_start..].find('<') {
-        xml.replace_range(text_start..text_start + end, body);
-    }
-}
-
-/// Set attribute `key` of the first element `name` to `value`.
-pub(super) fn set_named_attr(xml: &mut String, name: &str, key: &str, value: &str) {
-    let Some(start) = xml.find(&format!("<{name} ")) else {
-        return;
-    };
-    let Some(end) = xml[start..].find('>') else {
-        return;
-    };
-    let tag = &xml[start..start + end];
-    let Some(offset) = tag.find(&format!(" {key}=\"")) else {
-        return;
-    };
-    let value_start = start + offset + key.len() + 3;
-    let Some(value_end) = xml[value_start..].find('"') else {
-        return;
-    };
-    xml.replace_range(value_start..value_start + value_end, value);
-}
-
-/// Attribute `key` of the master audio bus.
+/// Attribute `key` of the master audio bus, `<master>` in `<audio>`, with
+/// its entities decoded.
 pub(super) fn master_attr(xml: &str, key: &str) -> Option<String> {
-    attr(xml.split("<master ").nth(1)?, key)
+    let scan = scan(xml)?;
+    scan.attr(scan.find(&["audio", "master"])?, key)
 }
+
+/// The value of boolean attribute `key` of the master audio bus.
+pub(super) fn master_flag(xml: &str, key: &str) -> Option<bool> {
+    parse_flag(master_attr(xml, key).as_deref())
+}
+
+/// Set attribute `key` of the master audio bus to `value`, which must
+/// already be escaped. A document without the bus, or a bus without the
+/// attribute, is left unchanged, and the result is false.
+pub(super) fn set_master_attr(xml: &mut String, key: &str, value: &str) -> bool {
+    edit(xml, |scan| {
+        let range = scan.value_range(scan.find(&["audio", "master"])?, key)?;
+        Some(vec![(range, value.to_owned())])
+    })
+}
+
+/// Whether the document lists audio bus `letter`, such as `A`, as `<busA>`
+/// in `<audio>`.
+pub(super) fn has_bus(xml: &str, letter: char) -> bool {
+    let name = format!("bus{letter}");
+    scan(xml).is_some_and(|scan| scan.find(&["audio", name.as_str()]).is_some())
+}
+
+// Transitions and overlays.
 
 /// The duration in milliseconds of transition button `slot`, such as `"2"`.
 pub(super) fn transition_duration(xml: &str, slot: &str) -> Option<u64> {
-    xml.split("<transition ")
-        .skip(1)
-        .find(|part| attr(part, "number").as_deref() == Some(slot))
-        .and_then(|part| attr(part, "duration"))
-        .and_then(|value| value.parse().ok())
+    let scan = scan(xml)?;
+    let button = scan
+        .children_named(scan.find(&["transitions"]), "transition")
+        .find(|&button| scan.attr(button, "number").as_deref() == Some(slot))?;
+    scan.attr(button, "duration")?.parse().ok()
 }
 
 /// Whether the document lists overlay `channel`.
 pub(super) fn has_overlay(xml: &str, channel: u32) -> bool {
-    xml.contains(&format!("<overlay number=\"{channel}\""))
+    scan(xml).is_some_and(|scan| scan.overlay(channel).is_some())
 }
 
 /// The input on overlay `channel`, if any.
 pub(super) fn overlay(xml: &str, channel: u32) -> Option<u32> {
-    let key = format!("<overlay number=\"{channel}\"");
-    let rest = xml.split_once(&key)?.1;
-    if rest.starts_with(" />") {
-        return None;
-    }
-    rest.strip_prefix('>')?.split('<').next()?.parse().ok()
+    let scan = scan(xml)?;
+    scan.content(scan.overlay(channel)?).parse().ok()
 }
 
-/// Put `input` on overlay `channel`, or clear the channel with `None`.
-pub(super) fn put_overlay(xml: &mut String, channel: u32, input: Option<u32>) {
-    let key = format!("<overlay number=\"{channel}\"");
-    let Some(start) = xml.find(&key) else {
-        return;
-    };
-    let Some(tag_end) = xml[start..].find('>').map(|end| start + end + 1) else {
-        return;
-    };
-    // An empty channel is self-closing; only an occupied one has a closing
-    // tag, and a later channel's must not be taken for it.
-    let end = if xml[..tag_end].ends_with("/>") {
-        tag_end
-    } else if let Some(end) = xml[tag_end..].find("</overlay>") {
-        tag_end + end + "</overlay>".len()
-    } else {
-        return;
-    };
-    let replacement = input.map_or_else(
-        || format!("{key} />"),
-        |input| format!("{key}>{input}</overlay>"),
-    );
-    xml.replace_range(start..end, &replacement);
-}
-
-/// The number of the input `value` names by number, key or title.
-pub(super) fn resolve(xml: &str, value: &str) -> Option<u32> {
-    inputs(xml)
-        .iter()
-        .find(|input| {
-            attr(input, "number").as_deref() == Some(value)
-                || attr(input, "key").as_deref() == Some(value)
-                || attr(input, "title").as_deref() == Some(value)
-        })
-        .and_then(|input| attr(input, "number"))
-        .and_then(|number| number.parse().ok())
-}
-
-/// The text an `XMLTEXT` query for `path` reads, as written in the
-/// document, entities not decoded: an input attribute, such as
-/// `vmix/inputs/input[1]/@title`, or an element's contents.
-pub(super) fn xmltext(xml: &str, path: &str) -> Option<String> {
-    if let Some(selector) = path.strip_prefix("vmix/inputs/input[") {
-        let (number, attribute) = selector.split_once("]/@")?;
-        let number = number.parse::<usize>().ok()?;
-        let list = inputs(xml);
-        return raw_attr(list.get(number.checked_sub(1)?)?, attribute).map(str::to_owned);
-    }
-    element(xml, path.strip_prefix("vmix/").unwrap_or(path))
+/// Put `input` on overlay `channel`, or clear the channel with `None`. An
+/// empty channel closes in its start tag, as vMix writes it. A document
+/// without the channel is left unchanged, and the result is false.
+pub(super) fn put_overlay(xml: &mut String, channel: u32, input: Option<u32>) -> bool {
+    edit(xml, |scan| {
+        let overlay = scan.overlay(channel)?;
+        let edit = match input {
+            Some(input) => fill(scan, overlay, &input.to_string()),
+            None => empty(scan, overlay),
+        };
+        Some(vec![edit])
+    })
 }
 
 #[cfg(test)]
@@ -439,8 +787,8 @@ mod tests {
     use super::*;
 
     const XML: &str = "<vmix><inputs>\
-        <input key=\"a\" number=\"1\" type=\"Colour\" title=\"A\" volume=\"100\">A</input>\
-        <input key=\"b\" number=\"2\" type=\"Blank\" title=\"B\" />\
+        <input key=\"a\" number=\"1\" type=\"Colour\" title=\"A\" shortTitle=\"A\" volume=\"100\">A</input>\
+        <input key=\"b\" number=\"2\" type=\"Blank\" title=\"B\" shortTitle=\"B\" />\
         </inputs><overlays><overlay number=\"1\" /><overlay number=\"2\">1</overlay></overlays>\
         <preview>2</preview><active>1</active><fadeToBlack>False</fadeToBlack></vmix>";
 
@@ -448,12 +796,15 @@ mod tests {
     fn buses_and_flags_read_their_elements() {
         let mut xml = XML.to_owned();
         assert_eq!((program(&xml), preview(&xml)), (Some(1), Some(2)));
-        set_program(&mut xml, 2);
-        set_preview(&mut xml, 1);
+        assert!(set_program(&mut xml, 2));
+        assert!(set_preview(&mut xml, 1));
         assert_eq!((program(&xml), preview(&xml)), (Some(2), Some(1)));
+        assert!(set_buses(&mut xml, 1, 2));
+        assert_eq!((program(&xml), preview(&xml)), (Some(1), Some(2)));
         assert_eq!(flag(&xml, "fadeToBlack"), Some(false));
         assert_eq!(flag(&xml, "streaming"), None);
         assert_eq!(program("<vmix />"), None);
+        assert!(has_buses(&xml) && !has_buses("<vmix><active>1</active></vmix>"));
     }
 
     #[test]
@@ -462,9 +813,24 @@ mod tests {
         assert_eq!(overlay(&xml, 1), None);
         assert_eq!(overlay(&xml, 2), Some(1));
         assert!(has_overlay(&xml, 2) && !has_overlay(&xml, 3));
-        put_overlay(&mut xml, 1, Some(2));
-        put_overlay(&mut xml, 2, None);
+        assert!(put_overlay(&mut xml, 1, Some(2)));
+        assert!(put_overlay(&mut xml, 2, None));
         assert!(xml.contains("<overlay number=\"1\">2</overlay><overlay number=\"2\" />"));
+        // Clearing an empty channel leaves it as it is.
+        assert!(put_overlay(&mut xml, 2, None));
+        assert!(xml.contains("<overlay number=\"1\">2</overlay><overlay number=\"2\" />"));
+    }
+
+    #[test]
+    fn an_overlay_channel_keeps_its_other_attributes() {
+        let mut xml = "<vmix><overlays><overlay number=\"1\" preview=\"True\">3</overlay>\
+            </overlays></vmix>"
+            .to_owned();
+        assert_eq!(overlay(&xml, 1), Some(3));
+        assert!(put_overlay(&mut xml, 1, None));
+        assert!(xml.contains("<overlay number=\"1\" preview=\"True\" />"));
+        assert!(put_overlay(&mut xml, 1, Some(2)));
+        assert!(xml.contains("<overlay number=\"1\" preview=\"True\">2</overlay>"));
     }
 
     #[test]
@@ -473,19 +839,35 @@ mod tests {
         assert_eq!(resolve(&xml, "B"), Some(2));
         assert_eq!(resolve(&xml, "a"), Some(1));
         assert_eq!(next_colour_number(&xml), 2);
-        set_attr(&mut xml, 1, "volume", "6.25");
-        set_input_body(&mut xml, 1, "Renamed");
-        assert!(xml.contains("volume=\"6.25\">Renamed</input>"));
-        let range = input_range(&xml, 1).expect("input 1");
-        xml.replace_range(range, "");
-        renumber_inputs(&mut xml);
+        assert!(set_attr(&mut xml, 1, "volume", "6.25"));
+        assert!(rename_input(&mut xml, 1, "Renamed"));
+        assert!(
+            xml.contains(
+                "title=\"Renamed\" shortTitle=\"Renamed\" volume=\"6.25\">Renamed</input>"
+            )
+        );
+        assert!(remove_input(&mut xml, 1));
         assert_eq!(inputs(&xml).len(), 1);
-        assert!(has_number(&inputs(&xml)[0], 1));
+        assert_eq!(attr(&inputs(&xml)[0], "number").as_deref(), Some("1"));
         assert_eq!(
             xmltext(&xml, "vmix/inputs/input[1]/@title").as_deref(),
             Some("B")
         );
         assert_eq!(xmltext(&xml, "vmix/active").as_deref(), Some("1"));
+        assert!(place_input(&mut xml, 2, "<input number=\"2\" />"));
+        assert!(xml.contains("<input number=\"2\" /></inputs>"));
+        assert!(place_input(&mut xml, 1, "<input number=\"1\" />"));
+        assert_eq!(inputs(&xml).len(), 2);
+        assert_eq!(resolve(&xml, "B"), None);
+    }
+
+    #[test]
+    fn a_self_closing_input_gains_its_text_when_renamed() {
+        let mut xml = XML.to_owned();
+        assert!(rename_input(&mut xml, 2, "C & D"));
+        assert!(
+            xml.contains("title=\"C &amp; D\" shortTitle=\"C &amp; D\">C &amp; D</input></inputs>")
+        );
     }
 
     #[test]
@@ -523,7 +905,201 @@ mod tests {
         assert!(!has_text(xml, 1, "Other.Text"));
         assert!(!has_text(xml, 2, "Headline.Text"));
         let mut xml = xml.to_owned();
-        set_text(&mut xml, 1, "Headline.Text", "A & B");
+        assert!(set_text(&mut xml, 1, "Headline.Text", "A & B"));
         assert!(xml.contains(">A &amp; B</text>"));
+    }
+
+    #[test]
+    fn a_self_closing_text_field_gains_its_text() {
+        let mut xml = "<vmix><inputs><input key=\"k\" number=\"1\" type=\"GT\" title=\"T\">T\
+            <text index=\"0\" name=\"Headline.Text\" /><text index=\"1\" name=\"Other\" />\
+            </input></inputs></vmix>"
+            .to_owned();
+        assert!(set_text(&mut xml, 1, "Headline.Text", "new"));
+        assert!(xml.contains(
+            "<text index=\"0\" name=\"Headline.Text\">new</text><text index=\"1\" name=\"Other\" />"
+        ));
+    }
+
+    #[test]
+    fn quoted_values_hide_markup_and_attribute_names() {
+        // A `>`, a `/>` and text that reads `key="` inside values, in either
+        // quote.
+        let mut xml = "<vmix><inputs>\
+            <input key=\"a\" number=\"1\" title=\"Mic volume=\" note='x muted=\"True\" />' \
+            muted=\"False\" volume=\"100\" shortTitle=\"A > B\">A</input>\
+            <input key=\"b\" number=\"2\" title=\"in/>out\" shortTitle=\"b\" />\
+            </inputs></vmix>"
+            .to_owned();
+        assert_eq!(input_attr(&xml, 1, "volume").as_deref(), Some("100"));
+        assert_eq!(input_attr(&xml, 1, "muted").as_deref(), Some("False"));
+        assert_eq!(input_attr(&xml, 1, "shortTitle").as_deref(), Some("A > B"));
+        assert_eq!(input_attr(&xml, 2, "title").as_deref(), Some("in/>out"));
+        assert_eq!(
+            xmltext(&xml, "vmix/inputs/input[1]/@volume").as_deref(),
+            Some("100")
+        );
+        assert!(set_attr(&mut xml, 1, "volume", "6.25"));
+        assert!(set_attr(&mut xml, 1, "muted", "True"));
+        assert!(xml.contains(
+            "title=\"Mic volume=\" note='x muted=\"True\" />' muted=\"True\" volume=\"6.25\""
+        ));
+        assert!(remove_input(&mut xml, 2));
+        assert!(xml.ends_with(">A</input></inputs></vmix>"), "{xml}");
+    }
+
+    #[test]
+    fn attribute_names_are_matched_whole() {
+        let mut xml = "<vmix><inputs><input key=\"a\" number=\"1\" subtitle=\"S\" title=\"T\" \
+            shortTitle=\"T\" unmuted=\"x\" muted=\"False\" gainvolume=\"7\" volume=\"100\">T</input>\
+            </inputs><audio><master headphonesVolume=\"100\" volume=\"100\" /></audio></vmix>"
+            .to_owned();
+        assert_eq!(input_attr(&xml, 1, "title").as_deref(), Some("T"));
+        assert_eq!(input_attr(&xml, 1, "volume").as_deref(), Some("100"));
+        assert!(rename_input(&mut xml, 1, "New"));
+        assert!(set_attr(&mut xml, 1, "muted", "True"));
+        assert!(set_attr(&mut xml, 1, "volume", "6.25"));
+        assert!(set_master_attr(&mut xml, "volume", "1"));
+        assert_eq!(
+            xml,
+            "<vmix><inputs><input key=\"a\" number=\"1\" subtitle=\"S\" title=\"New\" \
+            shortTitle=\"New\" unmuted=\"x\" muted=\"True\" gainvolume=\"7\" volume=\"6.25\">New</input>\
+            </inputs><audio><master headphonesVolume=\"100\" volume=\"1\" /></audio></vmix>"
+        );
+    }
+
+    #[test]
+    fn comments_are_not_elements() {
+        let xml = "<!-- before --><vmix><inputs>\
+            <input key=\"a\" number=\"1\" title=\"A\" />\
+            <!-- <input key=\"old\" number=\"4\" title=\"Old\" /> -->\
+            <input key=\"c\" number=\"2\" title=\"C\" />\
+            </inputs><!-- <preview>4</preview> --><preview>1</preview></vmix><!-- after -->\r\n";
+        assert_eq!(inputs(xml).len(), 2);
+        assert_eq!(resolve(xml, "4"), None);
+        assert_eq!(resolve(xml, "Old"), None);
+        assert_eq!(preview(xml), Some(1));
+        assert_eq!(
+            xmltext(xml, "vmix/inputs/input[2]/@title").as_deref(),
+            Some("C")
+        );
+    }
+
+    #[test]
+    fn nested_elements_do_not_stand_in_for_the_root_elements() {
+        let mut xml = "<vmix><inputs><input key=\"a\" number=\"1\" title=\"A\">A\
+            <overlay number=\"1\">3</overlay><text name=\"t\">x</text></input></inputs>\
+            <mix number=\"2\"><preview>5</preview><active>6</active></mix>\
+            <overlays><overlay number=\"1\" /></overlays>\
+            <preview>2</preview><active>1</active>\
+            <audio><busA volume=\"100\" muted=\"True\" /><master volume=\"100\" /></audio></vmix>"
+            .to_owned();
+        assert_eq!((program(&xml), preview(&xml)), (Some(1), Some(2)));
+        assert_eq!(overlay(&xml, 1), None);
+        assert!(has_overlay(&xml, 1) && !has_overlay(&xml, 2));
+        assert_eq!(master_attr(&xml, "muted"), None);
+        assert!(has_bus(&xml, 'A') && !has_bus(&xml, 'B'));
+        assert!(!has_element(&xml, "text"));
+        assert!(set_preview(&mut xml, 1));
+        assert!(xml.contains("<mix number=\"2\"><preview>5</preview><active>6</active></mix>"));
+        assert!(xml.contains("<preview>1</preview><active>1</active>"));
+        assert!(!set_master_attr(&mut xml, "muted", "True"));
+    }
+
+    #[test]
+    fn whitespace_other_than_a_space_separates_names_and_attributes() {
+        let mut xml = "<vmix><inputs>\r\n\
+            <input\tkey=\"a\"\r\nnumber=\"1\" title=\"A\" />\n\
+            <input key=\"b\"\nnumber=\"2\"\ttitle=\"B\" />\n\
+            <input key=\"c\" number=\"3\" title=\"C\" />\n\
+            </inputs><audio><master volume=\"100\"\r\n\tmuted=\"False\" /></audio></vmix>"
+            .to_owned();
+        assert_eq!(
+            xmltext(&xml, "vmix/inputs/input[2]/@title").as_deref(),
+            Some("B")
+        );
+        assert_eq!(master_flag(&xml, "muted"), Some(false));
+        assert!(remove_input(&mut xml, 1));
+        assert_eq!(resolve(&xml, "B"), Some(1));
+        assert_eq!(resolve(&xml, "C"), Some(2));
+        assert!(set_master_attr(&mut xml, "muted", "True"));
+        assert_eq!(master_flag(&xml, "muted"), Some(true));
+    }
+
+    /// A write to a document, reporting whether it applied.
+    type Write = fn(&mut String) -> bool;
+
+    #[test]
+    fn writes_report_a_missing_target_and_change_nothing() {
+        let xml = "<vmix><inputs /><overlays><overlay number=\"1\" /></overlays>\
+            <audio><master volume=\"100\" /></audio></vmix>";
+        let titled = "<vmix><inputs><input key=\"a\" number=\"1\" title=\"A\" />\
+            <input key=\"b\" title=\"B\" /></inputs></vmix>";
+        let writes: [(&str, Write); 16] = [
+            (xml, |xml| put_element(xml, "streaming", "False")),
+            (xml, |xml| set_program(xml, 1)),
+            (xml, |xml| set_preview(xml, 1)),
+            ("<vmix><active>1</active></vmix>", |xml| {
+                set_buses(xml, 1, 2)
+            }),
+            ("<vmix><version /></vmix>", |xml| put_preset(xml, "p")),
+            (xml, |xml| place_input(xml, 1, "<input />")),
+            (xml, |xml| remove_input(xml, 1)),
+            (titled, |xml| remove_input(xml, 1)),
+            (titled, |xml| set_attr(xml, 1, "volume", "1")),
+            (titled, |xml| set_attr(xml, 2, "title", "C")),
+            (titled, |xml| rename_input(xml, 1, "C")),
+            (titled, |xml| set_text(xml, 1, "Headline.Text", "x")),
+            (xml, |xml| set_master_attr(xml, "muted", "True")),
+            ("<vmix />", |xml| set_master_attr(xml, "volume", "1")),
+            (xml, |xml| put_overlay(xml, 2, Some(1))),
+            ("<vmix><inputs><unclosed></inputs></vmix>", |xml| {
+                put_element(xml, "inputs", "")
+            }),
+        ];
+        for (index, (document, write)) in writes.into_iter().enumerate() {
+            let mut edited = document.to_owned();
+            assert!(!write(&mut edited), "write {index}");
+            assert_eq!(edited, document, "write {index}");
+        }
+    }
+
+    #[test]
+    fn the_scanner_walks_well_formed_markup_and_refuses_the_rest() {
+        for accepted in [
+            "<vmix />",
+            "<vmix></vmix>\r\n",
+            " <!-- a comment --> <vmix a='1' b = \"2\"><x/><y >t</y ></vmix>\n<!-- -->",
+            "<vmix><a title=\"&lt;&gt; > / />\" other='\"'>&amp; > text</a></vmix>",
+            "<vmix><Ünïcode é=\"✓\">日本</Ünïcode><a-b.c:d _e=\"1\" /></vmix>",
+        ] {
+            assert!(scannable(accepted), "{accepted}");
+        }
+        for refused in [
+            "",
+            "text",
+            "<vmix>",
+            "<vmix></vmix",
+            "<vmix></other>",
+            "<vmix><a></vmix></a>",
+            "<vmix></vmix><vmix></vmix>",
+            "<vmix></vmix>trailing",
+            "leading<vmix></vmix>",
+            "<vmix><!-- open </vmix>",
+            "<vmix a=\"1></vmix>",
+            "<vmix a='1\"></vmix>",
+            "<vmix a=1></vmix>",
+            "<vmix a></vmix>",
+            "<vmix a=\"1\"b=\"2\"></vmix>",
+            "<vmix a=\"1\"",
+            "<vmix><![CDATA[x]]></vmix>",
+            "<?xml version=\"1.0\"?><vmix />",
+            "<!DOCTYPE vmix><vmix />",
+            "<vmix>< a/></vmix>",
+            "<vmix><1a /></vmix>",
+            "<vmix / >",
+        ] {
+            assert!(!scannable(refused), "{refused}");
+        }
     }
 }

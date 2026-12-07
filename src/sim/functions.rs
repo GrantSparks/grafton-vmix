@@ -11,6 +11,7 @@ use std::{collections::BTreeMap, time::Duration};
 
 use super::{
     clock::Step,
+    command::Function,
     fade,
     records::{EffectOrigin, GtStingerPhase},
     switcher::{self, Action, AudioEvent, MasterLevel, State},
@@ -76,43 +77,33 @@ const GT_START_STAGED_TALLY_PUSHES: u8 = 2;
 /// Before `ACTS OK InputPlaying <source> 0` when its source stops.
 const GT_STOP_TALLY_PUSHES: u8 = 2;
 
-/// A FUNCTION command's name and its decoded query parameters.
+/// A FUNCTION's name and its decoded query parameters.
 struct Request<'a> {
     name: &'a str,
     parameters: BTreeMap<&'a str, String>,
 }
 
 impl<'a> Request<'a> {
-    /// Split `command` into the function name and its `&`-separated
-    /// `Key=Value` parameters, decoded as vMix decodes them: `+` is a space,
-    /// then `%XX` escapes. A repeated key keeps its last value.
-    fn parse(command: &'a str) -> Self {
-        let (name, query) = split(command);
-        let parameters = query
+    /// The name of `function` and its query's `&`-separated `Key=Value`
+    /// parameters, decoded as vMix decodes them: `+` is a space, then `%XX`
+    /// escapes. A repeated key keeps its last value.
+    fn parse(function: Function<'a>) -> Self {
+        let parameters = function
+            .query
             .split('&')
             .filter_map(|part| part.split_once('='))
             .map(|(key, value)| (key, percent_decode(&value.replace('+', " "))))
             .collect();
-        Self { name, parameters }
+        Self {
+            name: function.name,
+            parameters,
+        }
     }
 
     /// The decoded value of parameter `key`.
     fn get(&self, key: &str) -> Option<&str> {
         self.parameters.get(key).map(String::as_str)
     }
-}
-
-/// The function name and the raw query of FUNCTION `command`: the words
-/// after `FUNCTION`, split at the first space.
-fn split(command: &str) -> (&str, &str) {
-    let rest = command.strip_prefix("FUNCTION").unwrap_or("").trim_start();
-    rest.split_once(' ').unwrap_or((rest, ""))
-}
-
-/// The name of the function FUNCTION `command` requests, as the simulator
-/// matches it against the functions it models: exactly, case included.
-pub(super) fn name(command: &str) -> &str {
-    split(command).0
 }
 
 /// Decode `%XX` escapes, leaving a `%` without two hex digits as it is, and
@@ -259,12 +250,22 @@ impl Level {
     }
 }
 
-/// Prepare the FUNCTION `command`: apply the effects whose pushes precede
-/// its reply, queue the rest on the switcher's clock, record it when the
-/// captures do not characterise it, and return the reply vMix gives it.
-pub(super) fn prepare(state: &mut State, command: &str, origin: &EffectOrigin) -> &'static str {
-    let request = Request::parse(command);
-    match plan(state, &request) {
+/// Prepare a FUNCTION that names `function`, or no function when `None`:
+/// apply the effects whose pushes precede its reply, queue the rest on the
+/// switcher's clock, record it when the captures do not characterise it,
+/// and return the reply vMix gives it.
+pub(super) fn prepare(
+    state: &mut State,
+    function: Option<Function<'_>>,
+    origin: &EffectOrigin,
+) -> &'static str {
+    let outcome = match function {
+        Some(function) => plan(state, &Request::parse(function)),
+        // Every captured FUNCTION names its function a single space after
+        // the keyword.
+        None => Outcome::Uncharacterised("FUNCTION without a name after a single space".to_owned()),
+    };
+    match outcome {
         Outcome::Perform { now, later } => {
             for action in now {
                 state.apply(action, origin.clone(), None);
@@ -299,15 +300,20 @@ fn plan(state: &mut State, request: &Request<'_>) -> Outcome {
     let input = InputParameter::of(&state.xml, request);
     let value = request.get("Value");
     let result = match name {
-        "PreviewInput" => preview_input(request, input),
-        "CutDirect" => input.required(name).map(|input| {
+        "PreviewInput" => preview_input(&state.xml, request, input),
+        "CutDirect" => input.required(name).and_then(|input| {
             if Some(input) == xml::program(&state.xml) {
                 // The second command of `pipeline-current-drop` in
                 // `events-20261123` names the input still on Program.
-                return Outcome::Ignore;
+                return Ok(Outcome::Ignore);
+            }
+            if !xml::has_element(&state.xml, "active") {
+                return Err(Outcome::Uncharacterised(format!(
+                    "{name} without an active element"
+                )));
             }
             let generation = state.next_cut_generation();
-            Outcome::after(CUT_DELAY, Action::Cut { input, generation })
+            Ok(Outcome::after(CUT_DELAY, Action::Cut { input, generation }))
         }),
         "Cut" => cut(state, request, input),
         "SetVolumeFade" => volume_fade(state, request, input),
@@ -341,15 +347,30 @@ fn plan(state: &mut State, request: &Request<'_>) -> Outcome {
                 )))
             }
         }),
-        // `catalog-20261123`.
+        // `catalog-20261123`, `disposable-catalog-20261123`: both
+        // projects listed inputs, as vMix always does.
         "AddInput" if value.is_some_and(|value| value.starts_with("Colour|")) => {
-            Ok(Outcome::after(ADD_INPUT_DELAY, Action::AddColour))
+            if xml::inputs(&state.xml).is_empty() {
+                Err(Outcome::Uncharacterised(
+                    "AddInput to a document without inputs".to_owned(),
+                ))
+            } else {
+                Ok(Outcome::after(ADD_INPUT_DELAY, Action::AddColour))
+            }
         }
         "AddInput" => Err(Outcome::Uncharacterised(
             "AddInput of a type other than Colour".to_owned(),
         )),
         "SetInputName" => input.required(name).and_then(|input| {
             let title = required(name, "Value", value)?.to_owned();
+            let titled = ["title", "shortTitle"]
+                .iter()
+                .all(|key| xml::input_attr(&state.xml, input, key).is_some());
+            if !titled {
+                return Err(Outcome::Uncharacterised(format!(
+                    "{name} of an input without a title or short title"
+                )));
+            }
             Ok(Outcome::after(
                 AFTER_ACKNOWLEDGMENT,
                 Action::Rename { input, title },
@@ -457,8 +478,12 @@ fn slot(name: &str, prefix: &str) -> Option<u32> {
         .filter(|slot| SLOTS.contains(slot))
 }
 
-/// `PreviewInput`, on the main mix only.
-fn preview_input(request: &Request<'_>, input: InputParameter) -> Result<Outcome, Outcome> {
+/// `PreviewInput`, on the main mix only, of the document `xml`.
+fn preview_input(
+    xml: &str,
+    request: &Request<'_>,
+    input: InputParameter,
+) -> Result<Outcome, Outcome> {
     match request.get("Mix") {
         // `main-mix` in `edges-20261123`.
         None | Some("0") => {}
@@ -473,9 +498,15 @@ fn preview_input(request: &Request<'_>, input: InputParameter) -> Result<Outcome
     match input {
         // `missing-preview-input` in `drive-20261123-corrected`: `Input=99`.
         InputParameter::Unknown => Ok(Outcome::Ignore),
-        input => input
-            .required(request.name)
-            .map(|input| Outcome::after(Duration::ZERO, Action::Preview { input })),
+        input => {
+            let input = input.required(request.name)?;
+            if !xml::has_element(xml, "preview") {
+                return Err(Outcome::Uncharacterised(
+                    "PreviewInput without a preview element".to_owned(),
+                ));
+            }
+            Ok(Outcome::after(Duration::ZERO, Action::Preview { input }))
+        }
     }
 }
 
@@ -546,18 +577,24 @@ fn audio(
                     "{name} of an input during a SetVolumeFade"
                 )));
             }
+            input_attr(state, input, "volume", name)?;
             Action::Volume {
                 input,
                 level,
                 event,
             }
         }
-        "SetMasterVolume" => Action::MasterLevel {
-            which: MasterLevel::Volume,
-            level: Level::parse(value).required(name)?,
-        },
+        "SetMasterVolume" => {
+            let level = Level::parse(value).required(name)?;
+            master_attr(state, "volume", name)?;
+            Action::MasterLevel {
+                which: MasterLevel::Volume,
+                level,
+            }
+        }
         "SetHeadphonesVolume" => {
             let level = Level::parse(value).required(name)?;
+            master_attr(state, "headphonesVolume", name)?;
             let which = MasterLevel::Headphones;
             // `headphones-volume` sent its event again after the reply,
             // before it answered the next command.
@@ -575,8 +612,10 @@ fn audio(
         "AudioOn" | "AudioOff" | "Audio" => {
             let input = input.required(name)?;
             let muted = match name {
-                "AudioOn" => false,
-                "AudioOff" => true,
+                "AudioOn" | "AudioOff" => {
+                    input_attr(state, input, "muted", name)?;
+                    name == "AudioOff"
+                }
                 _ => !input_flag(state, input, "muted", name)?,
             };
             Action::Mute {
@@ -588,8 +627,10 @@ fn audio(
         "SoloOn" | "SoloOff" | "Solo" => {
             let input = input.required(name)?;
             let on = match name {
-                "SoloOn" => true,
-                "SoloOff" => false,
+                "SoloOn" | "SoloOff" => {
+                    input_attr(state, input, "solo", name)?;
+                    name == "SoloOn"
+                }
                 _ => !input_flag(state, input, "solo", name)?,
             };
             Action::Solo { input, on, event }
@@ -601,8 +642,10 @@ fn audio(
         }
         "MasterAudioOn" | "MasterAudioOff" | "MasterAudio" => {
             let muted = match name {
-                "MasterAudioOn" => false,
-                "MasterAudioOff" => true,
+                "MasterAudioOn" | "MasterAudioOff" => {
+                    master_attr(state, "muted", name)?;
+                    name == "MasterAudioOff"
+                }
                 _ => !xml::master_flag(&state.xml, "muted").ok_or_else(|| {
                     Outcome::Uncharacterised(format!("{name} without a master bus"))
                 })?,
@@ -643,6 +686,29 @@ fn audio(
 fn input_flag(state: &State, input: u32, key: &str, name: &str) -> Result<bool, Outcome> {
     xml::input_flag(&state.xml, input, key)
         .ok_or_else(|| Outcome::Uncharacterised(format!("{name} of an input without audio")))
+}
+
+/// Check that `input` has attribute `key`, which a `name` request sets: the
+/// outcome of the request otherwise, which no capture characterises.
+fn input_attr(state: &State, input: u32, key: &str, name: &str) -> Result<(), Outcome> {
+    match xml::input_attr(&state.xml, input, key) {
+        Some(_) => Ok(()),
+        None => Err(Outcome::Uncharacterised(format!(
+            "{name} of an input without audio"
+        ))),
+    }
+}
+
+/// Check that the master bus has attribute `key`, which a `name` request
+/// sets: the outcome of the request otherwise, which no capture
+/// characterises.
+fn master_attr(state: &State, key: &str, name: &str) -> Result<(), Outcome> {
+    match xml::master_attr(&state.xml, key) {
+        Some(_) => Ok(()),
+        None => Err(Outcome::Uncharacterised(format!(
+            "{name} without a master bus"
+        ))),
+    }
 }
 
 /// `SoloAllOff`, captured with one input soloed (`solo-all-off` in
@@ -688,6 +754,9 @@ fn named_transition(state: &mut State, request: &Request<'_>) -> Outcome {
         Ok(input) => input,
         Err(outcome) => return outcome,
     };
+    if !xml::has_buses(&state.xml) {
+        return Outcome::Uncharacterised(format!("{name} without a preview or active element"));
+    }
     let (duration, started_tally) = match request.get("Duration").map(str::parse::<u64>) {
         Some(Ok(milliseconds)) => (Duration::from_millis(milliseconds), false),
         Some(Err(_)) => {
@@ -709,6 +778,11 @@ fn transition_button(state: &mut State, slot: u32) -> Outcome {
     let Some(input) = xml::preview(&state.xml) else {
         return Outcome::Uncharacterised(format!("Transition{slot} without Preview"));
     };
+    if !xml::has_buses(&state.xml) {
+        return Outcome::Uncharacterised(format!(
+            "Transition{slot} without a preview or active element"
+        ));
+    }
     match xml::transition_duration(&state.xml, &slot.to_string()) {
         Some(milliseconds) => {
             Outcome::later(state.transition(input, Duration::from_millis(milliseconds)))
@@ -725,6 +799,12 @@ fn stinger(state: &mut State, request: &Request<'_>, slot: u32) -> Outcome {
         Ok(input) => input,
         Err(outcome) => return outcome,
     };
+    if !xml::has_buses(&state.xml) {
+        return Outcome::Uncharacterised(format!(
+            "{} without a preview or active element",
+            request.name
+        ));
+    }
     match state.stinger_gt_inputs.get(&slot).copied() {
         Some(source) => gt_stinger(state, source, input),
         None => Outcome::later(state.transition(input, STINGER_DURATION)),
@@ -940,13 +1020,19 @@ mod tests {
     use tokio::sync::broadcast;
 
     use super::*;
-    use crate::sim::{EffectKind, OperatorAction, StartedTransitionTallies, observation::Push};
+    use crate::sim::{
+        EffectKind, OperatorAction, StartedTransitionTallies, command::Command, observation::Push,
+    };
 
     /// Two NDI inputs with audio: Program 1, Preview 2.
     const XML: &str = "<vmix><version>29.0.0.47</version><preset>test</preset><inputs><input key=\"a\" number=\"1\" type=\"NDI\" title=\"A\" shortTitle=\"A\" muted=\"False\" volume=\"100\" /><input key=\"b\" number=\"2\" type=\"NDI\" title=\"B\" shortTitle=\"B\" muted=\"False\" volume=\"100\" /></inputs><overlays><overlay number=\"1\" /></overlays><preview>2</preview><active>1</active><fadeToBlack>False</fadeToBlack><transitions><transition number=\"1\" effect=\"Fade\" duration=\"500\" /></transitions><streaming>False</streaming><unknown preserved=\"yes\" /></vmix>\r\n";
 
+    /// Prepare the FUNCTION line `command`.
     fn prepared(state: &mut State, command: &str) -> &'static str {
-        prepare(state, command, &EffectOrigin::Console)
+        let Command::Function(function) = Command::parse(command) else {
+            panic!("not a FUNCTION line: {command}");
+        };
+        prepare(state, function, &EffectOrigin::Console)
     }
 
     #[test]
@@ -961,13 +1047,38 @@ mod tests {
 
     #[test]
     fn parameters_decode_plus_as_space_and_keep_the_last_repeat() {
-        let request = Request::parse("FUNCTION SetText Input=1&Value=a+b%2B&Value=c+d");
+        let request = Request::parse(Function {
+            name: "SetText",
+            query: "Input=1&Value=a+b%2B&Value=c+d",
+        });
         assert_eq!(request.name, "SetText");
         assert_eq!(request.get("Input"), Some("1"));
         assert_eq!(request.get("Value"), Some("c d"));
-        assert_eq!(Request::parse("FUNCTION Cut").name, "Cut");
-        assert_eq!(name("FUNCTION  Fade Input=1&Duration=5"), "Fade");
-        assert_eq!(name("FUNCTION"), "");
+        let bare = Request::parse(Function {
+            name: "Cut",
+            query: "",
+        });
+        assert_eq!(bare.name, "Cut");
+        assert!(bare.parameters.is_empty());
+    }
+
+    #[test]
+    fn a_function_line_without_a_name_after_a_single_space_changes_nothing() {
+        let mut state = State::new(XML.to_owned());
+        for command in [
+            "FUNCTION",
+            "FUNCTION ",
+            "FUNCTION  Fade Input=2&Duration=5",
+            "FUNCTION\tPreviewInput Input=1",
+        ] {
+            assert_eq!(prepared(&mut state, command), COMPLETED, "{command:?}");
+        }
+        assert!(state.pending.is_empty(), "nothing queued");
+        state.step_to(Duration::from_secs(10));
+        assert_eq!(state.xml, XML);
+        assert!(state.applied.is_empty());
+        let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+        assert_eq!(recorded, ["FUNCTION without a name after a single space"]);
     }
 
     #[test]
@@ -1115,6 +1226,235 @@ mod tests {
                 "Wipe with a Duration that is not whole",
             ]
         );
+    }
+
+    #[test]
+    fn an_edit_of_what_the_document_lacks_is_uncharacterised() {
+        let audio = XML
+            .replace(
+                "volume=\"100\" />",
+                "volume=\"100\" solo=\"False\" soloPFL=\"False\" />",
+            )
+            .replace(
+                "<streaming>",
+                "<audio><master volume=\"100\" muted=\"False\" headphonesVolume=\"100\" />\
+                 </audio><streaming>",
+            );
+        let inputs = audio
+            .find("<inputs>")
+            .zip(audio.find("</inputs>"))
+            .map(|(start, end)| audio[start..end + "</inputs>".len()].to_owned())
+            .expect("the inputs element");
+        let preset_and_inputs = format!("<preset>test</preset>{inputs}");
+        // Each modelled function that edits an element or attribute, with
+        // what the document lacks: a text it no longer holds and what
+        // replaces that text, then the command and what is recorded.
+        let without_audio = |name: &str| format!("{name} of an input without audio");
+        let without_buses = |name: &str| format!("{name} without a preview or active element");
+        let without_master = |name: &str| format!("{name} without a master bus");
+        let unrecorded = |change: &str| format!("{change} that the document cannot record");
+        let cases = [
+            (
+                "<preview>2</preview>",
+                "",
+                "PreviewInput Input=1",
+                "PreviewInput without a preview element".to_owned(),
+            ),
+            (
+                "<active>1</active>",
+                "",
+                "CutDirect Input=2",
+                "CutDirect without an active element".to_owned(),
+            ),
+            (
+                "<active>1</active>",
+                "",
+                "Cut",
+                "Cut without Program and Preview".to_owned(),
+            ),
+            (
+                "<active>1</active>",
+                "",
+                "Fade Input=2&Duration=500",
+                without_buses("Fade"),
+            ),
+            (
+                "<preview>2</preview>",
+                "",
+                "Merge Input=2",
+                without_buses("Merge"),
+            ),
+            (
+                "<active>1</active>",
+                "",
+                "Zoom Input=2",
+                without_buses("Zoom"),
+            ),
+            (
+                "<active>1</active>",
+                "",
+                "Wipe Input=2",
+                without_buses("Wipe"),
+            ),
+            (
+                "<active>1</active>",
+                "",
+                "Slide Input=2",
+                without_buses("Slide"),
+            ),
+            (
+                "<active>1</active>",
+                "",
+                "Transition1",
+                without_buses("Transition1"),
+            ),
+            (
+                "<active>1</active>",
+                "",
+                "Stinger1 Input=2",
+                without_buses("Stinger1"),
+            ),
+            (
+                "<overlay number=\"1\" />",
+                "",
+                "OverlayInput1In Input=2",
+                "OverlayInput1In, naming no overlay channel".to_owned(),
+            ),
+            (
+                " volume=\"100\" solo",
+                " solo",
+                "SetVolume Input=1&Value=50",
+                without_audio("SetVolume"),
+            ),
+            (
+                " volume=\"100\" solo",
+                " solo",
+                "SetVolumeFade Input=1&Value=50%2C200",
+                without_audio("SetVolumeFade"),
+            ),
+            (
+                " muted=\"False\" volume",
+                " volume",
+                "AudioOn Input=1",
+                without_audio("AudioOn"),
+            ),
+            (
+                " muted=\"False\" volume",
+                " volume",
+                "AudioOff Input=1",
+                without_audio("AudioOff"),
+            ),
+            (
+                " muted=\"False\" volume",
+                " volume",
+                "Audio Input=1",
+                without_audio("Audio"),
+            ),
+            (
+                " solo=\"False\"",
+                "",
+                "SoloOn Input=1",
+                without_audio("SoloOn"),
+            ),
+            (
+                " solo=\"False\"",
+                "",
+                "SoloOff Input=1",
+                without_audio("SoloOff"),
+            ),
+            (" solo=\"False\"", "", "Solo Input=1", without_audio("Solo")),
+            (
+                " soloPFL=\"False\"",
+                "",
+                "SoloPFL Input=1",
+                without_audio("SoloPFL"),
+            ),
+            (
+                "<master volume=\"100\" ",
+                "<master ",
+                "SetMasterVolume Value=50",
+                without_master("SetMasterVolume"),
+            ),
+            (
+                " headphonesVolume=\"100\"",
+                "",
+                "SetHeadphonesVolume Value=50",
+                without_master("SetHeadphonesVolume"),
+            ),
+            (
+                " muted=\"False\" headphonesVolume",
+                " headphonesVolume",
+                "MasterAudioOn",
+                without_master("MasterAudioOn"),
+            ),
+            (
+                " muted=\"False\" headphonesVolume",
+                " headphonesVolume",
+                "MasterAudioOff",
+                without_master("MasterAudioOff"),
+            ),
+            (
+                " muted=\"False\" headphonesVolume",
+                " headphonesVolume",
+                "MasterAudio",
+                without_master("MasterAudio"),
+            ),
+            (
+                "<fadeToBlack>False</fadeToBlack>",
+                "",
+                "FadeToBlack",
+                "FadeToBlack without a fadeToBlack element".to_owned(),
+            ),
+            (
+                "<streaming>False</streaming>",
+                "",
+                "StartStreaming",
+                "StartStreaming unless streaming is off".to_owned(),
+            ),
+            (
+                inputs.as_str(),
+                "<inputs />",
+                "AddInput Value=Colour|Red",
+                "AddInput to a document without inputs".to_owned(),
+            ),
+            (
+                " shortTitle=\"A\"",
+                "",
+                "SetInputName Input=1&Value=X",
+                "SetInputName of an input without a title or short title".to_owned(),
+            ),
+            (
+                "",
+                "",
+                "SetText Input=1&SelectedName=Headline.Text&Value=x",
+                "SetText of a field the input lacks".to_owned(),
+            ),
+            // Found missing only when the effect applies.
+            (
+                " number=\"2\"",
+                "",
+                "RemoveInput Input=1",
+                unrecorded("an input removal"),
+            ),
+            (
+                preset_and_inputs.as_str(),
+                "",
+                "SavePreset Value=saved",
+                unrecorded("a saved preset"),
+            ),
+        ];
+        for (missing, replacement, command, record) in cases {
+            let xml = audio.replacen(missing, replacement, 1);
+            assert!(missing.is_empty() || xml != audio, "{command}");
+            let mut state = State::new(xml.clone());
+            let command = format!("FUNCTION {command}");
+            assert_eq!(prepared(&mut state, &command), COMPLETED, "{command}");
+            state.step_to(Duration::from_secs(10));
+            assert_eq!(state.xml, xml, "{command}");
+            assert!(state.applied.is_empty(), "{command}");
+            let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+            assert_eq!(recorded, [record], "{command}");
+        }
     }
 
     /// The pushes `receiver` has been sent, in order.

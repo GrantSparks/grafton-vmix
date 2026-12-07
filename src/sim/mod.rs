@@ -20,6 +20,19 @@
 //! The simulator shares no code with the rest of this crate: it is the
 //! client's independent test oracle.
 //!
+//! It keeps the switcher's state as the state document's text and edits it
+//! in place, so every byte a change does not touch is served as captured.
+//! One markup scanner finds what each read and edit names: an element by its
+//! place under its parent, from the root `<vmix>`, and an attribute by its
+//! whole name among its start tag's attributes. Comments are not elements,
+//! and a `>` or an attribute name inside a quoted value is text. The
+//! simulator therefore serves only a document that starts with `<vmix>` and
+//! that the scanner reads to its end: start, end and self-closing tags,
+//! comments, and attributes written `name="value"` or `name='value'`, with
+//! nothing but whitespace and comments around the root. Starting with any
+//! other document, or replacing the document with one, fails with
+//! [`std::io::ErrorKind::InvalidData`].
+//!
 //! # Starting a simulator
 //!
 //! [`SimServer::start`] serves [`BASELINE_XML`], a state document captured
@@ -66,6 +79,12 @@
 //! A command is one line ending in LF or CRLF; a line without its ending is
 //! not answered (`edges-20261123`). Every reply line ends in CRLF.
 //!
+//! The keyword is the line's first word, everything before its first
+//! whitespace, matched exactly, case included: `FUNCTIONX` and `function`
+//! are unknown, and so is a line that starts with whitespace. Every capture
+//! separates the keyword from what follows with a single space, as the table
+//! does.
+//!
 //! | Command | Reply | Capture |
 //! |---|---|---|
 //! | *(connect)* | `VERSION OK 29.0.0.47` | every session |
@@ -86,9 +105,11 @@
 //!
 //! # Functions
 //!
-//! A FUNCTION's query is `&`-separated `Key=Value` pairs, decoded as vMix
-//! decodes them: `+` is a space, then `%XX` escapes. `Input` names an input
-//! by number, key or title. The reply comes first; each effect applies its
+//! A FUNCTION's name follows the keyword after a single space, and its
+//! query, if any, follows the name after another. The query is
+//! `&`-separated `Key=Value` pairs, decoded as vMix decodes them: `+` is a
+//! space, then `%XX` escapes. `Input` names an input by number, key or
+//! title. The reply comes first; each effect applies its
 //! delay after the reply, and pushes for it follow the reply. The audio
 //! functions but `SetVolumeFade` and `SoloAllOff` are the exception: as
 //! `gaps-20261206` shows, they change the switcher before the reply, and
@@ -154,6 +175,9 @@
 //!
 //! - functions no capture sent, by name, such as `PTZMoveUp` or
 //!   `StartRecording`;
+//! - a FUNCTION whose name does not follow the keyword after a single
+//!   space, such as `FUNCTION` alone or with a tab or two spaces before the
+//!   name, which no fault naming a function matches;
 //! - `Merge`, `Zoom`, `Wipe` or `Slide` without `Input`, `Fade` without
 //!   `Input` or a Preview, `StingerN`
 //!   without `Input`, and `Cut` with parameters other than `Input` or naming
@@ -180,7 +204,19 @@
 //! - `OpenPreset` of a project not saved in the session, or unlike the
 //!   captured ones;
 //! - an `XMLTEXT` value containing an XML entity, which no capture read: it
-//!   is decoded as XML defines.
+//!   is decoded as XML defines;
+//! - functions that edit an element or attribute the document lacks, which
+//!   every captured document had: `PreviewInput` without `<preview>`,
+//!   `CutDirect` without `<active>`, the named transitions, the transition
+//!   buttons and the stingers without both, `AddInput` to a document that
+//!   lists no inputs, and `SetInputName` of an input without a title or a
+//!   short title;
+//! - a change whose element or attribute is missing when it applies, from a
+//!   function or the operator's console, such as `RemoveInput` while another
+//!   input has no number, or `SavePreset` to a document without `<preset>`
+//!   or `<inputs>`: it changes nothing, records no effect, and is named as
+//!   `an input removal that the document cannot record`, `a saved preset
+//!   that the document cannot record`, and so on.
 //!
 //! # Pushes
 //!
@@ -422,6 +458,7 @@
 //! In a test, [`SimBuilder::bind`] chooses the address the same way.
 
 mod clock;
+mod command;
 mod connection;
 mod document;
 mod fade;
