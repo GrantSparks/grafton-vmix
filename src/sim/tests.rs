@@ -8,7 +8,10 @@ use tokio::{
     net::TcpStream,
 };
 
-use super::{timing::GT_STINGER_STOP, *};
+use super::{
+    timing::{ADD_INPUT_DELAY, GT_STINGER_STOP},
+    *,
+};
 
 /// Two NDI inputs with audio and one overlay channel: Program 1, Preview 2,
 /// tally `12`.
@@ -598,6 +601,64 @@ async fn a_volume_fade_publishes_on_a_real_time_clock() {
     assert!(sim.uncharacterised().await.is_empty());
 }
 
+/// In real time the reply to `AddInput` waits out the delay before the
+/// input appears, so every line that adds an input replies after it. A line
+/// that does not name `AddInput` a single space after `FUNCTION` adds
+/// nothing.
+#[tokio::test]
+async fn every_line_that_adds_an_input_replies_after_the_add_input_delay() {
+    let sim = SimServer::builder()
+        .xml(XML)
+        .start()
+        .await
+        .expect("real-time simulator");
+    let mut stream = connect(&sim).await;
+    let lines = [
+        (
+            "FUNCTIONAddInput Value=Colour|Red",
+            "FUNCTIONAddInput ER Unknown Command\r\n",
+        ),
+        ("FUNCTION  AddInput Value=Colour|Red", OK),
+        ("FUNCTION\tAddInput Value=Colour|Red", OK),
+        ("FUNCTION AddInput Value=Colour|Red", OK),
+        ("FUNCTION AddInput Value=Colour%7CBlue", OK),
+    ];
+    let mut waited = Vec::new();
+    for (line, reply) in lines {
+        let sent = Instant::now();
+        assert_eq!(request(&mut stream, line).await, reply, "{line:?}");
+        waited.push((line, sent.elapsed()));
+    }
+    // Each input is added the delay after its reply, so once the last
+    // line's is, so is any earlier line's.
+    let last = "FUNCTION AddInput Value=Colour%7CBlue";
+    sim.wait_for_effect(
+        |effect| matches!(&effect.origin, EffectOrigin::Tcp { command, .. } if command == last),
+    )
+    .await
+    .expect("the last line adds an input");
+    let effects = sim.applied_effects().await;
+    let adding: Vec<_> = effects
+        .iter()
+        .filter_map(|effect| match (&effect.kind, &effect.origin) {
+            (EffectKind::AddColour { .. }, EffectOrigin::Tcp { command, .. }) => {
+                Some(command.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(adding, ["FUNCTION AddInput Value=Colour|Red", last]);
+    for (line, elapsed) in waited {
+        if adding.contains(&line) {
+            assert!(elapsed >= ADD_INPUT_DELAY, "{line:?} after {elapsed:?}");
+        }
+    }
+    assert_eq!(
+        sim.uncharacterised().await,
+        ["FUNCTION without a name after a single space"]
+    );
+}
+
 #[tokio::test]
 async fn operator_audio_changes_push_nothing_and_record_the_gap_only_when_observable() {
     let sim = manual(XML).await;
@@ -677,6 +738,53 @@ async fn xmltext_decodes_entities_and_records_that_no_capture_shows_one() {
         sim.uncharacterised().await,
         ["XMLTEXT of a value with an XML entity"]
     );
+}
+
+/// A line is answered by its first word, matched exactly. A first word that
+/// is no keyword is an unknown command whatever follows it, as
+/// `NOTACOMMAND` is in `events-20261123` and `edges-20261123`, and a
+/// repeated keyword is part of what follows the first. None of these lines
+/// changes anything, and none is a FUNCTION.
+#[tokio::test]
+async fn a_line_is_answered_by_its_exact_first_word() {
+    let sim = manual(XML).await;
+    let mut stream = connect(&sim).await;
+    for (command, reply) in [
+        (
+            "FUNCTIONPreviewInput Input=1",
+            "FUNCTIONPreviewInput ER Unknown Command\r\n",
+        ),
+        (
+            "FUNCTIONX PreviewInput Input=1",
+            "FUNCTIONX ER Unknown Command\r\n",
+        ),
+        (
+            "XMLTEXT XMLTEXT vmix/version",
+            "XMLTEXT ER XML Entry Not Found\r\n",
+        ),
+        ("ACTS ACTS Input", "ACTS ER No Input\r\n"),
+        ("NONSENSE", "NONSENSE ER Unknown Command\r\n"),
+        (
+            "function PreviewInput Input=1",
+            "function ER Unknown Command\r\n",
+        ),
+        ("TALLY x", "TALLY ER Unknown Command\r\n"),
+        ("XML extra", "XML ER Unknown Command\r\n"),
+        (
+            " FUNCTION PreviewInput Input=1",
+            "FUNCTION ER Unknown Command\r\n",
+        ),
+        // The captured forms of the repeated ones.
+        ("XMLTEXT vmix/version", "XMLTEXT OK 29.0.0.47\r\n"),
+        ("ACTS Input", "ACTS OK Input 1 1\r\n"),
+    ] {
+        assert_eq!(request(&mut stream, command).await, reply, "{command:?}");
+    }
+    sim.advance(Duration::from_secs(1)).await;
+    assert_eq!(sim.xml().await, XML);
+    assert!(sim.applied_effects().await.is_empty());
+    assert!(sim.function_commands().await.is_empty());
+    assert!(sim.uncharacterised().await.is_empty());
 }
 
 #[tokio::test]
@@ -1006,6 +1114,50 @@ async fn an_ignored_function_is_acknowledged_and_changes_nothing() {
             "FUNCTION PTZMoveUp Input=1",
         ]
     );
+}
+
+/// Every captured FUNCTION names its function a single space after the
+/// keyword. Any other FUNCTION line is acknowledged, performs nothing, is
+/// recorded as uncharacterised and matches no fault naming a function.
+#[tokio::test]
+async fn a_function_line_without_a_name_after_a_single_space_performs_nothing() {
+    let sim = manual(XML).await;
+    sim.set_faults(Faults {
+        ignore_next_function: Some("PreviewInput".into()),
+        drop_function_reply_named: Some("PreviewInput".into()),
+        ..Faults::default()
+    })
+    .await;
+    let mut stream = connect(&sim).await;
+    let id = newest(&sim).await;
+    let lines = [
+        "FUNCTION\tPreviewInput Input=1",
+        "FUNCTION  PreviewInput Input=1",
+        "FUNCTION   PreviewInput Input=1",
+        "FUNCTION \tPreviewInput Input=1",
+        "FUNCTION",
+        "FUNCTION ",
+    ];
+    for line in lines {
+        assert_eq!(request(&mut stream, line).await, OK, "{line:?}");
+    }
+    sim.advance(Duration::from_secs(1)).await;
+    assert_eq!(sim.xml().await, XML);
+    assert!(sim.applied_effects().await.is_empty());
+    assert_eq!(
+        sim.uncharacterised().await,
+        ["FUNCTION without a name after a single space"]
+    );
+    assert_eq!(sim.function_commands().await, lines);
+
+    // Both faults are still armed: the function they name is ignored, and
+    // its reply dropped.
+    send(&mut stream, "FUNCTION PreviewInput Input=1").await;
+    assert!(line(&mut stream).await.is_empty(), "closed without a reply");
+    sim.wait_for_connection_closed(id).await.expect("closed");
+    sim.advance(Duration::from_secs(1)).await;
+    assert_eq!(sim.xml().await, XML);
+    assert!(sim.applied_effects().await.is_empty());
 }
 
 #[tokio::test]

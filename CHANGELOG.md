@@ -28,6 +28,7 @@ All notable changes to this crate are documented here. The format follows
 - Continuous vMix pushes can no longer keep queued commands or gate preparation from making progress.
 - `State::parse_unique` rejects child elements inside text-only state fields so adjacent text cannot be joined into a different switcher value.
 - `State::parse_unique` rejects duplicate input numbers and keys, overlay, transition and mix numbers, and output type and number pairs. Input titles may repeat.
+- The simulator reads each command line once and matches its first word exactly. `FUNCTIONX` and `FUNCTIONPreviewInput` are unknown commands, a FUNCTION whose name does not follow the keyword after a single space performs nothing and is uncharacterised, a repeated `XMLTEXT` or `ACTS` keyword is no longer skipped, and every line that adds an input in real time waits for the `AddInput` delay.
 - A queued read whose caller has stopped waiting is no longer written to vMix, so abandoned `xml` calls and timed-out `wait_for_state` reads no longer run ahead of live commands. An `unsubscribe` is still always written.
 - `grafton-vmix-sim` rejects a value on a flag that takes none, so `--quiet=false` no longer turns quiet on and `--help=no` no longer prints the help.
 
