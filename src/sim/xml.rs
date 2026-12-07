@@ -9,6 +9,7 @@
 //! lands only where a read looks. Every write reports whether it found what
 //! it edits; one that did not leaves the document unchanged.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 /// The overlay channels a vMix document lists.
@@ -650,16 +651,59 @@ pub(super) fn place_input(xml: &mut String, number: u32, element: &str) -> bool 
     })
 }
 
-/// Remove input `number` and number the inputs left 1, 2, 3 and so on, in
-/// document order. A document without the input, or with another input
-/// without a number, is left unchanged, and the result is false.
+impl Scan<'_> {
+    /// The numbers the inputs left by removing `removed` take, by their
+    /// number now: they are numbered 1, 2, 3 and so on in document order.
+    /// `None` when one of them has no number.
+    fn renumbering(&self, removed: usize) -> Option<BTreeMap<u32, u32>> {
+        let mut numbers = BTreeMap::new();
+        let kept = self.inputs().filter(|&input| input != removed);
+        for (index, input) in kept.enumerate() {
+            let old = self.attr(input, "number")?.parse().ok()?;
+            numbers.entry(old).or_insert(u32::try_from(index + 1).ok()?);
+        }
+        Some(numbers)
+    }
+}
+
+/// The numbers the inputs left by removing input `number` take, by their
+/// number now: they are numbered 1, 2, 3 and so on in document order. `None`
+/// for a document without the input, or with another input without a number.
+pub(super) fn renumbering(xml: &str, number: u32) -> Option<BTreeMap<u32, u32>> {
+    let scan = scan(xml)?;
+    scan.renumbering(scan.input(number)?)
+}
+
+/// Remove input `number`, number the inputs left 1, 2, 3 and so on in
+/// document order, and move Program, Preview and every overlay channel that
+/// name a renumbered input to its new number: one edit, so that the inputs
+/// and the buses cannot disagree. A bus that names the removed input, or no
+/// listed input, is left as it is. A document without the input, or with
+/// another input without a number, is left unchanged, and the result is
+/// false.
 pub(super) fn remove_input(xml: &mut String, number: u32) -> bool {
     edit(xml, |scan| {
         let removed = scan.input(number)?;
+        let numbers = scan.renumbering(removed)?;
         let mut edits = vec![(scan.elements[removed].whole.clone(), String::new())];
         let kept = scan.inputs().filter(|&input| input != removed);
         for (index, input) in kept.enumerate() {
             edits.push((scan.value_range(input, "number")?, (index + 1).to_string()));
+        }
+        let overlays = scan.children_named(scan.find(&["overlays"]), "overlay");
+        let buses = ["active", "preview"]
+            .into_iter()
+            .filter_map(|name| scan.find(&[name]))
+            .chain(overlays);
+        for bus in buses {
+            let content = scan.elements[bus].content.clone();
+            let new = content
+                .as_ref()
+                .and_then(|content| scan.text[content.clone()].parse::<u32>().ok())
+                .and_then(|old| numbers.get(&old));
+            if let (Some(content), Some(new)) = (content, new) {
+                edits.push((content, new.to_string()));
+            }
         }
         Some(edits)
     })

@@ -147,7 +147,7 @@
 //! | `StopStreaming` with streaming off | nothing | | `streaming-stop-idle` in the `outputs-*` captures |
 //! | `AddInput Value=Colour\|<colour>` | adds a Colour input, replacing the first Blank input or after the last | 160 ms; in real time the reply waits 160 ms too | `catalog-20261123`, `disposable-catalog-20261123` |
 //! | `SetInputName Input=<i>&Value=<title>` | retitles `<i>` | 1 ms | `catalog-20261123` |
-//! | `RemoveInput Input=<i>` | removes `<i>`, renumbering later inputs; Blank inputs keep two listed | 1 ms | `catalog-20261123`, `disposable-catalog-20261123` |
+//! | `RemoveInput Input=<i>` | removes `<i>`, renumbering later inputs; Program, Preview, the overlay channels and every other held input number follow their inputs; Blank inputs keep two listed; an input on a bus is removed only as `disposable-catalog-20261123` shows (see Uncharacterised requests) | 1 ms | `catalog-20261123`, `disposable-catalog-20261123` |
 //! | `SetText Input=<i>&SelectedName=<field>&Value=<text>` | sets a text field the input has | none | the `media-*` captures |
 //! | `SavePreset Value=<path>`, `OpenPreset Value=<path>` | saves the document; reopens a saved project | 1 ms | `project-20261123`, `project-colour-20261123`, the `media-*` captures |
 //!
@@ -197,6 +197,19 @@
 //!   input a `SetVolumeFade` is moving, removing that input or one before
 //!   it, and `SetVolumeFade` over no time, of an input without audio, or
 //!   too slow ever to move a single-precision fader;
+//! - `RemoveInput`, or an operator's removal, of an input on Program,
+//!   Preview or an overlay channel, other than the one removal captured: in
+//!   `disposable-catalog-20261123` the Program input, number 1 of two, with
+//!   the other input on Preview and none on an overlay, was removed, Program
+//!   stayed on 1 and Preview followed its input from 2 to 1. Any other such
+//!   removal, and one of an input that a queued change, a running
+//!   transition or a configured GT stinger source names, changes nothing;
+//! - the notifications of a removal that moves Program, Preview or an
+//!   overlay channel to a new number, recorded while a connection is
+//!   subscribed: the simulator sends the captured `InputPlaying` event and
+//!   TALLY push only. Changes queued for the clock follow their inputs'
+//!   new numbers, but an operator action scheduled by number is performed
+//!   on the number it names;
 //! - `AddInput` of anything but a Colour, `SetText` of a field the input
 //!   lacks, `SetStingerGTInput1` of an input that is not GT, a configured
 //!   stinger of any GT animation but the captured fixture or while one runs;

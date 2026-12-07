@@ -383,6 +383,10 @@ fn plan(state: &mut State, request: &Request<'_>) -> Outcome {
                     "{name} of a fading input or one before it"
                 )));
             }
+            // Only the captured removal of an input on a bus is modelled.
+            if let Some(gap) = state.removal_gap(input) {
+                return Err(Outcome::Uncharacterised(format!("{name} of {gap}")));
+            }
             Ok(Outcome::after(
                 AFTER_ACKNOWLEDGMENT,
                 Action::Remove { input },
