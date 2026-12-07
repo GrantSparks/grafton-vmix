@@ -2143,7 +2143,7 @@ async fn removing_an_input_on_a_bus_changes_nothing_and_is_uncharacterised() {
 }
 
 #[tokio::test]
-async fn removing_an_input_an_output_shows_or_one_before_it_is_uncharacterised() {
+async fn a_removal_that_removes_or_renumbers_an_input_an_output_shows_is_uncharacterised() {
     // Program is input 1, Preview input 4, and output 2 shows input 5.
     let sim = manual(BASELINE_XML).await;
     let mut host = connect(&sim).await;
@@ -2160,8 +2160,8 @@ async fn removing_an_input_an_output_shows_or_one_before_it_is_uncharacterised()
     assert_eq!(
         sim.uncharacterised().await,
         [
-            "RemoveInput of an input an output shows or one before it",
-            "an operator's removal of an input an output shows or one before it"
+            "RemoveInput of an input an output shows or one whose removal renumbers it",
+            "an operator's removal of an input an output shows or one whose removal renumbers it"
         ]
     );
 
@@ -2178,6 +2178,107 @@ async fn removing_an_input_an_output_shows_or_one_before_it_is_uncharacterised()
     acknowledged(&sim, &mut host, &restore).await;
     assert_eq!(xml::inputs(&sim.xml().await).len(), 19);
     assert_eq!(title(&sim, 5).await, "PTZ - NDI Camera1 (Chan 1)");
+    assert_eq!(sim.uncharacterised().await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_removal_renumbers_an_earlier_input_of_a_document_not_numbered_in_order() {
+    // A hand-written document numbers its inputs 1, 3, 5 and 7, and a
+    // removal numbers the three it leaves 1, 2 and 3. Program and Preview
+    // are on input 1.
+    let inputs: String = [1, 3, 5, 7]
+        .iter()
+        .map(|number| ndi(*number, &format!("Camera {number}")))
+        .collect();
+    let xml = format!(
+        "<vmix><inputs>{inputs}</inputs>{}<overlays><overlay number=\"1\" /></overlays>\
+         <preview>1</preview><active>1</active></vmix>\r\n",
+        xml::OUTPUTS
+    );
+    let sim = manual(&xml).await;
+    let mut stream = connect(&sim).await;
+    // Output 2 shows input 3: removing input 5 or 7 would number it 2.
+    let show = "FUNCTION SetOutput2 Value=Input&Input=3";
+    acknowledged(&sim, &mut stream, &[show]).await;
+    let shown = sim.xml().await;
+    assert_eq!(xml::output_inputs(&shown), [3]);
+    for input in [5, 7] {
+        let command = format!("FUNCTION RemoveInput Input={input}");
+        acknowledged(&sim, &mut stream, &[&command]).await;
+        sim.operate(OperatorAction::Remove(input)).await;
+        assert_eq!(sim.xml().await, shown, "input {input}");
+    }
+    assert_eq!(sim.applied_effects().await.len(), 1);
+    assert_eq!(
+        sim.uncharacterised().await,
+        [
+            "RemoveInput of an input an output shows or one whose removal renumbers it",
+            "an operator's removal of an input an output shows or one whose removal renumbers it"
+        ]
+    );
+
+    // Input 1 keeps its number whichever other input is removed.
+    let removal = [
+        "FUNCTION SetOutput2 Value=Input&Input=1",
+        "FUNCTION RemoveInput Input=5",
+    ];
+    acknowledged(&sim, &mut stream, &removal).await;
+    let removed = sim.xml().await;
+    assert_eq!(xml::inputs(&removed).len(), 3);
+    assert_eq!(xml::output_inputs(&removed), [1]);
+    assert_eq!(title(&sim, 2).await, "Camera 3");
+    assert_eq!(title(&sim, 3).await, "Camera 7");
+    assert_eq!(sim.uncharacterised().await.len(), 2);
+}
+
+#[tokio::test]
+async fn an_added_input_does_not_replace_a_blank_input_an_output_shows() {
+    // A built document: a Colour input and the Blank placeholder, which a
+    // new Colour input replaces as input 2.
+    let built = Document::new().input("Colour", "A").to_xml();
+    let kind = |xml: &str| xml::input_attr(xml, 2, "type");
+    let sim = manual(&built).await;
+    let mut stream = connect(&sim).await;
+    let add = "FUNCTION AddInput Value=Colour|Red";
+    // An output starts showing the Blank input after the request, before
+    // the input is added 160 ms later.
+    assert_eq!(request(&mut stream, add).await, OK);
+    let show = "FUNCTION SetOutput2 Value=Input&Input=2";
+    assert_eq!(request(&mut stream, show).await, OK);
+    let shown = sim.xml().await;
+    assert_eq!(xml::output_inputs(&shown), [2]);
+    assert!(sim.uncharacterised().await.is_empty());
+    sim.advance(ADD_INPUT_DELAY).await;
+    assert_eq!(sim.xml().await, shown);
+    assert_eq!(kind(&shown).as_deref(), Some("Blank"));
+    assert_eq!(
+        sim.uncharacterised().await,
+        ["AddInput replacing a Blank input an output shows"]
+    );
+
+    // A request sent while the output shows the Blank input, and the
+    // operator's.
+    assert_eq!(request(&mut stream, add).await, OK);
+    sim.operate(OperatorAction::AddColour).await;
+    sim.advance(ADD_INPUT_DELAY).await;
+    assert_eq!(sim.xml().await, shown);
+    assert_eq!(sim.applied_effects().await.len(), 1);
+    assert_eq!(
+        sim.uncharacterised().await,
+        [
+            "AddInput replacing a Blank input an output shows",
+            "an operator's added input replacing a Blank input an output shows"
+        ]
+    );
+
+    // Once no output shows it, the Blank input is replaced.
+    let restore = "FUNCTION SetOutput2 Value=Output";
+    assert_eq!(request(&mut stream, restore).await, OK);
+    assert_eq!(request(&mut stream, add).await, OK);
+    sim.advance(ADD_INPUT_DELAY).await;
+    let added = sim.xml().await;
+    assert_eq!(kind(&added).as_deref(), Some("Colour"));
+    assert_eq!(xml::inputs(&added).len(), 2);
     assert_eq!(sim.uncharacterised().await.len(), 2);
 }
 

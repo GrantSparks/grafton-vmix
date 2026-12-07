@@ -440,6 +440,8 @@ fn plan(state: &mut State, function: Function<'_>) -> Outcome {
                 Err(Outcome::Uncharacterised(
                     "AddInput to a document without inputs".to_owned(),
                 ))
+            } else if let Some(gap) = state.addition_gap() {
+                Err(Outcome::Uncharacterised(format!("{name} {gap}")))
             } else {
                 Ok(Outcome::after(ADD_INPUT_DELAY, Action::AddColour))
             }
@@ -2572,6 +2574,61 @@ mod tests {
             let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
             assert_eq!(recorded, [record], "{command}");
         }
+    }
+
+    #[test]
+    fn add_input_in_place_of_a_blank_input_an_output_shows_is_uncharacterised() {
+        // A built document: a Colour input and the Blank placeholder, which
+        // a new Colour input replaces as input 2.
+        let xml = Document::new().input("Colour", "A").to_xml();
+        let kind = |state: &State| xml::input_attr(&state.xml, 2, "type");
+        let mut state = State::new(xml);
+        let add = "FUNCTION AddInput Value=Colour|Red";
+        let show = "FUNCTION SetOutput2 Value=Input&Input=2";
+        assert_eq!(acknowledged(&mut state, show), COMPLETED);
+        let shown = state.xml.clone();
+        assert_eq!(prepared(&mut state, add), COMPLETED);
+        assert!(state.pending.is_empty(), "nothing queued");
+        state.step_to(Duration::from_secs(1));
+        assert_eq!(state.xml, shown);
+        let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+        assert_eq!(
+            recorded,
+            ["AddInput replacing a Blank input an output shows"]
+        );
+
+        // An output starts showing the Blank input after the request, before
+        // the input is added.
+        let restore = "FUNCTION SetOutput2 Value=Output";
+        assert_eq!(acknowledged(&mut state, restore), COMPLETED);
+        state.uncharacterised_requests.clear();
+        assert_eq!(prepared(&mut state, add), COMPLETED);
+        assert_eq!(state.pending.len(), 1);
+        let show = "FUNCTION SetOutputFullscreen Value=Input&Input=2";
+        assert_eq!(acknowledged(&mut state, show), COMPLETED);
+        let shown = state.xml.clone();
+        state.step_to(Duration::from_secs(2));
+        assert!(state.pending.is_empty());
+        assert_eq!(state.xml, shown);
+        assert_eq!(kind(&state).as_deref(), Some("Blank"));
+        let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+        assert_eq!(
+            recorded,
+            ["AddInput replacing a Blank input an output shows"]
+        );
+
+        // Once no output shows it, the Blank input is replaced.
+        let restore = "FUNCTION SetOutputFullscreen Value=Output";
+        assert_eq!(acknowledged(&mut state, restore), COMPLETED);
+        assert_eq!(prepared(&mut state, add), COMPLETED);
+        state.step_to(Duration::from_secs(3));
+        assert_eq!(kind(&state).as_deref(), Some("Colour"));
+        assert_eq!(xml::inputs(&state.xml).len(), 2);
+        assert!(matches!(
+            state.applied.last().map(|effect| &effect.kind),
+            Some(EffectKind::AddColour { input: 2 })
+        ));
+        assert_eq!(state.uncharacterised_requests.len(), 1);
     }
 
     #[test]

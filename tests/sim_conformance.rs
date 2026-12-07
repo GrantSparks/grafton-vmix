@@ -170,7 +170,7 @@ async fn every_captured_document_names_listed_inputs_and_the_gate_accepts_it() {
 }
 
 #[tokio::test]
-async fn a_document_with_a_bus_or_overlay_on_an_unlisted_input_is_refused() {
+async fn a_document_with_a_bus_overlay_or_output_on_an_unlisted_input_is_refused() {
     let two = grafton_vmix::sim::Document::new()
         .input("Colour", "A")
         .input("Colour", "B");
@@ -187,20 +187,54 @@ async fn a_document_with_a_bus_or_overlay_on_an_unlisted_input_is_refused() {
         "<overlay number=\"3\">9</overlay>",
     );
     assert_ne!(overlay, served);
-    for rejected in [bus, overlay] {
+    let showing = |input: u32| {
+        served.replace(
+            "<output type=\"output\" number=\"2\" source=\"Output\" />",
+            &format!(
+                "<output type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"{input}\" />"
+            ),
+        )
+    };
+    let output = showing(3);
+    assert_ne!(output, served);
+    for (rejected, named) in [
+        (bus, "<active> names input 5"),
+        (overlay, "overlay 3 names input 9"),
+        (output, "output 2 names input 3"),
+    ] {
+        let message = format!(
+            "expected a vMix state document whose buses, overlays and outputs name listed \
+             inputs: {named}"
+        );
         let error = SimServer::builder()
             .xml(rejected.as_str())
             .start()
             .await
             .expect_err("start refuses");
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(error.to_string(), message);
         let error = simulator
             .replace_document(rejected)
             .await
             .expect_err("replace refuses");
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(error.to_string(), message);
         assert_eq!(simulator.xml().await, served);
     }
+    // An output on a listed input is accepted, at the start and later.
+    let listed = showing(2);
+    let started = SimServer::builder()
+        .xml(listed.as_str())
+        .clock(ClockMode::Manual)
+        .start()
+        .await
+        .expect("an output on a listed input");
+    assert_eq!(started.xml().await, listed);
+    simulator
+        .replace_document(listed.as_str())
+        .await
+        .expect("an output on a listed input");
+    assert_eq!(simulator.xml().await, listed);
 }
 
 #[tokio::test]

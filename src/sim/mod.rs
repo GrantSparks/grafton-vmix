@@ -152,9 +152,9 @@
 //! | `FadeToBlack` | toggles Fade to Black | on: 20 ms, or none with [`FadeToBlackOnTiming::Immediate`]; off: none | `fade-black-on`, `fade-black-off` in the `outputs-*` captures |
 //! | `StartStreaming` with streaming off and unconfigured | `ACTS OK Streaming 0`, or nothing with [`UnconfiguredStreamingNotification::Silent`] | 575 ms | `streaming-start-unconfigured` in the `outputs-*` captures |
 //! | `StopStreaming` with streaming off | nothing | | `streaming-stop-idle` in the `outputs-*` captures |
-//! | `AddInput Value=Colour\|<colour>` | adds a Colour input, replacing the first Blank input or after the last | 160 ms; in real time the reply waits 160 ms too | `catalog-20261123`, `disposable-catalog-20261123` |
+//! | `AddInput Value=Colour\|<colour>` | adds a Colour input, replacing the first Blank input or after the last; a Blank input an output shows is not replaced (see Uncharacterised requests) | 160 ms; in real time the reply waits 160 ms too | `catalog-20261123`, `disposable-catalog-20261123` |
 //! | `SetInputName Input=<i>&Value=<title>` | retitles `<i>` | 1 ms | `catalog-20261123` |
-//! | `RemoveInput Input=<i>` | removes `<i>`, renumbering later inputs; Program, Preview, the overlay channels and every other held input number follow their inputs; Blank inputs keep two listed; an input on a bus is removed only as `disposable-catalog-20261123` shows (see Uncharacterised requests) | 1 ms | `catalog-20261123`, `disposable-catalog-20261123` |
+//! | `RemoveInput Input=<i>` | removes `<i>`, renumbering later inputs; Program, Preview, the overlay channels and every other held input number follow their inputs; Blank inputs keep two listed; an input on a bus is removed only as `disposable-catalog-20261123` shows, and no removal takes away or renumbers an input an output shows (see Uncharacterised requests) | 1 ms | `catalog-20261123`, `disposable-catalog-20261123` |
 //! | `SetText Input=<i>&SelectedName=<field>&Value=<text>` | sets a text field the input has | none | the `media-*` captures |
 //! | `SavePreset Value=<path>`, `OpenPreset Value=<path>` | saves the document; reopens a saved project | 1 ms | `project-20261123`, `project-colour-20261123`, the `media-*` captures |
 //! | `SetOutput2`, `SetOutput3`, `SetOutput4`, `SetOutputExternal2`, `SetOutputFullscreen`, `SetOutputFullscreen2` with `Value=<source>` | the output's row in `<outputs>` shows the source and nothing of the one before it: `Output`, `Preview`, `MultiView` or `Replay`; `Input`, with `Input=<i>`, the row carrying `inputNumber="<i's number>"`; `Mix`, with `Mix=<0-2>`, the row carrying `mix`. `Value` names its source in either ASCII case, and any other `Value`, an empty one included, shows `Preview`. `SetOutput2` to `SetOutput4` set the rows of type `output` numbered 2 to 4, `SetOutputExternal2` the row `SetOutput2` sets, and the fullscreen functions the rows of type `fullscreen` numbered 1 and 2. No push | none | `output-sources-20261207`: Preview and an input for each function, every other source for `SetOutput2` |
@@ -236,8 +236,11 @@
 //! - an operator's preview, cut, transition, removal, overlay, volume change
 //!   or mute of an input the document does not list, or of an overlay channel
 //!   it does not list: it changes nothing, and no bus or overlay ever names an
-//!   unlisted input. [`SimBuilder::start`] and [`SimServer::replace_document`]
-//!   refuse such a document too;
+//!   unlisted input. [`SimBuilder::start`] and
+//!   [`SimServer::replace_document`] refuse a document whose bus, overlay or
+//!   output names an unlisted input, a `SetOutput…` function shows only an
+//!   input the document lists, and the removals and additions below leave
+//!   an output the input it shows;
 //! - `OverlayInput` requests on a channel the document lacks, with a suffix
 //!   other than `In`, `Out` or `Off`, on an empty channel (`Out`, `Off`), on
 //!   a busy channel (`In`), or toggling a channel showing another input;
@@ -253,8 +256,14 @@
 //!   stayed on 1 and Preview followed its input from 2 to 1. Any other such
 //!   removal, and one of an input that a queued change, a running
 //!   transition or a configured GT stinger source names, changes nothing.
-//!   Nor does the removal of an input an output shows, or of one before
-//!   it: no capture shows what the output's row names afterwards;
+//!   Nor does a removal that would remove an input an output shows or
+//!   give it another number: no capture shows what the output's row names
+//!   afterwards. In a document that numbers its inputs 1, 2, 3 in order,
+//!   that is the removal of the input shown or of one before it;
+//! - `AddInput`, or an operator's added input, that would replace a Blank
+//!   input an output shows. In `disposable-catalog-20261123` the new Colour
+//!   input took the first Blank input's place and number while every output
+//!   showed `Output`, so no capture shows what such a row names afterwards;
 //! - the notifications of a removal that moves Program, Preview or an
 //!   overlay channel to a new number, recorded while a connection is
 //!   subscribed: the simulator sends the captured `InputPlaying` event and

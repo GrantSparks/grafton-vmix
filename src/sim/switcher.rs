@@ -969,6 +969,10 @@ impl State {
                 (EffectKind::Remove { input }, pushes)
             }
             Action::AddColour => {
+                if let Some(gap) = self.addition_gap() {
+                    self.uncharacterised(format!("AddInput {gap}"));
+                    return None;
+                }
                 let number = xml::next_colour_number(&self.xml);
                 let element = self.new_input(number, "Colour");
                 if !xml::place_input(&mut self.xml, number, &element) {
@@ -1122,8 +1126,11 @@ impl State {
     /// input is removed otherwise, and none shows a removal that a queued
     /// change, a running transition or a configured GT stinger source
     /// names, whose input numbers would move. Nor does any show what an
-    /// output's row names once the input it shows, or one before it, is
-    /// removed: `output-sources-20261207` removes none.
+    /// output's row names once the input it shows is removed or takes
+    /// another number: `output-sources-20261207` removes none. A removal
+    /// renumbers every input the document lists after the removed one, and
+    /// an earlier one too in a document that does not number its inputs 1,
+    /// 2, 3 in order.
     pub(super) fn removal_gap(&self, number: u32) -> Option<&'static str> {
         let buses = Buses::of(&self.xml);
         let on_bus = self.bus_inputs().contains(&number);
@@ -1135,9 +1142,15 @@ impl State {
         if on_bus && !captured {
             return Some("an input on Program, Preview or an overlay");
         }
-        let shown = xml::output_inputs(&self.xml);
-        if shown.iter().any(|input| *input >= number) {
-            return Some("an input an output shows or one before it");
+        // A removal the document cannot record names no numbers: it gives no
+        // gap here and fails where it applies.
+        let moves_shown = xml::renumbering(&self.xml, number).is_some_and(|numbers| {
+            xml::output_inputs(&self.xml)
+                .iter()
+                .any(|input| numbers.get(input) != Some(input))
+        });
+        if moves_shown {
+            return Some("an input an output shows or one whose removal renumbers it");
         }
         let named = self.transitioning == Some(number)
             || self
@@ -1149,6 +1162,22 @@ impl State {
                 .iter()
                 .any(|effect| effect.action.inputs().contains(&number));
         named.then_some("an input that a queued change, a transition or a stinger names")
+    }
+
+    /// Why adding a Colour input is not modelled, as what the addition
+    /// does: it changes nothing and is recorded as uncharacterised. `None`
+    /// when it is.
+    ///
+    /// A new Colour input replaces the first Blank input and takes its
+    /// number (`disposable-catalog-20261123`). No capture shows what an
+    /// output's row names once the Blank input it shows is replaced:
+    /// `output-sources-20261207` adds no input, and every output shows
+    /// `Output` in every document of `catalog-20261123` and
+    /// `disposable-catalog-20261123`.
+    pub(super) fn addition_gap(&self) -> Option<&'static str> {
+        xml::first_blank(&self.xml)
+            .filter(|blank| xml::output_inputs(&self.xml).contains(blank))
+            .map(|_| "replacing a Blank input an output shows")
     }
 
     /// Remove input `number` and renumber the inputs after it, and with
@@ -1740,39 +1769,132 @@ mod tests {
         assert!(state.uncharacterised_requests.is_empty());
     }
 
-    #[test]
-    fn a_removal_of_an_input_an_output_shows_or_one_before_it_changes_nothing() {
-        // Program and Preview on input 1, and output 3 showing input 3.
-        let xml = with_outputs().replace("<preview>2</preview>", "<preview>1</preview>");
-        let mut state = State::new(xml);
-        let show = |input| Action::Output {
+    /// What [`State::removal_gap`] calls a removal that would remove an
+    /// input an output shows or give it another number.
+    const SHOWN: &str = "an input an output shows or one whose removal renumbers it";
+
+    /// Route output 3 to `input`.
+    fn route(input: u32) -> Action {
+        Action::Output {
             kind: "output",
             number: 3,
             shown: Shown::Input(input),
-        };
-        console(&mut state, show(3));
+        }
+    }
+
+    #[test]
+    fn a_removal_that_removes_or_renumbers_an_input_an_output_shows_changes_nothing() {
+        // Program and Preview on input 1, and output 3 showing input 3.
+        let xml = with_outputs().replace("<preview>2</preview>", "<preview>1</preview>");
+        let mut state = State::new(xml);
+        console(&mut state, route(3));
         let shown = state.xml.clone();
+        // Input 3 itself, and input 2, whose removal would number it 2.
         for input in [2, 3] {
-            assert_eq!(
-                state.removal_gap(input),
-                Some("an input an output shows or one before it"),
-                "input {input}"
-            );
+            assert_eq!(state.removal_gap(input), Some(SHOWN), "input {input}");
             console(&mut state, Action::Remove { input });
         }
         assert_eq!(state.xml, shown);
         assert_eq!(state.applied.len(), 1);
         let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
-        assert_eq!(
-            recorded,
-            ["RemoveInput of an input an output shows or one before it"]
-        );
+        assert_eq!(recorded, [format!("RemoveInput of {SHOWN}")]);
 
         // An input after the one the output shows is removed as any other.
-        console(&mut state, show(2));
+        console(&mut state, route(2));
         assert_eq!(state.removal_gap(3), None);
         console(&mut state, Action::Remove { input: 3 });
         assert_eq!(xml::inputs(&state.xml).len(), 2);
+        assert_eq!(xml::output_inputs(&state.xml), [2]);
+        assert_eq!(state.uncharacterised_requests.len(), 1);
+    }
+
+    #[test]
+    fn a_removal_renumbers_an_earlier_input_of_a_document_not_numbered_in_order() {
+        // A hand-written document numbers its inputs 1, 3, 5 and 7, and a
+        // removal numbers the three it leaves 1, 2 and 3. Program and
+        // Preview are on input 1, and output 3 shows input 3.
+        let inputs: String = [(1, "A"), (3, "B"), (5, "C"), (7, "D")]
+            .iter()
+            .map(|(number, title)| {
+                format!(
+                    "<input key=\"{title}\" number=\"{number}\" type=\"Colour\" \
+                     title=\"{title}\">{title}</input>"
+                )
+            })
+            .collect();
+        let xml = format!(
+            "<vmix><inputs>{inputs}</inputs>{}<overlays><overlay number=\"1\" /></overlays>\
+             <preview>1</preview><active>1</active></vmix>\r\n",
+            xml::OUTPUTS
+        );
+        let numbers = |state: &State| -> Vec<String> {
+            xml::inputs(&state.xml)
+                .iter()
+                .filter_map(|input| xml::attr(input, "number"))
+                .collect()
+        };
+        let mut state = State::new(xml);
+        console(&mut state, route(3));
+        let shown = state.xml.clone();
+        // Removing input 3 removes what the output shows, and removing
+        // input 5 or 7, both after it, would number it 2.
+        for input in [3, 5, 7] {
+            assert_eq!(state.removal_gap(input), Some(SHOWN), "input {input}");
+            console(&mut state, Action::Remove { input });
+        }
+        assert_eq!(state.xml, shown);
+        assert_eq!(numbers(&state), ["1", "3", "5", "7"]);
+        assert_eq!(state.applied.len(), 1);
+        let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+        assert_eq!(recorded, [format!("RemoveInput of {SHOWN}")]);
+
+        // Input 1 keeps its number whichever other input is removed.
+        console(&mut state, route(1));
+        assert_eq!(state.removal_gap(7), None);
+        console(&mut state, Action::Remove { input: 7 });
+        assert_eq!(numbers(&state), ["1", "2", "3"]);
+        assert_eq!(xml::output_inputs(&state.xml), [1]);
+        assert_eq!(state.uncharacterised_requests.len(), 1);
+    }
+
+    #[test]
+    fn an_added_input_does_not_replace_a_blank_input_an_output_shows() {
+        // Input 2, on Preview, is the first Blank input.
+        let xml =
+            with_outputs().replace("number=\"2\" type=\"NDI\"", "number=\"2\" type=\"Blank\"");
+        let kind = |state: &State, input| xml::input_attr(&state.xml, input, "type");
+        let mut state = State::new(xml);
+        assert_eq!(kind(&state, 2).as_deref(), Some("Blank"));
+        assert_eq!(state.addition_gap(), None);
+        console(&mut state, route(2));
+        let shown = state.xml.clone();
+        assert_eq!(
+            state.addition_gap(),
+            Some("replacing a Blank input an output shows")
+        );
+        console(&mut state, Action::AddColour);
+        assert_eq!(state.xml, shown);
+        assert_eq!(state.applied.len(), 1);
+        let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+        assert_eq!(
+            recorded,
+            ["AddInput replacing a Blank input an output shows"]
+        );
+
+        // With the output on another input, the new input replaces the
+        // Blank one.
+        console(&mut state, route(1));
+        assert_eq!(state.addition_gap(), None);
+        console(&mut state, Action::AddColour);
+        assert_eq!(kind(&state, 2).as_deref(), Some("Colour"));
+        assert_eq!(xml::inputs(&state.xml).len(), 3);
+        assert_eq!(xml::output_inputs(&state.xml), [1]);
+        // Without a Blank input the new one follows the last, whatever the
+        // outputs show.
+        console(&mut state, route(2));
+        assert_eq!(state.addition_gap(), None);
+        console(&mut state, Action::AddColour);
+        assert_eq!(kind(&state, 4).as_deref(), Some("Colour"));
         assert_eq!(xml::output_inputs(&state.xml), [2]);
         assert_eq!(state.uncharacterised_requests.len(), 1);
     }

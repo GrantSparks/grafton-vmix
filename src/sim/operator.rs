@@ -55,7 +55,9 @@ pub enum OperatorAction {
     /// Add a Colour input. As vMix does, it takes the number of the first
     /// Blank input, which it replaces, or else the number after the highest;
     /// [`EffectKind::AddColour`](super::EffectKind::AddColour) records the
-    /// number.
+    /// number. No capture shows a Blank input replaced while an output
+    /// shows it: that changes nothing and is listed by
+    /// [`SimServer::uncharacterised`](super::SimServer::uncharacterised).
     AddColour,
     /// Remove this input. Later inputs are renumbered, and Blank
     /// placeholders keep at least two inputs listed.
@@ -162,6 +164,14 @@ impl State {
             OperatorAction::Remove(input) => {
                 if let Some(gap) = self.removal_gap(input) {
                     self.uncharacterised(format!("an operator's removal of {gap}"));
+                    return;
+                }
+            }
+            // No capture shows an input added in place of a Blank input an
+            // output shows.
+            OperatorAction::AddColour => {
+                if let Some(gap) = self.addition_gap() {
+                    self.uncharacterised(format!("an operator's added input {gap}"));
                     return;
                 }
             }

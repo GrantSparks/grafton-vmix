@@ -25,8 +25,8 @@ use super::{
 /// As vMix keeps two inputs listed, a document with fewer than two inputs is
 /// written with Blank placeholders, numbered after the inputs added, so the
 /// default buses always name listed inputs. The simulator refuses a document
-/// whose Program, Preview or an overlay names an input the document does not
-/// list, so [`program`](Document::program) and
+/// whose Program, Preview, an overlay or an output names an input the
+/// document does not list, so [`program`](Document::program) and
 /// [`preview`](Document::preview) must name a listed input or a placeholder.
 ///
 /// ```

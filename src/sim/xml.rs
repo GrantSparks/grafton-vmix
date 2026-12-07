@@ -533,10 +533,11 @@ fn bus(xml: &str, name: &str) -> Option<u32> {
     element(xml, name)?.parse().ok()
 }
 
-/// The first bus or overlay of the document that names an input it does not
-/// list, described for an error message: Program, Preview, then the overlay
-/// channels in order. A bus or overlay that is missing, empty or not a
-/// number names none.
+/// The first bus, overlay or output of the document that names an input it
+/// does not list, described for an error message: Program, Preview, the
+/// overlay channels in order, then the rows of `<outputs>` in document
+/// order. A bus or overlay that is missing, empty or not a number names
+/// none, and neither does a row whose `inputNumber` is.
 pub(super) fn unlisted_reference(xml: &str) -> Option<String> {
     let listed = |number: u32| input(xml, number).is_some();
     if let Some(number) = program(xml).filter(|&number| !listed(number)) {
@@ -545,10 +546,12 @@ pub(super) fn unlisted_reference(xml: &str) -> Option<String> {
     if let Some(number) = preview(xml).filter(|&number| !listed(number)) {
         return Some(format!("<preview> names input {number}"));
     }
-    (1..=OVERLAY_CHANNELS).find_map(|channel| {
-        let number = overlay(xml, channel).filter(|&number| !listed(number))?;
-        Some(format!("overlay {channel} names input {number}"))
-    })
+    (1..=OVERLAY_CHANNELS)
+        .find_map(|channel| {
+            let number = overlay(xml, channel).filter(|&number| !listed(number))?;
+            Some(format!("overlay {channel} names input {number}"))
+        })
+        .or_else(|| unlisted_output(xml))
 }
 
 /// Whether the root has both elements a take writes, `<active>` for
@@ -717,15 +720,20 @@ pub(super) fn input_element(key: &str, number: u32, kind: &str, title: &str) -> 
     )
 }
 
-/// The number a new Colour input takes: that of the first Blank input,
-/// which it replaces, or one more than the highest number.
-pub(super) fn next_colour_number(xml: &str) -> u32 {
-    let list = inputs(xml);
-    list.iter()
+/// The number of the first Blank input, which a new Colour input replaces.
+pub(super) fn first_blank(xml: &str) -> Option<u32> {
+    inputs(xml)
+        .iter()
         .find(|input| attr(input, "type").as_deref() == Some("Blank"))
         .and_then(|input| attr(input, "number"))
         .and_then(|number| number.parse().ok())
-        .unwrap_or_else(|| highest_number(&list) + 1)
+}
+
+/// The number a new Colour input takes: that of the [first Blank
+/// input](first_blank), which it replaces, or one more than the highest
+/// number.
+pub(super) fn next_colour_number(xml: &str) -> u32 {
+    first_blank(xml).unwrap_or_else(|| highest_number(&inputs(xml)) + 1)
 }
 
 /// Put the input element `element` in place of the input numbered
@@ -1039,6 +1047,12 @@ impl Scan<'_> {
             .chain(number.map(Shown::Mix))
             .find(|shown| shown.source() == source && shown.names().map(|(name, _)| name) == after)
     }
+
+    /// The input the `<output>` row `row` names in `inputNumber`: none for a
+    /// row without the attribute, or with one that is empty or not a number.
+    fn output_input(&self, row: usize) -> Option<u32> {
+        self.attr(row, "inputNumber")?.parse().ok()
+    }
 }
 
 /// How the document records output `number` of type `kind`, `fullscreen` or
@@ -1057,8 +1071,25 @@ pub(super) fn output(xml: &str, kind: &str, number: u32) -> OutputRow {
 pub(super) fn output_inputs(xml: &str) -> Vec<u32> {
     scan(xml).map_or_else(Vec::new, |scan| {
         scan.outputs()
-            .filter_map(|row| scan.attr(row, "inputNumber")?.parse().ok())
+            .filter_map(|row| scan.output_input(row))
             .collect()
+    })
+}
+
+/// The first row of `<outputs>` that names an input the document does not
+/// list, described for an error message by the row's `type` and `number`, as
+/// `output 2 names input 99`, or as `an output` when the row lacks either.
+fn unlisted_output(xml: &str) -> Option<String> {
+    let scan = scan(xml)?;
+    scan.outputs().find_map(|row| {
+        let input = scan
+            .output_input(row)
+            .filter(|&input| scan.input(input).is_none())?;
+        let output = match (scan.attr(row, "type"), scan.attr(row, "number")) {
+            (Some(kind), Some(number)) => format!("{kind} {number}"),
+            _ => "an output".to_owned(),
+        };
+        Some(format!("{output} names input {input}"))
     })
 }
 
@@ -1150,7 +1181,13 @@ mod tests {
         let mut xml = XML.to_owned();
         assert_eq!(resolve(&xml, "B"), Some(2));
         assert_eq!(resolve(&xml, "a"), Some(1));
+        // A new Colour input replaces the first Blank input, or follows
+        // the last input of a document without one.
+        assert_eq!(first_blank(&xml), Some(2));
         assert_eq!(next_colour_number(&xml), 2);
+        let coloured = xml.replace("type=\"Blank\"", "type=\"Colour\"");
+        assert_eq!(first_blank(&coloured), None);
+        assert_eq!(next_colour_number(&coloured), 3);
         assert!(set_attr(&mut xml, 1, "volume", "6.25"));
         assert!(rename_input(&mut xml, 1, "Renamed"));
         assert!(
@@ -1470,6 +1507,99 @@ mod tests {
         ));
         assert_eq!(output_inputs(&xml), [1, 7]);
         assert!(output_inputs(&document).is_empty());
+    }
+
+    #[test]
+    fn an_output_on_an_unlisted_input_is_named_after_the_buses_and_overlays() {
+        let document = with_outputs();
+        assert_eq!(unlisted_reference(&document), None);
+        let row = |attributes: &str| {
+            let baseline = "<output type=\"output\" number=\"2\" source=\"Output\" />";
+            document.replace(baseline, &format!("<output {attributes} />"))
+        };
+        for (attributes, named) in [
+            (
+                "type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"99\"",
+                "output 2 names input 99",
+            ),
+            (
+                "type=\"fullscreen\" number=\"1\" source=\"Input\" inputNumber=\"99\"",
+                "fullscreen 1 names input 99",
+            ),
+            // A number no input has, as for a bus.
+            (
+                "type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"0\"",
+                "output 2 names input 0",
+            ),
+            // Whatever the row's source and its other attributes.
+            (
+                "type=\"output\" number=\"2\" source=\"Preview\" inputNumber=\"2\" ndi=\"True\"",
+                "output 2 names input 2",
+            ),
+            // A row without its type or its number.
+            (
+                "number=\"2\" source=\"Input\" inputNumber=\"99\"",
+                "an output names input 99",
+            ),
+            (
+                "type=\"output\" source=\"Input\" inputNumber=\"99\"",
+                "an output names input 99",
+            ),
+        ] {
+            let named = Some(named.to_owned());
+            assert_eq!(unlisted_reference(&row(attributes)), named, "{attributes}");
+        }
+        // The first such row in document order.
+        let two = row("type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"8\"").replace(
+            "<output type=\"fullscreen\" number=\"2\" source=\"Output\" />",
+            "<output type=\"fullscreen\" number=\"2\" source=\"Input\" inputNumber=\"9\" />",
+        );
+        assert_eq!(
+            unlisted_reference(&two).as_deref(),
+            Some("fullscreen 2 names input 9")
+        );
+        // A row names no input without `inputNumber`, or with one that is
+        // empty or not a number, as a bus does not.
+        for attributes in [
+            "type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"1\"",
+            "type=\"output\" number=\"2\" source=\"Input\"",
+            "type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"\"",
+            "type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"x\"",
+            "type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"-1\"",
+            "type=\"output\" number=\"2\" source=\"Mix\" mix=\"99\"",
+        ] {
+            assert_eq!(unlisted_reference(&row(attributes)), None, "{attributes}");
+        }
+        // Program, Preview and the overlays are named first.
+        let both = XML.replace(
+            "</inputs>",
+            "</inputs><outputs><output type=\"output\" number=\"2\" source=\"Input\" \
+             inputNumber=\"9\" /></outputs>",
+        );
+        assert_eq!(
+            unlisted_reference(&both).as_deref(),
+            Some("output 2 names input 9")
+        );
+        for (old, new, named) in [
+            (
+                "<active>1</active>",
+                "<active>5</active>",
+                "<active> names input 5",
+            ),
+            (
+                "<preview>2</preview>",
+                "<preview>6</preview>",
+                "<preview> names input 6",
+            ),
+            (
+                "<overlay number=\"1\" />",
+                "<overlay number=\"1\">7</overlay>",
+                "overlay 1 names input 7",
+            ),
+        ] {
+            let xml = both.replace(old, new);
+            assert_eq!(unlisted_reference(&xml).as_deref(), Some(named));
+        }
     }
 
     #[test]
