@@ -78,6 +78,8 @@ fn check_root(document: &str, expected: &'static str) -> Result<(), DocumentErro
 pub(crate) struct First<T> {
     pub(crate) value: T,
     pub(crate) repeated: bool,
+    /// Whether the first occurrence of a text field contained child markup.
+    pub(crate) has_children: bool,
 }
 
 impl<'de, T> Deserialize<'de> for First<T>
@@ -89,6 +91,7 @@ where
         Ok(Self {
             value: values.next().unwrap_or_default(),
             repeated: values.next().is_some(),
+            has_children: false,
         })
     }
 }
@@ -97,8 +100,12 @@ impl First<Option<String>> {
     /// The first element's direct text, with repeat information.
     pub(crate) fn text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let mut values = Vec::<Element>::deserialize(deserializer)?.into_iter();
+        let first = values.next();
         Ok(Self {
-            value: values.next().map(|element| element.text),
+            has_children: first
+                .as_ref()
+                .is_some_and(|element| element.text.has_children),
+            value: first.map(|element| element.text.value),
             repeated: values.next().is_some(),
         })
     }
@@ -112,24 +119,32 @@ pub(crate) fn first_text<'de, D: Deserializer<'de>>(
     First::text(deserializer).map(|first| first.value)
 }
 
-/// An element's direct text: its own text runs joined, with any child
-/// elements skipped. Use it on a `$value` field.
-pub(crate) fn direct_text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
-    let pieces = Vec::<Piece>::deserialize(deserializer)?;
-    Ok(pieces
-        .into_iter()
-        .filter_map(|piece| match piece {
-            Piece::Text(text) => Some(text),
-            Piece::Element => None,
-        })
-        .collect())
+/// An element's text runs joined, with the presence of child elements
+/// recorded separately. Use on a `$value` field.
+#[derive(Default)]
+pub(crate) struct DirectText {
+    pub(crate) value: String,
+    pub(crate) has_children: bool,
+}
+
+impl<'de> Deserialize<'de> for DirectText {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut content = Self::default();
+        for piece in Vec::<Piece>::deserialize(deserializer)? {
+            match piece {
+                Piece::Text(text) => content.value.push_str(&text),
+                Piece::Element => content.has_children = true,
+            }
+        }
+        Ok(content)
+    }
 }
 
 /// An element read for its direct text alone.
 #[derive(Deserialize)]
 struct Element {
-    #[serde(rename = "$value", default, deserialize_with = "direct_text")]
-    text: String,
+    #[serde(rename = "$value", default)]
+    text: DirectText,
 }
 
 /// One piece of an element's content.
@@ -145,10 +160,12 @@ enum Piece {
 
 /// An identifier without surrounding whitespace, `None` when blank.
 pub(crate) fn identifier(value: Option<&str>) -> Option<String> {
-    value
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
+    identifier_text(value).map(str::to_owned)
+}
+
+/// The borrowed text of an identifier, without surrounding whitespace.
+pub(crate) fn identifier_text(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|value| !value.is_empty())
 }
 
 /// An integer read through surrounding whitespace, `None` when it does not
