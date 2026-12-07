@@ -12,7 +12,7 @@ All notable changes to this crate are documented here. The format follows
 - `Client`: an async connection to the vMix TCP API, owned by a background task, with typed commands, pushed tally and activator events, and optional reconnection (`Backoff`) that keeps subscriptions across connections.
 - Gated send: `Client::function_gated` runs a last-moment check on the connection's I/O task and returns a `gate::Delivery` saying whether the function was never written, acknowledged, rejected, or written with its outcome unknown.
 - `SendGate::poll_prepare` lets a gated function wait at the front of the command queue while the client continues to handle pushes and connection loss.
-- `State`: the `XML` state document as plain Rust types (inputs, audio and buses, titles, overlays, transitions, mixes and outputs), parsed leniently value by value.
+- `State`: the `XML` state document as plain Rust types (inputs, audio and buses, titles, overlays, transitions, mixes, and outputs with the input or mix each shows), parsed leniently value by value.
 - `State::parse_unique` rejects repeated XML elements that represent one switcher value.
 - `Client::wait_for_state` polls until a state predicate matches on the original connection. It shares one deadline across reads and reports the last valid state on timeout.
 - `Function`: function calls encoded the way vMix expects, with typed constructors for switching, audio, inputs, overlays, titles, outputs, PTZ and replay, and an escape hatch for any other function.

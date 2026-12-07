@@ -104,6 +104,51 @@ fn parses_overlays_transitions_outputs_audio_and_dynamic_slots() {
 }
 
 #[test]
+fn an_output_reads_the_input_or_the_mix_it_shows() {
+    let output = |row: &str| {
+        let state = State::parse(&format!("<vmix><outputs>{row}</outputs></vmix>")).unwrap();
+        state.outputs[0].clone()
+    };
+    // The rows `output-sources-20261207` shows after `SetOutput2` with
+    // `Value=Input&Input=1`, `Value=Mix&Mix=1` and `Value=Preview`.
+    let on_input = output(r#"<output type="output" number="2" source="Input" inputNumber="1" />"#);
+    assert_eq!(
+        (on_input.source.as_str(), on_input.input, on_input.mix),
+        ("Input", Some(1), None)
+    );
+    let on_mix = output(r#"<output type="output" number="2" source="Mix" mix="1" />"#);
+    assert_eq!(
+        (on_mix.source.as_str(), on_mix.input, on_mix.mix),
+        ("Mix", None, Some(1))
+    );
+    let plain = output(r#"<output type="output" number="2" source="Preview" />"#);
+    assert_eq!((plain.input, plain.mix), (None, None));
+    // Mix 0 is a mix, the one `Mix=0` sent, not the absence of one. Input 0
+    // is no input, as on a bus or an overlay channel; no capture writes it.
+    let main = output(r#"<output type="output" number="2" source="Mix" mix="0" />"#);
+    assert_eq!(main.mix, Some(0));
+    let none = output(r#"<output type="output" number="2" source="Input" inputNumber="0" />"#);
+    assert_eq!(none.input, None);
+
+    // Each number is read through surrounding whitespace, and one that does
+    // not read costs only itself.
+    let spaced =
+        output(r#"<output type="output" number="2" source="Input" inputNumber=" 3 " mix=" 2 " />"#);
+    assert_eq!((spaced.input, spaced.mix), (Some(3), Some(2)));
+    for value in ["", " ", "one", "-1", "1.5", "4294967296"] {
+        let odd = output(&format!(
+            r#"<output type="output" number="2" source="Input" inputNumber="{value}" mix="{value}" />"#
+        ));
+        assert_eq!((odd.input, odd.mix), (None, None), "{value:?}");
+        assert_eq!(
+            (odd.output_type.as_str(), odd.number, odd.source.as_str()),
+            ("output", 2, "Input"),
+            "{value:?}"
+        );
+    }
+}
+
+#[test]
 fn an_unreadable_value_never_fails_the_document() {
     let odd = SAMPLE
         .replace(
@@ -1300,7 +1345,8 @@ fn constructors_start_with_every_value_absent() {
         (TitleFieldKind::Image, 0, "", "")
     );
     assert_eq!(Master::default().muted, None);
-    assert_eq!(Output::default().ndi, None);
+    let output = Output::default();
+    assert_eq!((output.input, output.mix, output.ndi), (None, None, None));
     assert_eq!(Transition::default().duration, None);
     let input = Input::default();
     assert_eq!(
@@ -1347,7 +1393,9 @@ fn absent_values_serialize_as_null() {
         assert_eq!(input["audio"].get(key), Some(&null), "{key}");
     }
     assert_eq!(json["transitions"][0].get("duration"), Some(&null));
-    assert_eq!(json["outputs"][0].get("ndi"), Some(&null));
+    for key in ["input", "mix", "ndi"] {
+        assert_eq!(json["outputs"][0].get(key), Some(&null), "{key}");
+    }
     for key in [
         "volume",
         "muted",
@@ -1379,6 +1427,9 @@ fn absent_values_serialize_as_null() {
         .as_object_mut()
         .unwrap()
         .remove("duration");
+    for key in ["input", "mix", "ndi"] {
+        trimmed["outputs"][0].as_object_mut().unwrap().remove(key);
+    }
     let back: State = serde_json::from_value(trimmed).unwrap();
     assert_eq!(back, state);
 }
@@ -1480,7 +1531,7 @@ fn serde_field_names_are_camel_case() {
     assert_eq!(json["audio"]["buses"][0]["bus"], "B");
     assert_eq!(
         keys(&json["outputs"][0]),
-        ["ndi", "number", "outputType", "source"]
+        ["input", "mix", "ndi", "number", "outputType", "source"]
     );
     assert_eq!(keys(&json["mixes"][0]), ["number", "preview", "program"]);
     assert_eq!(json["inputs"][2]["fields"][1]["kind"], "color");

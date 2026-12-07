@@ -369,6 +369,10 @@ pub(super) struct RawOutput {
     pub(super) output_type: Option<String>,
     #[serde(rename = "@source")]
     pub(super) source: Option<String>,
+    #[serde(rename = "@inputNumber")]
+    pub(super) input: Option<String>,
+    #[serde(rename = "@mix")]
+    pub(super) mix: Option<String>,
     #[serde(rename = "@ndi")]
     pub(super) ndi: Option<String>,
 }

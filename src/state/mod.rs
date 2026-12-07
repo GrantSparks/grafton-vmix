@@ -370,9 +370,9 @@ impl FromStr for State {
     }
 }
 
-/// A bus element's input number, `None` for 0 (no input) or an unreadable
-/// value.
-fn bus(value: Option<&str>) -> Option<u32> {
+/// The number of the input a bus, an overlay channel or an output shows,
+/// `None` for 0 (no input) or an unreadable value.
+fn shown_input(value: Option<&str>) -> Option<u32> {
     number(value).filter(|number| *number != 0)
 }
 
@@ -390,8 +390,8 @@ impl From<xml::RawState> for State {
             version: identifier(raw.version.value.as_deref()).unwrap_or_default(),
             edition: identifier(raw.edition.value.as_deref()).unwrap_or_default(),
             preset: identifier(raw.preset.value.as_deref()),
-            program: bus(raw.active.value.as_deref()),
-            preview: bus(raw.preview.value.as_deref()),
+            program: shown_input(raw.active.value.as_deref()),
+            preview: shown_input(raw.preview.value.as_deref()),
             fade_to_black: boolean(raw.fade_to_black.value.as_deref()),
             recording: boolean(raw.recording.value.as_deref()),
             streaming: boolean(raw.streaming.value.as_deref()),
@@ -413,7 +413,7 @@ impl From<xml::RawState> for State {
                 .into_iter()
                 .map(|overlay| Overlay {
                     number: number(overlay.number.as_deref()).unwrap_or(0),
-                    input: bus(Some(&overlay.input.value)),
+                    input: shown_input(Some(&overlay.input.value)),
                 })
                 .collect(),
             transitions: raw
@@ -436,6 +436,8 @@ impl From<xml::RawState> for State {
                     number: number(output.number.as_deref()).unwrap_or(0),
                     output_type: identifier(output.output_type.as_deref()).unwrap_or_default(),
                     source: identifier(output.source.as_deref()).unwrap_or_default(),
+                    input: shown_input(output.input.as_deref()),
+                    mix: number(output.mix.as_deref()),
                     ndi: boolean(output.ndi.as_deref()),
                 })
                 .collect(),
@@ -482,8 +484,8 @@ impl From<xml::RawState> for State {
                 .into_iter()
                 .map(|mix| Mix {
                     number: number(mix.number.as_deref()).unwrap_or(0),
-                    program: bus(mix.active.value.as_deref()),
-                    preview: bus(mix.preview.value.as_deref()),
+                    program: shown_input(mix.active.value.as_deref()),
+                    preview: shown_input(mix.preview.value.as_deref()),
                 })
                 .collect(),
         }
@@ -889,6 +891,20 @@ pub struct Output {
     pub output_type: String,
     /// What the output shows, such as `Output`; empty if it was missing.
     pub source: String,
+    /// Number of the input the output shows, `None` when the `inputNumber`
+    /// attribute is absent, 0 or unreadable. In the
+    /// `output-sources-20261207` capture vMix 29.0.0.47 writes it only while
+    /// `source` is `Input`, and as the input's number whether the function
+    /// named the input by number, key or title.
+    pub input: Option<u32>,
+    /// Mix the output shows, `None` when the `mix` attribute is absent or
+    /// unreadable. In the `output-sources-20261207` capture vMix 29.0.0.47
+    /// writes it only while `source` is `Mix`, as the number the function's
+    /// `Mix` parameter sent: 0, 1 and 2, in a project whose state document
+    /// lists no `<mix>`. The `edges-20261123` capture shows `PreviewInput`'s
+    /// `Mix=0` addressing the main mix. No capture shows which mix a
+    /// `SetOutput…` number selects.
+    pub mix: Option<u32>,
     /// Whether the output is also sent over NDI, `None` when the `ndi`
     /// attribute is absent or unreadable. The captured vMix 29.0.0.47
     /// documents write it only on outputs sent over NDI, as `True`.
