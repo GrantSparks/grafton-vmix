@@ -37,7 +37,7 @@ async fn print(mut events: Events) {
     let mut previous = Tally::default();
     while let Some(event) = events.recv().await {
         match event {
-            Event::Tally(tally) => {
+            Event::Tally { tally, .. } => {
                 for change in tally.changes(&previous) {
                     println!(
                         "input {}: {:?} -> {:?}",

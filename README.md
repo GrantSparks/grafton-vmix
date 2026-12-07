@@ -94,7 +94,7 @@ async fn main() -> Result<(), grafton_vmix::Error> {
     let mut previous = None;
     while let Some(event) = events.recv().await {
         match event {
-            Event::Tally(tally) => {
+            Event::Tally { tally, .. } => {
                 if let Some(previous) = &previous {
                     for change in tally.changes(previous) {
                         println!("input {}: {:?} -> {:?}", change.input, change.before, change.after);

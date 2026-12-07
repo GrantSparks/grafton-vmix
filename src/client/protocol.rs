@@ -9,7 +9,7 @@ use crate::activator::Activator;
 use crate::function::Function;
 use crate::tally::Tally;
 
-use super::{Event, Subscription};
+use super::Subscription;
 
 /// A command for vMix, with its arguments. It gives the line written and
 /// decides the lines that answer it.
@@ -91,20 +91,31 @@ pub(super) enum Push<'a> {
     Activator(&'a str),
 }
 
-impl Push<'_> {
+/// A validated push: what [`Push::payload`] reads from a pushed line.
+#[derive(Debug)]
+pub(super) enum Pushed {
+    /// The tally of a `TALLY OK` push.
+    Tally(Tally),
+    /// The activator change of an `ACTS OK` push.
+    Activator(Activator),
+}
+
+impl Pushed {
     /// The subscription that brings this push.
-    pub(super) fn subscription(self) -> Subscription {
+    pub(super) fn subscription(&self) -> Subscription {
         match self {
             Self::Tally(_) => Subscription::Tally,
             Self::Activator(_) => Subscription::Activators,
         }
     }
+}
 
-    /// The event this push reports, or `None` when its fields are malformed.
-    pub(super) fn event(self) -> Option<Event> {
+impl Push<'_> {
+    /// What this push reports, or `None` when its fields are malformed.
+    pub(super) fn payload(self) -> Option<Pushed> {
         match self {
-            Self::Tally(digits) => Tally::parse(digits).ok().map(Event::Tally),
-            Self::Activator(fields) => Activator::parse(fields).ok().map(Event::Activator),
+            Self::Tally(digits) => Tally::parse(digits).ok().map(Pushed::Tally),
+            Self::Activator(fields) => Activator::parse(fields).ok().map(Pushed::Activator),
         }
     }
 }
@@ -391,19 +402,26 @@ mod tests {
     #[test]
     fn push_events_validate_their_fields() {
         assert!(matches!(
-            Push::Tally("0120").event(),
-            Some(Event::Tally(tally)) if tally.as_str() == "0120"
+            Push::Tally("0120").payload(),
+            Some(Pushed::Tally(tally)) if tally.as_str() == "0120"
         ));
         assert!(matches!(
-            Push::Activator("Input 4 1").event(),
-            Some(Event::Activator(activator)) if activator.input() == Some(4)
+            Push::Activator("Input 4 1").payload(),
+            Some(Pushed::Activator(activator)) if activator.input() == Some(4)
         ));
-        assert!(Push::Tally("01x").event().is_none());
-        assert!(Push::Activator("Input").event().is_none());
-        assert_eq!(Push::Tally("0120").subscription(), Subscription::Tally);
+        assert!(Push::Tally("01x").payload().is_none());
+        assert!(Push::Activator("Input").payload().is_none());
         assert_eq!(
-            Push::Activator("Input 4 1").subscription(),
-            Subscription::Activators
+            Push::Tally("0120")
+                .payload()
+                .map(|pushed| pushed.subscription()),
+            Some(Subscription::Tally)
+        );
+        assert_eq!(
+            Push::Activator("Input 4 1")
+                .payload()
+                .map(|pushed| pushed.subscription()),
+            Some(Subscription::Activators)
         );
         assert_eq!(push("TALLY OKAY"), None);
         assert_eq!(push("ACTS OK"), Some(Push::Activator("")));
