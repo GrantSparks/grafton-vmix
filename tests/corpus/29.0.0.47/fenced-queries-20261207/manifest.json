@@ -1,0 +1,957 @@
+{
+  "schemaVersion": 1,
+  "mode": "driveFencedQueries",
+  "host": "vmix.example",
+  "port": 8099,
+  "subscriptions": [
+    "TALLY",
+    "ACTS"
+  ],
+  "fence": "VERSION",
+  "settleMs": 500.0,
+  "scenarios": [
+    {
+      "name": "tally-unraced",
+      "case": "a",
+      "query": "TALLY",
+      "cuts": [],
+      "race": null,
+      "beforeCase": [],
+      "exchanges": [
+        {
+          "connection": 1,
+          "commands": [
+            "TALLY",
+            "VERSION"
+          ],
+          "race": null,
+          "lines": [
+            {
+              "kind": "event",
+              "line": "TALLY OK 001020000000000000002"
+            },
+            {
+              "kind": "reply",
+              "line": "VERSION OK 29.0.0.47"
+            }
+          ],
+          "answers": [
+            "TALLY OK 001020000000000000002"
+          ],
+          "answer": "TALLY OK 001020000000000000002",
+          "afterFence": [],
+          "transcriptStart": 10,
+          "fenceEnd": 13,
+          "transcriptEnd": 13
+        }
+      ],
+      "transcriptStart": 10,
+      "transcriptEnd": 19,
+      "restored": true
+    },
+    {
+      "name": "activator-unraced",
+      "case": "b",
+      "query": "ACTS Input",
+      "cuts": [],
+      "race": null,
+      "beforeCase": [],
+      "exchanges": [
+        {
+          "connection": 1,
+          "commands": [
+            "ACTS Input",
+            "VERSION"
+          ],
+          "race": null,
+          "lines": [
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 3 1"
+            },
+            {
+              "kind": "reply",
+              "line": "VERSION OK 29.0.0.47"
+            }
+          ],
+          "answers": [
+            "ACTS OK Input 3 1"
+          ],
+          "answer": "ACTS OK Input 3 1",
+          "afterFence": [],
+          "transcriptStart": 19,
+          "fenceEnd": 22,
+          "transcriptEnd": 22
+        }
+      ],
+      "transcriptStart": 19,
+      "transcriptEnd": 28,
+      "restored": true
+    },
+    {
+      "name": "tally-pipelined-cut-4-then-5",
+      "case": "c",
+      "query": "TALLY",
+      "cuts": [
+        4,
+        5
+      ],
+      "race": "pipelined",
+      "beforeCase": [],
+      "exchanges": [
+        {
+          "connection": 1,
+          "commands": [
+            "FUNCTION CutDirect Input=4",
+            "TALLY",
+            "VERSION"
+          ],
+          "race": null,
+          "lines": [
+            {
+              "kind": "reply",
+              "line": "FUNCTION OK Completed"
+            },
+            {
+              "kind": "event",
+              "line": "TALLY OK 001020000000000000002"
+            },
+            {
+              "kind": "reply",
+              "line": "VERSION OK 29.0.0.47"
+            }
+          ],
+          "answers": [
+            "TALLY OK 001020000000000000002"
+          ],
+          "answer": "TALLY OK 001020000000000000002",
+          "afterFence": [
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 3 0"
+            },
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 4 1"
+            },
+            {
+              "kind": "event",
+              "line": "TALLY OK 000120000000000000002"
+            }
+          ],
+          "transcriptStart": 28,
+          "fenceEnd": 32,
+          "transcriptEnd": 35
+        },
+        {
+          "connection": 1,
+          "commands": [
+            "FUNCTION CutDirect Input=5",
+            "TALLY",
+            "VERSION"
+          ],
+          "race": null,
+          "lines": [
+            {
+              "kind": "reply",
+              "line": "FUNCTION OK Completed"
+            },
+            {
+              "kind": "event",
+              "line": "TALLY OK 000120000000000000002"
+            },
+            {
+              "kind": "reply",
+              "line": "VERSION OK 29.0.0.47"
+            }
+          ],
+          "answers": [
+            "TALLY OK 000120000000000000002"
+          ],
+          "answer": "TALLY OK 000120000000000000002",
+          "afterFence": [
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 4 0"
+            },
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 5 1"
+            },
+            {
+              "kind": "event",
+              "line": "TALLY OK 000010000000000000002"
+            }
+          ],
+          "transcriptStart": 35,
+          "fenceEnd": 39,
+          "transcriptEnd": 42
+        }
+      ],
+      "transcriptStart": 28,
+      "transcriptEnd": 59,
+      "restored": true
+    },
+    {
+      "name": "tally-pipelined-cut-5-then-4",
+      "case": "c",
+      "query": "TALLY",
+      "cuts": [
+        5,
+        4
+      ],
+      "race": "pipelined",
+      "beforeCase": [],
+      "exchanges": [
+        {
+          "connection": 1,
+          "commands": [
+            "FUNCTION CutDirect Input=5",
+            "TALLY",
+            "VERSION"
+          ],
+          "race": null,
+          "lines": [
+            {
+              "kind": "reply",
+              "line": "FUNCTION OK Completed"
+            },
+            {
+              "kind": "event",
+              "line": "TALLY OK 001020000000000000002"
+            },
+            {
+              "kind": "reply",
+              "line": "VERSION OK 29.0.0.47"
+            }
+          ],
+          "answers": [
+            "TALLY OK 001020000000000000002"
+          ],
+          "answer": "TALLY OK 001020000000000000002",
+          "afterFence": [
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 3 0"
+            },
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 5 1"
+            },
+            {
+              "kind": "event",
+              "line": "TALLY OK 000010000000000000002"
+            }
+          ],
+          "transcriptStart": 59,
+          "fenceEnd": 63,
+          "transcriptEnd": 66
+        },
+        {
+          "connection": 1,
+          "commands": [
+            "FUNCTION CutDirect Input=4",
+            "TALLY",
+            "VERSION"
+          ],
+          "race": null,
+          "lines": [
+            {
+              "kind": "reply",
+              "line": "FUNCTION OK Completed"
+            },
+            {
+              "kind": "event",
+              "line": "TALLY OK 000010000000000000002"
+            },
+            {
+              "kind": "reply",
+              "line": "VERSION OK 29.0.0.47"
+            }
+          ],
+          "answers": [
+            "TALLY OK 000010000000000000002"
+          ],
+          "answer": "TALLY OK 000010000000000000002",
+          "afterFence": [
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 5 0"
+            },
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 4 1"
+            },
+            {
+              "kind": "event",
+              "line": "TALLY OK 000120000000000000002"
+            }
+          ],
+          "transcriptStart": 66,
+          "fenceEnd": 70,
+          "transcriptEnd": 73
+        }
+      ],
+      "transcriptStart": 59,
+      "transcriptEnd": 90,
+      "restored": true
+    },
+    {
+      "name": "activator-pipelined-cut-4-then-5",
+      "case": "d",
+      "query": "ACTS Input",
+      "cuts": [
+        4,
+        5
+      ],
+      "race": "pipelined",
+      "beforeCase": [],
+      "exchanges": [
+        {
+          "connection": 1,
+          "commands": [
+            "FUNCTION CutDirect Input=4",
+            "ACTS Input",
+            "VERSION"
+          ],
+          "race": null,
+          "lines": [
+            {
+              "kind": "reply",
+              "line": "FUNCTION OK Completed"
+            },
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 3 1"
+            },
+            {
+              "kind": "reply",
+              "line": "VERSION OK 29.0.0.47"
+            }
+          ],
+          "answers": [
+            "ACTS OK Input 3 1"
+          ],
+          "answer": "ACTS OK Input 3 1",
+          "afterFence": [
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 3 0"
+            },
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 4 1"
+            },
+            {
+              "kind": "event",
+              "line": "TALLY OK 000120000000000000002"
+            }
+          ],
+          "transcriptStart": 90,
+          "fenceEnd": 94,
+          "transcriptEnd": 97
+        },
+        {
+          "connection": 1,
+          "commands": [
+            "FUNCTION CutDirect Input=5",
+            "ACTS Input",
+            "VERSION"
+          ],
+          "race": null,
+          "lines": [
+            {
+              "kind": "reply",
+              "line": "FUNCTION OK Completed"
+            },
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 4 1"
+            },
+            {
+              "kind": "reply",
+              "line": "VERSION OK 29.0.0.47"
+            }
+          ],
+          "answers": [
+            "ACTS OK Input 4 1"
+          ],
+          "answer": "ACTS OK Input 4 1",
+          "afterFence": [
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 4 0"
+            },
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 5 1"
+            },
+            {
+              "kind": "event",
+              "line": "TALLY OK 000010000000000000002"
+            }
+          ],
+          "transcriptStart": 97,
+          "fenceEnd": 101,
+          "transcriptEnd": 104
+        }
+      ],
+      "transcriptStart": 90,
+      "transcriptEnd": 121,
+      "restored": true
+    },
+    {
+      "name": "activator-pipelined-cut-5-then-4",
+      "case": "d",
+      "query": "ACTS Input",
+      "cuts": [
+        5,
+        4
+      ],
+      "race": "pipelined",
+      "beforeCase": [],
+      "exchanges": [
+        {
+          "connection": 1,
+          "commands": [
+            "FUNCTION CutDirect Input=5",
+            "ACTS Input",
+            "VERSION"
+          ],
+          "race": null,
+          "lines": [
+            {
+              "kind": "reply",
+              "line": "FUNCTION OK Completed"
+            },
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 3 1"
+            },
+            {
+              "kind": "reply",
+              "line": "VERSION OK 29.0.0.47"
+            }
+          ],
+          "answers": [
+            "ACTS OK Input 3 1"
+          ],
+          "answer": "ACTS OK Input 3 1",
+          "afterFence": [
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 3 0"
+            },
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 5 1"
+            },
+            {
+              "kind": "event",
+              "line": "TALLY OK 000010000000000000002"
+            }
+          ],
+          "transcriptStart": 121,
+          "fenceEnd": 125,
+          "transcriptEnd": 128
+        },
+        {
+          "connection": 1,
+          "commands": [
+            "FUNCTION CutDirect Input=4",
+            "ACTS Input",
+            "VERSION"
+          ],
+          "race": null,
+          "lines": [
+            {
+              "kind": "reply",
+              "line": "FUNCTION OK Completed"
+            },
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 5 1"
+            },
+            {
+              "kind": "reply",
+              "line": "VERSION OK 29.0.0.47"
+            }
+          ],
+          "answers": [
+            "ACTS OK Input 5 1"
+          ],
+          "answer": "ACTS OK Input 5 1",
+          "afterFence": [
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 5 0"
+            },
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 4 1"
+            },
+            {
+              "kind": "event",
+              "line": "TALLY OK 000120000000000000002"
+            }
+          ],
+          "transcriptStart": 128,
+          "fenceEnd": 132,
+          "transcriptEnd": 135
+        }
+      ],
+      "transcriptStart": 121,
+      "transcriptEnd": 152,
+      "restored": true
+    },
+    {
+      "name": "tally-second-connection-cut-4-then-5",
+      "case": "e",
+      "query": "TALLY",
+      "cuts": [
+        4,
+        5
+      ],
+      "race": "secondConnection",
+      "beforeCase": [],
+      "exchanges": [
+        {
+          "connection": 1,
+          "commands": [
+            "TALLY",
+            "VERSION"
+          ],
+          "race": {
+            "connection": 2,
+            "command": "FUNCTION CutDirect Input=4",
+            "reply": "FUNCTION OK Completed"
+          },
+          "lines": [
+            {
+              "kind": "event",
+              "line": "TALLY OK 001020000000000000002"
+            },
+            {
+              "kind": "reply",
+              "line": "VERSION OK 29.0.0.47"
+            }
+          ],
+          "answers": [
+            "TALLY OK 001020000000000000002"
+          ],
+          "answer": "TALLY OK 001020000000000000002",
+          "afterFence": [
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 3 0"
+            },
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 4 1"
+            },
+            {
+              "kind": "event",
+              "line": "TALLY OK 000120000000000000002"
+            }
+          ],
+          "transcriptStart": 152,
+          "fenceEnd": 156,
+          "transcriptEnd": 160
+        },
+        {
+          "connection": 1,
+          "commands": [
+            "TALLY",
+            "VERSION"
+          ],
+          "race": {
+            "connection": 2,
+            "command": "FUNCTION CutDirect Input=5",
+            "reply": "FUNCTION OK Completed"
+          },
+          "lines": [
+            {
+              "kind": "event",
+              "line": "TALLY OK 000120000000000000002"
+            },
+            {
+              "kind": "reply",
+              "line": "VERSION OK 29.0.0.47"
+            }
+          ],
+          "answers": [
+            "TALLY OK 000120000000000000002"
+          ],
+          "answer": "TALLY OK 000120000000000000002",
+          "afterFence": [
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 4 0"
+            },
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 5 1"
+            },
+            {
+              "kind": "event",
+              "line": "TALLY OK 000010000000000000002"
+            }
+          ],
+          "transcriptStart": 160,
+          "fenceEnd": 164,
+          "transcriptEnd": 168
+        }
+      ],
+      "transcriptStart": 152,
+      "transcriptEnd": 185,
+      "restored": true
+    },
+    {
+      "name": "tally-second-connection-cut-5-then-4",
+      "case": "e",
+      "query": "TALLY",
+      "cuts": [
+        5,
+        4
+      ],
+      "race": "secondConnection",
+      "beforeCase": [],
+      "exchanges": [
+        {
+          "connection": 1,
+          "commands": [
+            "TALLY",
+            "VERSION"
+          ],
+          "race": {
+            "connection": 2,
+            "command": "FUNCTION CutDirect Input=5",
+            "reply": "FUNCTION OK Completed"
+          },
+          "lines": [
+            {
+              "kind": "event",
+              "line": "TALLY OK 001020000000000000002"
+            },
+            {
+              "kind": "reply",
+              "line": "VERSION OK 29.0.0.47"
+            }
+          ],
+          "answers": [
+            "TALLY OK 001020000000000000002"
+          ],
+          "answer": "TALLY OK 001020000000000000002",
+          "afterFence": [
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 3 0"
+            },
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 5 1"
+            },
+            {
+              "kind": "event",
+              "line": "TALLY OK 000010000000000000002"
+            }
+          ],
+          "transcriptStart": 185,
+          "fenceEnd": 189,
+          "transcriptEnd": 193
+        },
+        {
+          "connection": 1,
+          "commands": [
+            "TALLY",
+            "VERSION"
+          ],
+          "race": {
+            "connection": 2,
+            "command": "FUNCTION CutDirect Input=4",
+            "reply": "FUNCTION OK Completed"
+          },
+          "lines": [
+            {
+              "kind": "event",
+              "line": "TALLY OK 000010000000000000002"
+            },
+            {
+              "kind": "reply",
+              "line": "VERSION OK 29.0.0.47"
+            }
+          ],
+          "answers": [
+            "TALLY OK 000010000000000000002"
+          ],
+          "answer": "TALLY OK 000010000000000000002",
+          "afterFence": [
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 5 0"
+            },
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 4 1"
+            },
+            {
+              "kind": "event",
+              "line": "TALLY OK 000120000000000000002"
+            }
+          ],
+          "transcriptStart": 193,
+          "fenceEnd": 197,
+          "transcriptEnd": 201
+        }
+      ],
+      "transcriptStart": 185,
+      "transcriptEnd": 218,
+      "restored": true
+    },
+    {
+      "name": "activator-second-connection-cut-4-then-5",
+      "case": "f",
+      "query": "ACTS Input",
+      "cuts": [
+        4,
+        5
+      ],
+      "race": "secondConnection",
+      "beforeCase": [],
+      "exchanges": [
+        {
+          "connection": 1,
+          "commands": [
+            "ACTS Input",
+            "VERSION"
+          ],
+          "race": {
+            "connection": 2,
+            "command": "FUNCTION CutDirect Input=4",
+            "reply": "FUNCTION OK Completed"
+          },
+          "lines": [
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 3 1"
+            },
+            {
+              "kind": "reply",
+              "line": "VERSION OK 29.0.0.47"
+            }
+          ],
+          "answers": [
+            "ACTS OK Input 3 1"
+          ],
+          "answer": "ACTS OK Input 3 1",
+          "afterFence": [
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 3 0"
+            },
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 4 1"
+            },
+            {
+              "kind": "event",
+              "line": "TALLY OK 000120000000000000002"
+            }
+          ],
+          "transcriptStart": 218,
+          "fenceEnd": 222,
+          "transcriptEnd": 226
+        },
+        {
+          "connection": 1,
+          "commands": [
+            "ACTS Input",
+            "VERSION"
+          ],
+          "race": {
+            "connection": 2,
+            "command": "FUNCTION CutDirect Input=5",
+            "reply": "FUNCTION OK Completed"
+          },
+          "lines": [
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 4 1"
+            },
+            {
+              "kind": "reply",
+              "line": "VERSION OK 29.0.0.47"
+            }
+          ],
+          "answers": [
+            "ACTS OK Input 4 1"
+          ],
+          "answer": "ACTS OK Input 4 1",
+          "afterFence": [
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 4 0"
+            },
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 5 1"
+            },
+            {
+              "kind": "event",
+              "line": "TALLY OK 000010000000000000002"
+            }
+          ],
+          "transcriptStart": 226,
+          "fenceEnd": 230,
+          "transcriptEnd": 234
+        }
+      ],
+      "transcriptStart": 218,
+      "transcriptEnd": 251,
+      "restored": true
+    },
+    {
+      "name": "activator-second-connection-cut-5-then-4",
+      "case": "f",
+      "query": "ACTS Input",
+      "cuts": [
+        5,
+        4
+      ],
+      "race": "secondConnection",
+      "beforeCase": [],
+      "exchanges": [
+        {
+          "connection": 1,
+          "commands": [
+            "ACTS Input",
+            "VERSION"
+          ],
+          "race": {
+            "connection": 2,
+            "command": "FUNCTION CutDirect Input=5",
+            "reply": "FUNCTION OK Completed"
+          },
+          "lines": [
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 3 1"
+            },
+            {
+              "kind": "reply",
+              "line": "VERSION OK 29.0.0.47"
+            }
+          ],
+          "answers": [
+            "ACTS OK Input 3 1"
+          ],
+          "answer": "ACTS OK Input 3 1",
+          "afterFence": [
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 3 0"
+            },
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 5 1"
+            },
+            {
+              "kind": "event",
+              "line": "TALLY OK 000010000000000000002"
+            }
+          ],
+          "transcriptStart": 251,
+          "fenceEnd": 255,
+          "transcriptEnd": 259
+        },
+        {
+          "connection": 1,
+          "commands": [
+            "ACTS Input",
+            "VERSION"
+          ],
+          "race": {
+            "connection": 2,
+            "command": "FUNCTION CutDirect Input=4",
+            "reply": "FUNCTION OK Completed"
+          },
+          "lines": [
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 5 1"
+            },
+            {
+              "kind": "reply",
+              "line": "VERSION OK 29.0.0.47"
+            }
+          ],
+          "answers": [
+            "ACTS OK Input 5 1"
+          ],
+          "answer": "ACTS OK Input 5 1",
+          "afterFence": [
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 5 0"
+            },
+            {
+              "kind": "event",
+              "line": "ACTS OK Input 4 1"
+            },
+            {
+              "kind": "event",
+              "line": "TALLY OK 000120000000000000002"
+            }
+          ],
+          "transcriptStart": 259,
+          "fenceEnd": 263,
+          "transcriptEnd": 267
+        }
+      ],
+      "transcriptStart": 251,
+      "transcriptEnd": 284,
+      "restored": true
+    },
+    {
+      "name": "overlay-refused",
+      "case": "g",
+      "query": "ACTS Overlay1",
+      "cuts": [],
+      "race": null,
+      "beforeCase": [],
+      "exchanges": [
+        {
+          "connection": 1,
+          "commands": [
+            "ACTS Overlay1",
+            "VERSION"
+          ],
+          "race": null,
+          "lines": [
+            {
+              "kind": "reply",
+              "line": "ACTS ER No Input"
+            },
+            {
+              "kind": "reply",
+              "line": "VERSION OK 29.0.0.47"
+            }
+          ],
+          "answers": [
+            "ACTS ER No Input"
+          ],
+          "answer": "ACTS ER No Input",
+          "afterFence": [],
+          "transcriptStart": 284,
+          "fenceEnd": 287,
+          "transcriptEnd": 287
+        }
+      ],
+      "transcriptStart": 284,
+      "transcriptEnd": 293,
+      "restored": true
+    }
+  ],
+  "completed": true,
+  "restored": true
+}
