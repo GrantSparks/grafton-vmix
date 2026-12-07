@@ -312,11 +312,13 @@
 //! replacement reply stands in for the command: the command is not
 //! performed.
 //!
-//! Three faults make a reply disagree with the switcher:
+//! These faults make a reply disagree with the switcher:
 //!
 //! - [`Faults::drop_next_function_reply`] performs the next FUNCTION, then
 //!   closes the connection instead of replying: a connection lost after vMix
 //!   ran the function.
+//! - [`Faults::drop_function_reply_named`] drops the reply and closes the
+//!   connection only for the next FUNCTION matching the configured name.
 //! - [`Faults::ignore_next_function`] acknowledges the next FUNCTION of a
 //!   name with `FUNCTION OK Completed` and performs nothing.
 //! - [`Faults::tally_reply`] answers every `TALLY` with a fixed value,
