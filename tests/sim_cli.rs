@@ -283,3 +283,33 @@ fn an_unreadable_or_invalid_document_fails_before_listening() {
     );
     assert!(output.stdout.is_empty());
 }
+
+#[test]
+fn a_flag_that_takes_no_value_rejects_an_inline_one() {
+    for (argument, flag) in [
+        ("--quiet=false", "--quiet"),
+        ("--help=no", "--help"),
+        ("--version=1", "--version"),
+    ] {
+        let output = run(&[argument]);
+        assert_eq!(output.status.code(), Some(2), "{argument}");
+        let stderr = String::from_utf8(output.stderr).expect("UTF-8 message");
+        assert_eq!(
+            stderr,
+            format!("grafton-vmix-sim: {flag} takes no value\nTry 'grafton-vmix-sim --help'.\n"),
+            "{argument}"
+        );
+        assert!(output.stdout.is_empty(), "{argument}");
+    }
+}
+
+#[test]
+fn a_flag_that_takes_a_value_accepts_it_inline_or_separately() {
+    for arguments in [
+        &["--listen=127.0.0.1:0"][..],
+        &["--listen", "127.0.0.1:0"][..],
+    ] {
+        let server = Server::start(arguments);
+        assert!(server.address.ip().is_loopback(), "{arguments:?}");
+    }
+}

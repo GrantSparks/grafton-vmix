@@ -27,5 +27,6 @@ All notable changes to this crate are documented here. The format follows
 - Continuous vMix pushes can no longer keep queued commands or gate preparation from making progress.
 - `State::parse_unique` rejects child elements inside text-only state fields so adjacent text cannot be joined into a different switcher value.
 - `State::parse_unique` rejects duplicate input numbers and keys, overlay, transition and mix numbers, and output type and number pairs. Input titles may repeat.
+- `grafton-vmix-sim` rejects a value on a flag that takes none, so `--quiet=false` no longer turns quiet on and `--help=no` no longer prints the help.
 
 [Unreleased]: https://github.com/GrantSparks/grafton-vmix/commits/main
