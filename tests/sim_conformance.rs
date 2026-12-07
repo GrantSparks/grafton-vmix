@@ -231,6 +231,98 @@ fn captured_bytes(row: &serde_json::Value) -> Vec<u8> {
         .expect("valid captured base64")
 }
 
+/// Every distinct FUNCTION line any capture sent, pipelined ones included,
+/// without its line ending.
+fn captured_function_lines() -> std::collections::BTreeSet<String> {
+    let mut lines = std::collections::BTreeSet::new();
+    for directory in std::fs::read_dir(corpus_root()).expect("version corpus") {
+        let directory = directory.expect("capture directory").path();
+        if !directory.is_dir() {
+            continue;
+        }
+        for row in captured_transcript(&directory) {
+            if row["direction"] != "sent" {
+                continue;
+            }
+            for line in captured_bytes(&row).split(|byte| *byte == b'\n') {
+                let line = line.strip_suffix(b"\r").unwrap_or(line);
+                if line.starts_with(b"FUNCTION ") {
+                    let line = std::str::from_utf8(line).expect("a UTF-8 FUNCTION line");
+                    lines.insert(line.to_owned());
+                }
+            }
+        }
+    }
+    lines
+}
+
+/// The simulator declares, for each function it models, the parameters the
+/// captures send with it, and records a request with any other, with a
+/// query part that is not `Key=Value` or with a repeated parameter. Every
+/// captured FUNCTION passes that check, so the declarations cannot drift
+/// from the corpus. A function no capture characterises is recorded by its
+/// name; the captures send one, the `unknown-function` probe.
+///
+/// The replays check what each command does in its captured state; this
+/// checks its name, parameters and numbers in whatever state it meets.
+#[tokio::test]
+async fn every_captured_function_uses_only_the_parameters_declared_for_it() {
+    const PROBE: &str = "UnknownCaptureProbe";
+    let lines = captured_function_lines();
+    for captured in [
+        "FUNCTION Transition2 Input=3&Duration=2000",
+        "FUNCTION PreviewInput Input=3&Mix=99",
+        "FUNCTION SetVolumeFade Input=1&Value=50&Duration=200",
+        "FUNCTION OverlayInput1In Input=5",
+    ] {
+        assert!(lines.contains(captured), "the walk reads {captured}");
+    }
+    let simulator = SimServer::builder()
+        .clock(ClockMode::Manual)
+        .start()
+        .await
+        .expect("walk simulator");
+    let mut stream = connect(simulator.local_addr())
+        .await
+        .expect("walk connection");
+    let mut failures = Vec::new();
+    for line in &lines {
+        let before = simulator.uncharacterised().await;
+        command(&mut stream, line).await.expect("function reply");
+        let name = line["FUNCTION ".len()..]
+            .split(' ')
+            .next()
+            .expect("a function name");
+        for record in simulator.uncharacterised().await {
+            let undeclared = record == name && name != PROBE;
+            let shape = [
+                " with parameters",
+                " with a query part",
+                " with a repeated parameter",
+                "plain number",
+            ]
+            .iter()
+            .any(|marker| record.contains(marker));
+            if !before.contains(&record) && (undeclared || shape) {
+                failures.push(format!("{line}: {record}"));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "captured functions the simulator does not accept as captured:\n{}",
+        failures.join("\n")
+    );
+    assert!(
+        simulator
+            .uncharacterised()
+            .await
+            .iter()
+            .any(|record| record == PROBE),
+        "the probe is recorded by name"
+    );
+}
+
 async fn receive_reply(
     stream: &mut Client,
     prefix: &str,
