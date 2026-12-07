@@ -20,7 +20,8 @@ use super::{
 /// and is listed by
 /// [`SimServer::uncharacterised`](super::SimServer::uncharacterised), so no
 /// bus or overlay ever names an unlisted input. So is an action whose element
-/// or attribute the document lacks.
+/// or attribute the document lacks, and a preview, cut or transition onto a
+/// bus that holds no input, which no captured document has.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -40,8 +41,9 @@ pub enum OperatorAction {
     Cut(u32),
     /// Transition `input` to Program. It stages `input` on Preview, and when
     /// `duration` has passed on the simulator's clock swaps Program and
-    /// Preview. No capture shows a transition to the input on Program: that
-    /// changes nothing and is listed by
+    /// Preview. No capture shows a transition to the input on Program, or
+    /// one while Program or Preview holds no input: that changes nothing and
+    /// is listed by
     /// [`SimServer::uncharacterised`](super::SimServer::uncharacterised).
     Transition {
         /// Input to take to Program.
@@ -195,7 +197,13 @@ impl State {
                 generation: self.next_cut_generation(),
             },
             OperatorAction::Transition { input, duration } => {
-                let steps = self.transition(input, duration);
+                // Every captured document has an input on Program and one
+                // on Preview.
+                let Some(swap) = self.swap() else {
+                    self.uncharacterised("an operator's transition without Program and Preview");
+                    return;
+                };
+                let steps = self.transition(input, swap, duration);
                 self.queue_steps(steps, &EffectOrigin::Console, schedule);
                 return;
             }

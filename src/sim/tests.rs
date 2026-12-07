@@ -1680,6 +1680,105 @@ async fn a_queued_cut_that_finds_its_input_on_program_moves_nothing() {
     assert_eq!(request(&mut observer, "TALLY").await, "TALLY OK 21\r\n");
 }
 
+#[tokio::test]
+async fn a_take_onto_a_bus_that_holds_no_input_is_uncharacterised() {
+    // Every captured document has an input on Program and one on Preview,
+    // so no capture shows what a take pushes for a bus without one.
+    enum Take {
+        Function(&'static str),
+        Operator(OperatorAction),
+    }
+    let transition = OperatorAction::Transition {
+        input: 2,
+        duration: ms(100),
+    };
+    let unrecorded = |change: &str| format!("{change} that the document cannot record");
+    let without_inputs = |name: &str| format!("{name} without Program and Preview");
+    let cases = [
+        (
+            "active",
+            Take::Function("CutDirect Input=2"),
+            "CutDirect without Program".to_owned(),
+        ),
+        (
+            "active",
+            Take::Function("Fade Input=2&Duration=100"),
+            without_inputs("Fade"),
+        ),
+        (
+            "active",
+            Take::Function("Transition1"),
+            without_inputs("Transition1"),
+        ),
+        (
+            "active",
+            Take::Function("Stinger1 Input=2"),
+            without_inputs("Stinger1"),
+        ),
+        (
+            "active",
+            Take::Operator(OperatorAction::Cut(2)),
+            unrecorded("a Program change"),
+        ),
+        (
+            "active",
+            Take::Operator(transition),
+            without_inputs("an operator's transition"),
+        ),
+        (
+            "preview",
+            Take::Function("PreviewInput Input=2"),
+            "PreviewInput without Preview".to_owned(),
+        ),
+        (
+            "preview",
+            Take::Function("Cut Input=2"),
+            without_inputs("Cut"),
+        ),
+        (
+            "preview",
+            Take::Function("Merge Input=2"),
+            without_inputs("Merge"),
+        ),
+        (
+            "preview",
+            Take::Operator(OperatorAction::Preview(2)),
+            unrecorded("a Preview change"),
+        ),
+        (
+            "preview",
+            Take::Operator(transition),
+            without_inputs("an operator's transition"),
+        ),
+    ];
+    for (bus, take, record) in cases {
+        let document = match bus {
+            "active" => XML.replace("<active>1</active>", "<active></active>"),
+            _ => XML.replace("<preview>2</preview>", "<preview></preview>"),
+        };
+        assert_ne!(document, XML);
+        let sim = manual(&document).await;
+        let served = sim.xml().await;
+        let mut observer = connect(&sim).await;
+        let tally = subscribe(&mut observer).await;
+        match take {
+            Take::Function(function) => {
+                let command = format!("FUNCTION {function}");
+                let mut host = connect(&sim).await;
+                assert_eq!(request(&mut host, &command).await, OK, "{record}");
+            }
+            Take::Operator(action) => sim.operate(action).await,
+        }
+        sim.advance(ms(1000)).await;
+        assert_eq!(sim.xml().await, served, "{record}");
+        assert!(sim.applied_effects().await.is_empty(), "{record}");
+        assert_eq!(sim.uncharacterised().await, [record.as_str()], "{record}");
+        // Nothing was pushed, an event for an input 0 least of all: the
+        // reply is the next line.
+        assert_eq!(request(&mut observer, "TALLY").await, tally, "{record}");
+    }
+}
+
 /// Send each of `commands`, which must be acknowledged, then let a second
 /// pass on the clock so that their effects apply. On a subscribed
 /// connection, the acknowledgment must be the next line: nothing is pushed

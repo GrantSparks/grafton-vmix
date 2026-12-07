@@ -17,7 +17,7 @@ use super::{
     command::Function,
     fade,
     records::{EffectOrigin, GtStingerPhase},
-    switcher::{self, Action, AudioEvent, MasterLevel, State},
+    switcher::{self, Action, AudioEvent, MasterLevel, State, Swap},
     timing::{
         ADD_INPUT_DELAY, AFTER_ACKNOWLEDGMENT, CUT_DELAY, GT_STINGER_ON_AIR, GT_STINGER_PLAYING,
         GT_STINGER_RUNNING, GT_STINGER_STOP, GT_STINGER_SWAP, OVERLAY_OUT_DELAY,
@@ -398,6 +398,10 @@ fn plan(state: &mut State, function: Function<'_>) -> Outcome {
                     "{name} without an active element"
                 )));
             }
+            // Every captured document has an input on Program.
+            if xml::program(&state.xml).is_none() {
+                return Err(Outcome::Uncharacterised(format!("{name} without Program")));
+            }
             let generation = state.next_cut_generation();
             Ok(Outcome::after(CUT_DELAY, Action::Cut { input, generation }))
         }),
@@ -727,14 +731,20 @@ fn preview_input(
                     "PreviewInput without a preview element".to_owned(),
                 ));
             }
-            if xml::preview(xml) == Some(input) {
+            match xml::preview(xml) {
+                // Every captured document has an input on Preview.
+                None => Err(Outcome::Uncharacterised(
+                    "PreviewInput without Preview".to_owned(),
+                )),
                 // The ten `PreviewInput Input=4` restore steps of
                 // `events-20261123` that found input 4 already on Preview:
                 // the reply and a TALLY push, no `InputPreview` event and
                 // no change to the document.
-                return Ok(Outcome::after(Duration::ZERO, Action::Tally));
+                Some(preview) if preview == input => {
+                    Ok(Outcome::after(Duration::ZERO, Action::Tally))
+                }
+                Some(_) => Ok(Outcome::after(Duration::ZERO, Action::Preview { input })),
             }
-            Ok(Outcome::after(Duration::ZERO, Action::Preview { input }))
         }
     }
 }
@@ -744,6 +754,27 @@ fn preview_input(
 /// captures send against that input.
 fn on_program(name: &str) -> Outcome {
     Outcome::Uncharacterised(format!("{name} of the input on Program"))
+}
+
+/// The buses a `name` request swaps when it transitions `input` to Program,
+/// or the outcome of one the captures do not cover: in a document without
+/// `<active>` or `<preview>`, in one whose Program or Preview holds no
+/// input, or of the input on Program.
+fn transition_swap(state: &State, name: &str, input: u32) -> Result<Swap, Outcome> {
+    if !xml::has_buses(&state.xml) {
+        return Err(Outcome::Uncharacterised(format!(
+            "{name} without a preview or active element"
+        )));
+    }
+    let Some(swap) = state.swap() else {
+        return Err(Outcome::Uncharacterised(format!(
+            "{name} without Program and Preview"
+        )));
+    };
+    if swap.program == input {
+        return Err(on_program(name));
+    }
+    Ok(swap)
 }
 
 /// `Cut`, which swaps Program and Preview without staging a transition
@@ -756,29 +787,28 @@ fn cut(
     input: InputParameter,
 ) -> Result<Outcome, Outcome> {
     let name = request.name;
-    let (Some(program), Some(preview)) = (xml::program(&state.xml), xml::preview(&state.xml))
-    else {
+    let Some(swap) = state.swap() else {
         return Err(Outcome::Uncharacterised(format!(
             "{name} without Program and Preview"
         )));
     };
     let input = match input {
-        InputParameter::Missing => preview,
+        InputParameter::Missing => swap.preview,
         input => input.required(name)?,
     };
-    if input == program {
+    if input == swap.program {
         return Err(on_program(name));
     }
     let mut steps = Vec::with_capacity(2);
-    if input != preview {
+    if input != swap.preview {
         steps.push((Duration::ZERO, Action::Preview { input }));
     }
-    let swap = Action::Transition {
+    let complete = Action::Transition {
         input,
-        original: program,
+        original: swap.program,
         generation: state.next_cut_generation(),
     };
-    steps.push((state.variants.bare_cut.delay(), swap));
+    steps.push((state.variants.bare_cut.delay(), complete));
     Ok(Outcome::later(steps))
 }
 
@@ -983,12 +1013,10 @@ fn named_transition(state: &mut State, request: &Request<'_>) -> Outcome {
         Ok(input) => input,
         Err(outcome) => return outcome,
     };
-    if !xml::has_buses(&state.xml) {
-        return Outcome::Uncharacterised(format!("{name} without a preview or active element"));
-    }
-    if xml::program(&state.xml) == Some(input) {
-        return on_program(name);
-    }
+    let swap = match transition_swap(state, name, input) {
+        Ok(swap) => swap,
+        Err(outcome) => return outcome,
+    };
     let (duration, started_tally) = match request.get("Duration").map(number::<u64>) {
         Some(Some(milliseconds)) => (Duration::from_millis(milliseconds), false),
         Some(None) => {
@@ -1001,7 +1029,7 @@ fn named_transition(state: &mut State, request: &Request<'_>) -> Outcome {
             state.variants.started_transition_tallies.includes(name),
         ),
     };
-    Outcome::later(state.transition_with_started_tally(input, duration, started_tally))
+    Outcome::later(state.transition_with_started_tally(input, swap, duration, started_tally))
 }
 
 /// `TransitionN`: the transition button `slot` takes the input on Preview
@@ -1012,17 +1040,13 @@ fn transition_button(state: &mut State, slot: u32) -> Outcome {
     let Some(input) = xml::preview(&state.xml) else {
         return Outcome::Uncharacterised(format!("Transition{slot} without Preview"));
     };
-    if !xml::has_buses(&state.xml) {
-        return Outcome::Uncharacterised(format!(
-            "Transition{slot} without a preview or active element"
-        ));
-    }
-    if xml::program(&state.xml) == Some(input) {
-        return on_program(&format!("Transition{slot}"));
-    }
+    let swap = match transition_swap(state, &format!("Transition{slot}"), input) {
+        Ok(swap) => swap,
+        Err(outcome) => return outcome,
+    };
     match xml::transition_duration(&state.xml, &slot.to_string()) {
         Some(milliseconds) => {
-            Outcome::later(state.transition(input, Duration::from_millis(milliseconds)))
+            Outcome::later(state.transition(input, swap, Duration::from_millis(milliseconds)))
         }
         None => Outcome::Uncharacterised(format!("Transition{slot} without a button duration")),
     }
@@ -1036,18 +1060,13 @@ fn stinger(state: &mut State, request: &Request<'_>, slot: u32) -> Outcome {
         Ok(input) => input,
         Err(outcome) => return outcome,
     };
-    if !xml::has_buses(&state.xml) {
-        return Outcome::Uncharacterised(format!(
-            "{} without a preview or active element",
-            request.name
-        ));
-    }
-    if xml::program(&state.xml) == Some(input) {
-        return on_program(request.name);
-    }
+    let swap = match transition_swap(state, request.name, input) {
+        Ok(swap) => swap,
+        Err(outcome) => return outcome,
+    };
     match state.stinger_gt_inputs.get(&slot).copied() {
-        Some(source) => gt_stinger(state, source, input),
-        None => Outcome::later(state.transition(input, STINGER_DURATION)),
+        Some(source) => gt_stinger(state, source, input, swap),
+        None => Outcome::later(state.transition(input, swap, STINGER_DURATION)),
     }
 }
 
@@ -1344,10 +1363,11 @@ fn volume_fade(
     })
 }
 
-/// Run the configured GT `Stinger1` of `source` into `input`: its phases,
-/// the bus swap and the source's stop. Only the synthetic title fixture is
-/// characterised, one stinger at a time.
-fn gt_stinger(state: &mut State, source: u32, input: u32) -> Outcome {
+/// Run the configured GT `Stinger1` of `source` into `input`, from the
+/// buses as `swap` has them: its phases, the bus swap and the source's
+/// stop. Only the synthetic title fixture is characterised, one stinger at
+/// a time.
+fn gt_stinger(state: &mut State, source: u32, input: u32, swap: Swap) -> Outcome {
     let captured = xml::input(&state.xml, source).is_some_and(|header| {
         attr(&header, "type").as_deref() == Some("GT")
             && attr(&header, "title").as_deref() == Some(GT_FIXTURE_TITLE)
@@ -1359,8 +1379,7 @@ fn gt_stinger(state: &mut State, source: u32, input: u32) -> Outcome {
         return Outcome::Uncharacterised("Stinger1 during a running GT stinger".to_owned());
     }
     let generation = state.next_cut_generation();
-    let original = xml::program(&state.xml).unwrap_or(0);
-    let stage_preview = xml::preview(&state.xml) != Some(input);
+    let stage_preview = swap.preview != input;
     let mut steps = Vec::new();
     if stage_preview {
         steps.push((Duration::ZERO, Action::Preview { input }));
@@ -1384,12 +1403,12 @@ fn gt_stinger(state: &mut State, source: u32, input: u32) -> Outcome {
         };
         steps.push((delay, action));
     }
-    let swap = Action::Transition {
+    let complete = Action::Transition {
         input,
-        original,
+        original: swap.program,
         generation,
     };
-    steps.push((GT_STINGER_SWAP, swap));
+    steps.push((GT_STINGER_SWAP, complete));
     let stop = Action::GtStinger {
         source,
         phase: GtStingerPhase::Stopped,
@@ -2023,6 +2042,7 @@ mod tests {
         // replaces that text, then the command and what is recorded.
         let without_audio = |name: &str| format!("{name} of an input without audio");
         let without_buses = |name: &str| format!("{name} without a preview or active element");
+        let without_inputs = |name: &str| format!("{name} without Program and Preview");
         let without_master = |name: &str| format!("{name} without a master bus");
         let unrecorded = |change: &str| format!("{change} that the document cannot record");
         let cases = [
@@ -2085,6 +2105,49 @@ mod tests {
                 "",
                 "Stinger1 Input=2",
                 without_buses("Stinger1"),
+            ),
+            // A bus that holds no input, which no captured document has.
+            (
+                "<preview>2</preview>",
+                "<preview></preview>",
+                "PreviewInput Input=1",
+                "PreviewInput without Preview".to_owned(),
+            ),
+            (
+                "<active>1</active>",
+                "<active></active>",
+                "CutDirect Input=2",
+                "CutDirect without Program".to_owned(),
+            ),
+            (
+                "<preview>2</preview>",
+                "<preview></preview>",
+                "Cut Input=2",
+                without_inputs("Cut"),
+            ),
+            (
+                "<active>1</active>",
+                "<active></active>",
+                "Fade Input=2&Duration=500",
+                without_inputs("Fade"),
+            ),
+            (
+                "<preview>2</preview>",
+                "<preview></preview>",
+                "Merge Input=2",
+                without_inputs("Merge"),
+            ),
+            (
+                "<active>1</active>",
+                "<active></active>",
+                "Transition1",
+                without_inputs("Transition1"),
+            ),
+            (
+                "<active>1</active>",
+                "<active></active>",
+                "Stinger1 Input=2",
+                without_inputs("Stinger1"),
             ),
             (
                 "<overlay number=\"1\" />",

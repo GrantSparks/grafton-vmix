@@ -321,6 +321,13 @@
 //!   lists no inputs, `SetInputName` of an input without a title or a
 //!   short title, and a `SetOutput…` function for an output `<outputs>`
 //!   does not list;
+//! - a take onto a bus that holds no input, which Program and Preview do in
+//!   every captured document: `PreviewInput` while Preview is empty,
+//!   `CutDirect` while Program is, and `Cut`, a named transition, a
+//!   transition button, a stinger or an [`OperatorAction::Transition`]
+//!   while either is. No capture shows what such a take pushes for the
+//!   input it replaces, and each changes nothing. An operator's preview or
+//!   cut of that kind is named as the change below;
 //! - a change whose element or attribute is missing when it applies, from a
 //!   function or the operator's console, such as `RemoveInput` while another
 //!   input has no number, or `SavePreset` to a document without `<preset>`

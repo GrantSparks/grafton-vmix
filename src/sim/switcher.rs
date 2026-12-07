@@ -382,6 +382,14 @@ impl Buses {
     }
 }
 
+/// The inputs a take to Program swaps: the one on Program, which goes to
+/// Preview, and the one on Preview.
+#[derive(Clone, Copy)]
+pub(super) struct Swap {
+    pub(super) program: u32,
+    pub(super) preview: u32,
+}
+
 /// The lines an applied action pushes to subscribers, in order.
 struct Pushes {
     /// TALLY pushes before the events.
@@ -618,9 +626,9 @@ impl State {
     }
 
     /// Record `change` as uncharacterised, because the document lacks the
-    /// element or attribute that would record it or does not list the input
-    /// it names, and change nothing: what [`State::perform`] returns for
-    /// such a change.
+    /// element or attribute that would record it, does not list the input
+    /// it names, or has no input on the bus it changes, and change nothing:
+    /// what [`State::perform`] returns for such a change.
     fn unrecorded<T>(&mut self, change: &str) -> Option<T> {
         self.uncharacterised(format!("{change} that the document cannot record"));
         None
@@ -632,25 +640,37 @@ impl State {
         self.cut_generation
     }
 
-    /// The steps of a transition of `input` to Program lasting `duration`:
-    /// select it on Preview unless it is there, mark it as transitioning,
-    /// and swap the buses when the duration has passed. It supersedes any
-    /// pending take.
-    pub(super) fn transition(&mut self, input: u32, duration: Duration) -> Vec<Step> {
-        self.transition_with_started_tally(input, duration, false)
+    /// The inputs on Program and Preview, which a take to Program swaps:
+    /// `None` unless each bus holds one. Every captured document has an
+    /// input on both, so no capture shows a take from a bus without one, or
+    /// what it pushes for the input it replaces.
+    pub(super) fn swap(&self) -> Option<Swap> {
+        let buses = Buses::of(&self.xml);
+        Some(Swap {
+            program: buses.program?,
+            preview: buses.preview?,
+        })
+    }
+
+    /// The steps of a transition of `input` to Program lasting `duration`,
+    /// from the buses as `swap` has them: select it on Preview unless it is
+    /// there, mark it as transitioning, and swap the buses when the
+    /// duration has passed. It supersedes any pending take.
+    pub(super) fn transition(&mut self, input: u32, swap: Swap, duration: Duration) -> Vec<Step> {
+        self.transition_with_started_tally(input, swap, duration, false)
     }
 
     /// Select whether the staged Preview's TALLY push shows the take starting.
     pub(super) fn transition_with_started_tally(
         &mut self,
         input: u32,
+        swap: Swap,
         duration: Duration,
         started_tally: bool,
     ) -> Vec<Step> {
-        let buses = Buses::of(&self.xml);
         let generation = self.next_cut_generation();
         let mut steps = Vec::with_capacity(3);
-        if buses.preview != Some(input) {
+        if swap.preview != input {
             let stage = if started_tally {
                 Action::TransitionPreview { input }
             } else {
@@ -661,7 +681,7 @@ impl State {
         steps.push((Duration::ZERO, Action::TransitionStarted { input }));
         let complete = Action::Transition {
             input,
-            original: buses.program.unwrap_or(0),
+            original: swap.program,
             generation,
         };
         steps.push((duration, complete));
@@ -749,10 +769,11 @@ impl State {
     /// Change the switcher as `action` asks, and return what changed and
     /// what it pushes; `None` when it does nothing. An action the document
     /// cannot record changes nothing and is recorded as uncharacterised: one
-    /// whose element or attribute it lacks, or one that would put an input
-    /// it does not list on a bus, an overlay or an output, as a change
-    /// still queued when [`State::replace_document`] serves another
-    /// document can. `before` holds the buses before it.
+    /// whose element or attribute it lacks, one that would put an input it
+    /// does not list on a bus, an overlay or an output, as a change still
+    /// queued when [`State::replace_document`] serves another document can,
+    /// or a take onto a bus that holds no input, which no captured document
+    /// has. `before` holds the buses before it.
     fn perform(&mut self, action: Action, before: Buses) -> Option<(EffectKind, Pushes)> {
         let performed = match action {
             Action::Preview { input } | Action::TransitionPreview { input } => {
@@ -765,7 +786,9 @@ impl State {
                 if before.preview == Some(input) {
                     return None;
                 }
-                let old = before.preview.unwrap_or(0);
+                let Some(old) = before.preview else {
+                    return self.unrecorded("a Preview change");
+                };
                 if !xml::set_preview(&mut self.xml, input) {
                     return self.unrecorded("a Preview change");
                 }
@@ -786,7 +809,9 @@ impl State {
                 if before.program == Some(input) {
                     return None;
                 }
-                let old = before.program.unwrap_or(0);
+                let Some(old) = before.program else {
+                    return self.unrecorded("a Program change");
+                };
                 if !xml::set_program(&mut self.xml, input) {
                     return self.unrecorded("a Program change");
                 }
