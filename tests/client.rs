@@ -28,7 +28,17 @@ use tokio::time::Instant;
 mod support {
     use super::*;
 
-    pub(crate) const WAIT: Duration = Duration::from_secs(3);
+    /// How long a loopback connection to a port where nothing listens can
+    /// take to be refused. Linux and macOS refuse it at once; Windows retries
+    /// the attempt before it reports the refusal, which takes seconds.
+    pub(crate) const REFUSAL: Duration = if cfg!(windows) {
+        Duration::from_secs(10)
+    } else {
+        Duration::from_millis(400)
+    };
+
+    /// Long enough for anything a test waits for, a refusal included.
+    pub(crate) const WAIT: Duration = REFUSAL.saturating_add(Duration::from_secs(3));
 
     pub(crate) const GREETING: &[u8] = b"VERSION OK 29.0.0.47\r\n";
 
@@ -55,15 +65,39 @@ mod support {
         SimServer::start().await.unwrap()
     }
 
-    /// A loopback endpoint where nothing listens, with the socket that holds
-    /// its port. The socket is bound without listening, so a connection to
-    /// the port is refused, and while it lives no other test's listener can
-    /// take the port. `listen` on it starts a listener there.
-    pub(crate) fn dead_endpoint() -> (tokio::net::TcpSocket, Endpoint) {
+    /// A loopback endpoint where nothing listens, so a connection to it is
+    /// refused, with the [`Reservation`] of its port.
+    pub(crate) fn dead_endpoint() -> (Reservation, Endpoint) {
         let socket = tokio::net::TcpSocket::new_v4().unwrap();
         socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-        let endpoint = Endpoint::try_from(socket.local_addr().unwrap()).unwrap();
-        (socket, endpoint)
+        let address = socket.local_addr().unwrap();
+        let reservation = Reservation {
+            socket: cfg!(target_os = "linux").then_some(socket),
+            address,
+        };
+        (reservation, Endpoint::try_from(address).unwrap())
+    }
+
+    /// The port of a dead endpoint. On Linux a socket bound without
+    /// listening holds it: Linux refuses connections to that socket, and no
+    /// other test's listener can take the port while it lives. macOS and
+    /// Windows do not refuse a connection to such a socket promptly, so there
+    /// the port is left free, and is only unlikely to be taken meanwhile.
+    pub(crate) struct Reservation {
+        socket: Option<tokio::net::TcpSocket>,
+        address: std::net::SocketAddr,
+    }
+
+    impl Reservation {
+        /// Start a listener on the port.
+        pub(crate) fn listen(self) -> TcpListener {
+            let socket = self.socket.unwrap_or_else(|| {
+                let socket = tokio::net::TcpSocket::new_v4().unwrap();
+                socket.bind(self.address).unwrap();
+                socket
+            });
+            socket.listen(16).unwrap()
+        }
     }
 
     /// A simulator and a client connected to it, with the `Connected` event
@@ -446,7 +480,7 @@ async fn connect_takes_anything_that_converts_to_an_endpoint() {
 
 #[tokio::test]
 async fn connect_fails_when_nothing_listens() {
-    let client = builder().build();
+    let client = builder().connect_timeout(REFUSAL).build();
     let (_port, dead) = dead_endpoint();
     match client.connect(&dead).await {
         Err(Error::Connect(ConnectError::Failed { endpoint, source })) => {
@@ -573,7 +607,7 @@ async fn connecting_again_replaces_the_connection() {
 
 #[tokio::test]
 async fn a_failed_connect_keeps_the_current_connection() {
-    let (_sim, client, mut events) = connected(builder()).await;
+    let (_sim, client, mut events) = connected(builder().connect_timeout(REFUSAL)).await;
     let current = client.connection();
     let (_port, dead) = dead_endpoint();
     assert!(matches!(
@@ -590,12 +624,14 @@ async fn a_cancelled_connect_keeps_the_connection_and_the_reconnect_endpoint() {
     let (sim, client, mut events) = connected(reconnecting()).await;
     let current = client.connection();
     let (_port, dead) = dead_endpoint();
-    assert!(
-        tokio::time::timeout(ms(100), client.connect(&dead))
-            .await
-            .is_err()
-    );
+    let pending = tokio::spawn({
+        let (client, dead) = (client.clone(), dead.clone());
+        async move { client.connect(dead).await }
+    });
+    // Cancelled once an attempt has failed.
     assert_eq!(attempted(&retrying(&next(&mut events).await)), dead);
+    pending.abort();
+    assert!(pending.await.unwrap_err().is_cancelled());
     assert_eq!(client.connection(), current);
     lose(&sim, &client, 1).await;
     // Failures of the cancelled attempt may still be queued; every attempt
@@ -699,7 +735,7 @@ async fn a_later_connect_supersedes_a_slower_one() {
 
 #[tokio::test]
 async fn connect_with_reconnect_retries_until_vmix_listens() {
-    let client = reconnecting().build();
+    let client = reconnecting().connect_timeout(REFUSAL).build();
     let mut events = client.events();
     let (port, late) = dead_endpoint();
     let pending = tokio::spawn({
@@ -724,7 +760,7 @@ async fn connect_with_reconnect_retries_until_vmix_listens() {
         other => panic!("expected Retrying, got {other:?}"),
     }
     // vMix starts on the port.
-    let listener = port.listen(16).unwrap();
+    let listener = port.listen();
     let peer = tokio::spawn(async move {
         let (mut stream, _) = listener.accept().await.unwrap();
         stream.write_all(GREETING).await.unwrap();
@@ -1258,6 +1294,11 @@ async fn a_malformed_push_ends_the_connection() {
     assert_eq!(client.pushes(Subscription::Tally), 1);
 }
 
+/// Windows takes the whole write into its buffers even when the peer never
+/// reads: CI saw it accept 32 MiB to a peer with an 8 KiB receive buffer. The
+/// write finishes there and the reply times out, so a write that cannot
+/// finish can only be set up elsewhere.
+#[cfg(not(windows))]
 #[tokio::test]
 async fn a_write_that_cannot_finish_times_out() {
     // A peer that greets and then never reads.
@@ -1277,7 +1318,11 @@ async fn a_write_that_cannot_finish_times_out() {
     let gate = Recorder::default();
     match client.function_gated(function, gate.clone()).await {
         Delivery::Unknown(reason) => {
-            assert!(matches!(*failure(reason), ConnectionError::WriteTimedOut));
+            let error = failure(reason);
+            assert!(
+                matches!(*error, ConnectionError::WriteTimedOut),
+                "{error:?}"
+            );
         }
         other => panic!("expected an unknown outcome, got {other:?}"),
     }
