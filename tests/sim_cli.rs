@@ -285,6 +285,31 @@ fn an_unreadable_or_invalid_document_fails_before_listening() {
 }
 
 #[test]
+fn a_document_with_a_bus_on_an_unlisted_input_fails_before_listening() {
+    let baseline = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/corpus/29.0.0.47/disposable-catalog-20261123/baseline.xml"
+    );
+    let xml = std::fs::read_to_string(baseline)
+        .expect("captured baseline")
+        .replace("<active>1</active>", "<active>9</active>");
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("unlisted-bus.xml");
+    std::fs::write(&path, xml).expect("write the document");
+    let path = path.to_str().expect("UTF-8 path");
+    let output = run(&["--listen", "127.0.0.1:0", "--xml", path]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8(output.stderr).expect("UTF-8 message");
+    assert!(
+        stderr.starts_with(&format!(
+            "grafton-vmix-sim: {path}: expected a vMix state document"
+        )),
+        "{stderr}"
+    );
+    assert!(stderr.contains("<active> names input 9"), "{stderr}");
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
 fn a_flag_that_takes_no_value_rejects_an_inline_one() {
     for (argument, flag) in [
         ("--quiet=false", "--quiet"),

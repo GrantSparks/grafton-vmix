@@ -1634,7 +1634,9 @@ async fn a_function_whose_element_is_missing_is_uncharacterised() {
     let without_buses = three_inputs(&inputs)
         .replace("<preview>2</preview><active>1</active>", "")
         .replace(" muted=\"False\" headphonesVolume=\"100\"", "");
-    let without_inputs = three_inputs("").replace("<inputs></inputs>", "<inputs />");
+    let without_inputs = three_inputs("")
+        .replace("<inputs></inputs>", "<inputs />")
+        .replace("<preview>2</preview><active>1</active>", "");
     for (xml, commands, expected) in [
         (
             without_buses,
@@ -1700,4 +1702,96 @@ async fn an_operator_change_the_document_cannot_record_is_uncharacterised() {
             "an overlay change that the document cannot record",
         ]
     );
+}
+
+#[tokio::test]
+async fn an_operator_action_naming_an_unlisted_input_changes_nothing() {
+    let missing = 99;
+    let actions = [
+        ("preview", OperatorAction::Preview(missing)),
+        ("cut", OperatorAction::Cut(missing)),
+        (
+            "transition",
+            OperatorAction::Transition {
+                input: missing,
+                duration: ms(500),
+            },
+        ),
+        ("removal", OperatorAction::Remove(missing)),
+        (
+            "overlay",
+            OperatorAction::Overlay {
+                channel: 1,
+                input: Some(missing),
+            },
+        ),
+        (
+            "volume change",
+            OperatorAction::Volume {
+                input: missing,
+                level: 50.0,
+            },
+        ),
+        (
+            "mute",
+            OperatorAction::Mute {
+                input: missing,
+                muted: true,
+            },
+        ),
+    ];
+    for (what, action) in actions {
+        let sim = manual(XML).await;
+        let mut observer = connect(&sim).await;
+        assert_eq!(subscribe(&mut observer).await, "TALLY OK 12\r\n");
+        sim.operate(action).await;
+        sim.schedule(ms(10), action).await;
+        sim.advance(ms(5000)).await;
+        assert_eq!(sim.xml().await, XML, "{what}");
+        assert!(sim.applied_effects().await.is_empty(), "{what}");
+        assert_eq!(
+            sim.uncharacterised().await,
+            [format!(
+                "an operator's {what} of an input the document does not list"
+            )],
+            "{what}"
+        );
+        // Nothing was pushed: the next line is the reply to this request.
+        assert_eq!(
+            request(&mut observer, "TALLY").await,
+            "TALLY OK 12\r\n",
+            "{what}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_operator_overlay_on_an_unlisted_channel_changes_nothing() {
+    for input in [Some(1), None] {
+        let sim = manual(XML).await;
+        let mut observer = connect(&sim).await;
+        assert_eq!(subscribe(&mut observer).await, "TALLY OK 12\r\n");
+        sim.operate(OperatorAction::Overlay { channel: 2, input })
+            .await;
+        assert_eq!(sim.xml().await, XML);
+        assert!(sim.applied_effects().await.is_empty());
+        assert_eq!(
+            sim.uncharacterised().await,
+            ["an overlay change that the document cannot record"]
+        );
+        assert_eq!(request(&mut observer, "TALLY").await, "TALLY OK 12\r\n");
+    }
+}
+
+#[tokio::test]
+async fn an_operator_clearing_a_listed_channel_or_adding_a_colour_is_performed() {
+    let sim = manual(XML).await;
+    sim.operate(OperatorAction::Overlay {
+        channel: 1,
+        input: None,
+    })
+    .await;
+    sim.operate(OperatorAction::AddColour).await;
+    assert!(sim.uncharacterised().await.is_empty());
+    assert_eq!(sim.applied_effects().await.len(), 2);
 }

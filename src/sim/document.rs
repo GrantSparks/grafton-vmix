@@ -4,6 +4,9 @@ use std::fmt::Write as _;
 
 use super::xml::{self, OVERLAY_CHANNELS};
 
+/// The inputs vMix keeps listed, as the switcher's `MINIMUM_INPUTS`.
+const MINIMUM_INPUTS: u32 = 2;
+
 /// A builder for minimal, well-formed vMix state documents.
 ///
 /// The document follows the element order and attributes of
@@ -12,8 +15,14 @@ use super::xml::{self, OVERLAY_CHANNELS};
 /// transition buttons (Fade 500 ms, Merge, Wipe and CubeZoom 1000 ms), and a
 /// master audio bus. Inputs are numbered from 1 in the order they are added,
 /// written as the simulator writes inputs it adds, with GUID-shaped keys.
-/// Program defaults to input 1 and Preview to input 2, or to input 1 while
-/// there are fewer than two inputs.
+/// Program defaults to input 1 and Preview to input 2.
+///
+/// As vMix keeps two inputs listed, a document with fewer than two inputs is
+/// written with Blank placeholders, numbered after the inputs added, so the
+/// default buses always name listed inputs. The simulator refuses a document
+/// whose Program, Preview or an overlay names an input the document does not
+/// list, so [`program`](Document::program) and
+/// [`preview`](Document::preview) must name a listed input or a placeholder.
 ///
 /// ```
 /// use grafton_vmix::sim::{ClockMode, Document, SimServer};
@@ -45,7 +54,8 @@ pub struct Document {
 }
 
 impl Document {
-    /// An empty document: no inputs, Program and Preview on input 1.
+    /// An empty document: no inputs of its own, so two Blank placeholders,
+    /// with Program on input 1 and Preview on input 2.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -59,14 +69,16 @@ impl Document {
         self
     }
 
-    /// Put input `number` on Program.
+    /// Put input `number` on Program. The simulator refuses the document
+    /// when `number` is not a listed input.
     #[must_use]
     pub fn program(mut self, number: u32) -> Self {
         self.program = Some(number);
         self
     }
 
-    /// Put input `number` on Preview.
+    /// Put input `number` on Preview. The simulator refuses the document
+    /// when `number` is not a listed input.
     #[must_use]
     pub fn preview(mut self, number: u32) -> Self {
         self.preview = Some(number);
@@ -74,6 +86,7 @@ impl Document {
     }
 
     /// The document as vMix sends it in reply to `XML`, ending in CRLF.
+    /// Fewer than two inputs are made up to two with Blank placeholders.
     #[must_use]
     pub fn to_xml(&self) -> String {
         let mut document =
@@ -82,14 +95,19 @@ impl Document {
             let key = xml::generated_key(number.into());
             document.push_str(&xml::input_element(&key, number, input_type, title));
         }
+        // vMix keeps two inputs listed: the placeholders are Blank inputs
+        // titled as the captured baseline titles them.
+        let listed = u32::try_from(self.inputs.len()).unwrap_or(u32::MAX);
+        for number in listed.saturating_add(1)..=MINIMUM_INPUTS {
+            let key = xml::generated_key(number.into());
+            document.push_str(&xml::input_element(&key, number, "Blank", "Blank"));
+        }
         document.push_str("</inputs><overlays>");
         for number in 1..=OVERLAY_CHANNELS {
             let _ = write!(document, "<overlay number=\"{number}\" />");
         }
         let program = self.program.unwrap_or(1);
-        let preview = self
-            .preview
-            .unwrap_or(if self.inputs.len() < 2 { 1 } else { 2 });
+        let preview = self.preview.unwrap_or(2);
         let _ = write!(
             document,
             "</overlays><preview>{preview}</preview><active>{program}</active>\
