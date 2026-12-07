@@ -140,7 +140,7 @@ pub use activator::Activator;
 #[cfg(feature = "client")]
 pub use client::{
     Backoff, Client, ConnectError, ConnectionId, ConnectionInfo, DisconnectReason, Event,
-    Subscription,
+    Subscription, WaitForStateError,
 };
 pub use endpoint::{DEFAULT_PORT, Endpoint};
 #[cfg(feature = "client")]

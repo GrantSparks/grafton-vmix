@@ -474,6 +474,118 @@ fn the_first_of_repeated_elements_wins() {
 }
 
 #[test]
+fn unique_state_rejects_nonadjacent_single_value_elements() {
+    for element in [
+        "version",
+        "edition",
+        "preset",
+        "active",
+        "preview",
+        "fadeToBlack",
+        "recording",
+        "streaming",
+        "external",
+        "playList",
+        "multiCorder",
+        "fullscreen",
+        "inputs",
+        "overlays",
+        "transitions",
+        "outputs",
+        "audio",
+        "dynamic",
+    ] {
+        let xml = format!("<vmix><{element}/><ignored/><{element}/></vmix>");
+        assert!(State::parse(&xml).is_ok(), "{element}");
+        let error = State::parse_unique(&xml).unwrap_err();
+        assert_eq!(
+            error.message(),
+            format!("duplicate vMix state element {element}")
+        );
+    }
+}
+
+#[test]
+fn unique_state_counts_both_playlist_spellings_as_one_field() {
+    let canonical = "<vmix><playList>True</playList></vmix>";
+    let alternate = "<vmix><playlist>True</playlist></vmix>";
+    assert_eq!(State::parse_unique(canonical).unwrap().playlist, Some(true));
+    assert_eq!(State::parse_unique(alternate).unwrap().playlist, Some(true));
+
+    for repeated in [
+        "<playlist>False</playlist><ignored/><playList>True</playList>",
+        "<playlist>False</playlist><ignored/><playlist>True</playlist>",
+    ] {
+        let xml = format!("<vmix>{repeated}</vmix>");
+        assert!(State::parse(&xml).is_ok());
+        assert_eq!(
+            State::parse_unique(&xml).unwrap_err().message(),
+            "duplicate vMix state element playList"
+        );
+    }
+}
+
+#[test]
+fn unique_state_rejects_repeated_nested_single_value_elements() {
+    for (xml, path) in [
+        (
+            "<audio><master/><ignored/><master/></audio>",
+            "audio/master",
+        ),
+        ("<audio><busA/><busB/><busA/></audio>", "audio/busA"),
+        (
+            "<dynamic><input1/><value1/><input1/></dynamic>",
+            "dynamic/input1",
+        ),
+        (
+            "<dynamic><value4/><input4/><value4/></dynamic>",
+            "dynamic/value4",
+        ),
+        (
+            "<mix><active>2</active><preview/><active>1</active></mix>",
+            "mix/active",
+        ),
+        (
+            "<mix><preview>2</preview><active/><preview>1</preview></mix>",
+            "mix/preview",
+        ),
+    ] {
+        let document = format!("<vmix>{xml}</vmix>");
+        assert!(State::parse(&document).is_ok());
+        let error = State::parse_unique(&document).unwrap_err();
+        assert_eq!(
+            error.message(),
+            format!("duplicate vMix state element {path}")
+        );
+    }
+}
+
+#[test]
+fn unique_state_keeps_collections_and_skips_unknown_elements() {
+    let xml = r#"<vmix>
+        <active>1</active>
+        <ignored><active>9</active><active>7</active></ignored>
+        <ignored><preview>9</preview></ignored>
+        <inputs><input number="1"><text index="0">one</text><text index="1">two</text></input><input number="2"/></inputs>
+        <overlays><overlay number="1"/><overlay number="2"/></overlays>
+        <transitions><transition number="1"/><transition number="2"/></transitions>
+        <outputs><output number="1"/><output number="2"/></outputs>
+        <mix number="2"><active>2</active><preview>1</preview></mix>
+        <mix number="3"><active>1</active><preview>2</preview></mix>
+    </vmix>"#;
+    let state = State::parse_unique(xml).unwrap();
+    assert_eq!(state, State::parse(xml).unwrap());
+    assert_eq!(state.program, Some(1));
+    assert_eq!(state.inputs.len(), 2);
+    assert_eq!(state.inputs[0].fields.len(), 2);
+    assert_eq!(state.overlays.len(), 2);
+    assert_eq!(state.transitions.len(), 2);
+    assert_eq!(state.outputs.len(), 2);
+    assert_eq!(state.mixes.len(), 2);
+    assert_eq!(State::parse_unique(SAMPLE), State::parse(SAMPLE));
+}
+
+#[test]
 fn markup_where_a_value_belongs_never_fails_the_document() {
     let state = State::parse(
         r#"<vmix><active><b/></active><preview a="x">2<i>9</i></preview><edition><b>Max</b></edition><inputs><input key="k" number="1" type="GT">part<text index="0" name="a">v</text>two</input></inputs></vmix>"#,

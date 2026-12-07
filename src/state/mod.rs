@@ -177,14 +177,44 @@ impl State {
     /// its direct text: its own text runs joined, child elements skipped.
     /// That is also how an input's text, split around its title fields, is
     /// read.
+    /// The playlist accepts both `<playList>` and `<playlist>` and
+    /// prefers `<playList>` when both are present. Use
+    /// [`State::parse_unique`] to reject repeated single-value elements.
     ///
     /// # Errors
     ///
     /// Fails when the document is not well-formed XML, or when its root
     /// element is not `<vmix>`.
     pub fn parse(document: &str) -> Result<Self, ParseError> {
+        Self::parse_document(document, false)
+    }
+
+    /// Parse an `XML` state document with unambiguous single-value fields.
+    ///
+    /// Uniqueness applies to modeled children of `<vmix>` with a single
+    /// value, the master and each lettered bus in `<audio>`, individual
+    /// `<dynamic>` slots, and the two buses within each `<mix>`. The two
+    /// playlist spellings count as one field.
+    ///
+    /// Collections retain all entries in document order. Missing values,
+    /// unreadable values and unmodeled elements follow [`State::parse`].
+    ///
+    /// # Errors
+    ///
+    /// Fails on the same documents as [`State::parse`] and on documents
+    /// that repeat a modeled single-value element in its parent.
+    pub fn parse_unique(document: &str) -> Result<Self, ParseError> {
+        Self::parse_document(document, true)
+    }
+
+    fn parse_document(document: &str, unique: bool) -> Result<Self, ParseError> {
         let raw: xml::RawState =
             crate::xml::parse(document, "vmix").map_err(|error| ParseError(error.to_string()))?;
+        if unique && let Some(element) = raw.duplicate_element() {
+            return Err(ParseError(format!(
+                "duplicate vMix state element {element}"
+            )));
+        }
         Ok(Self::from(raw))
     }
 
@@ -336,23 +366,32 @@ fn millis(value: Option<&str>) -> Option<Duration> {
 
 impl From<xml::RawState> for State {
     fn from(raw: xml::RawState) -> Self {
-        let dynamic = raw.dynamic;
+        let dynamic = raw.dynamic.value;
+        let playlist = raw.playlist.value.or(raw.playlist_alternate.value);
+        let audio = raw.audio.value;
         Self {
-            version: identifier(raw.version.as_deref()).unwrap_or_default(),
-            edition: identifier(raw.edition.as_deref()).unwrap_or_default(),
-            preset: identifier(raw.preset.as_deref()),
-            program: bus(raw.active.as_deref()),
-            preview: bus(raw.preview.as_deref()),
-            fade_to_black: boolean(raw.fade_to_black.as_deref()),
-            recording: boolean(raw.recording.as_deref()),
-            streaming: boolean(raw.streaming.as_deref()),
-            external: boolean(raw.external.as_deref()),
-            playlist: boolean(raw.playlist.as_deref()),
-            multi_corder: boolean(raw.multi_corder.as_deref()),
-            fullscreen: boolean(raw.fullscreen.as_deref()),
-            inputs: raw.inputs.input.into_iter().map(Input::from).collect(),
+            version: identifier(raw.version.value.as_deref()).unwrap_or_default(),
+            edition: identifier(raw.edition.value.as_deref()).unwrap_or_default(),
+            preset: identifier(raw.preset.value.as_deref()),
+            program: bus(raw.active.value.as_deref()),
+            preview: bus(raw.preview.value.as_deref()),
+            fade_to_black: boolean(raw.fade_to_black.value.as_deref()),
+            recording: boolean(raw.recording.value.as_deref()),
+            streaming: boolean(raw.streaming.value.as_deref()),
+            external: boolean(raw.external.value.as_deref()),
+            playlist: boolean(playlist.as_deref()),
+            multi_corder: boolean(raw.multi_corder.value.as_deref()),
+            fullscreen: boolean(raw.fullscreen.value.as_deref()),
+            inputs: raw
+                .inputs
+                .value
+                .input
+                .into_iter()
+                .map(Input::from)
+                .collect(),
             overlays: raw
                 .overlays
+                .value
                 .overlay
                 .into_iter()
                 .map(|overlay| Overlay {
@@ -362,6 +401,7 @@ impl From<xml::RawState> for State {
                 .collect(),
             transitions: raw
                 .transitions
+                .value
                 .transition
                 .into_iter()
                 .map(|transition| Transition {
@@ -372,6 +412,7 @@ impl From<xml::RawState> for State {
                 .collect(),
             outputs: raw
                 .outputs
+                .value
                 .output
                 .into_iter()
                 .map(|output| Output {
@@ -382,15 +423,14 @@ impl From<xml::RawState> for State {
                 })
                 .collect(),
             audio: Audio {
-                master: raw.audio.master.map(|master| Master {
+                master: audio.master.map(|master| Master {
                     volume: real(master.volume.as_deref()),
                     muted: boolean(master.muted.as_deref()),
                     headphones_volume: real(master.headphones_volume.as_deref()),
                     meter_left: real(master.meter_left.as_deref()),
                     meter_right: real(master.meter_right.as_deref()),
                 }),
-                buses: raw
-                    .audio
+                buses: audio
                     .buses
                     .into_iter()
                     .map(|(bus, raw)| Bus {
@@ -406,17 +446,17 @@ impl From<xml::RawState> for State {
             },
             dynamic: Dynamic {
                 inputs: [
-                    dynamic.input1,
-                    dynamic.input2,
-                    dynamic.input3,
-                    dynamic.input4,
+                    dynamic.input1.value,
+                    dynamic.input2.value,
+                    dynamic.input3.value,
+                    dynamic.input4.value,
                 ]
                 .map(Option::unwrap_or_default),
                 values: [
-                    dynamic.value1,
-                    dynamic.value2,
-                    dynamic.value3,
-                    dynamic.value4,
+                    dynamic.value1.value,
+                    dynamic.value2.value,
+                    dynamic.value3.value,
+                    dynamic.value4.value,
                 ]
                 .map(Option::unwrap_or_default),
             },
@@ -425,8 +465,8 @@ impl From<xml::RawState> for State {
                 .into_iter()
                 .map(|mix| Mix {
                     number: number(mix.number.as_deref()).unwrap_or(0),
-                    program: bus(mix.active.as_deref()),
-                    preview: bus(mix.preview.as_deref()),
+                    program: bus(mix.active.value.as_deref()),
+                    preview: bus(mix.preview.value.as_deref()),
                 })
                 .collect(),
         }
@@ -1008,8 +1048,8 @@ pub fn gain_to_level(gain: f64) -> f64 {
     (10_000.0 * (gain / 100.0).sqrt().sqrt()).round() / 100.0
 }
 
-/// The text is not a vMix state document: malformed XML, or a root element
-/// other than `<vmix>`.
+/// The vMix state document failed [`State::parse`] or
+/// [`State::parse_unique`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub struct ParseError(String);

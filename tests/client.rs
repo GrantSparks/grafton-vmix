@@ -16,9 +16,12 @@ use grafton_vmix::sim::{
 };
 use grafton_vmix::{
     ConnectError, ConnectionId, ConnectionInfo, DisconnectReason, Endpoint, Error, Function,
+    WaitForStateError,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+use tokio::sync::oneshot;
+use tokio::time::Instant;
 
 /// Helpers shared by the tests. They panic on failure, as tests do.
 #[cfg(test)]
@@ -892,6 +895,132 @@ async fn pushes_arrive_before_their_connection_ends() {
     assert!(matches!(
         disconnected(next(&mut events).await),
         (1, DisconnectReason::Closed)
+    ));
+}
+
+#[tokio::test]
+async fn wait_for_state_observes_a_take_after_acknowledgment() {
+    let sim = SimServer::builder()
+        .clock(ClockMode::Manual)
+        .start()
+        .await
+        .unwrap();
+    let client = builder().build();
+    client.connect(sim.local_addr()).await.unwrap();
+    client.function(Function::cut_direct(3)).await.unwrap();
+
+    let (saw_initial, observed) = oneshot::channel();
+    let mut saw_initial = Some(saw_initial);
+    let waiting = client.wait_for_state(Instant::now() + WAIT, Duration::ZERO, |state| {
+        if let Some(saw_initial) = saw_initial.take() {
+            assert_eq!(state.program, Some(1));
+            saw_initial.send(()).unwrap();
+        }
+        state.program == Some(3)
+    });
+    let apply_take = async {
+        observed.await.unwrap();
+        sim.advance(ms(100)).await;
+    };
+    let (matched, ()) = tokio::join!(waiting, apply_take);
+    assert_eq!(matched.unwrap().program, Some(3));
+    assert_eq!(
+        sim.function_commands().await,
+        ["FUNCTION CutDirect Input=3"]
+    );
+}
+
+#[tokio::test]
+async fn wait_for_state_keeps_the_last_state_when_a_read_runs_out_of_time() {
+    let (sim, client, _events) = connected(builder().command_timeout(WAIT)).await;
+    let (saw_initial, observed) = oneshot::channel();
+    let mut saw_initial = Some(saw_initial);
+    let waiting = client.wait_for_state(Instant::now() + ms(300), ms(20), |_| {
+        saw_initial
+            .take()
+            .expect("only the first state")
+            .send(())
+            .unwrap();
+        false
+    });
+    let hold_read = async {
+        observed.await.unwrap();
+        sim.hold_next_xml_response().await
+    };
+    let (result, hold) = tokio::join!(waiting, hold_read);
+    assert!(matches!(
+        result,
+        Err(WaitForStateError::TimedOut { last: Some(last) }) if last.program == Some(1)
+    ));
+    assert_eq!(sim.commands().await, ["XML", "XML"]);
+    hold.release();
+    assert_eq!(client.version().await.unwrap(), "29.0.0.47");
+}
+
+#[tokio::test]
+async fn wait_for_state_skips_rejected_and_ambiguous_replies() {
+    let (sim, client, _events) = connected(builder()).await;
+    let mut faults = Faults::default();
+    faults.raw_replies.push_back(b"XML ER Busy\r\n".to_vec());
+    let ambiguous = "<vmix><active>2</active><active>1</active></vmix>\r\n";
+    faults
+        .raw_replies
+        .push_back(format!("XML {}\r\n{ambiguous}", ambiguous.len()).into_bytes());
+    sim.set_faults(faults).await;
+
+    let matched = client
+        .wait_for_state(Instant::now() + WAIT, ms(5), |state| {
+            state.program.is_some()
+        })
+        .await
+        .unwrap();
+    assert_eq!(matched.program, Some(1));
+    assert_eq!(sim.commands().await, ["XML", "XML", "XML"]);
+}
+
+#[tokio::test]
+async fn wait_for_state_rejects_replacement_during_a_read() {
+    let (original, client, _events) = connected(builder().command_timeout(WAIT)).await;
+    let connection = client.connection().unwrap().id;
+    let _hold = original.hold_next_xml_response().await;
+    let replacement = sim().await;
+    replacement.operate(OperatorAction::Cut(3)).await;
+
+    let waiting = client.wait_for_state(Instant::now() + WAIT, ms(30), |state| {
+        state.program == Some(3)
+    });
+    let replace = async {
+        original
+            .wait_for_command(|line| line == "XML")
+            .await
+            .unwrap();
+        client.connect(replacement.local_addr()).await.unwrap()
+    };
+    let (result, connected) = tokio::join!(waiting, replace);
+    assert!(matches!(
+        result,
+        Err(WaitForStateError::ConnectionEnded { connection: ended }) if ended == connection
+    ));
+    assert_ne!(connected.id, connection);
+    assert!(replacement.commands().await.is_empty());
+}
+
+#[tokio::test]
+async fn wait_for_state_does_not_query_without_a_connection_or_time() {
+    let (sim, client, _events) = connected(builder()).await;
+    assert!(matches!(
+        client
+            .wait_for_state(Instant::now(), ms(20), |_| true)
+            .await,
+        Err(WaitForStateError::TimedOut { last: None })
+    ));
+    assert!(sim.commands().await.is_empty());
+    client.disconnect().await;
+    assert!(matches!(
+        client
+            .wait_for_state(Instant::now() + WAIT, ms(20), |_| true)
+            .await,
+        Err(WaitForStateError::NotConnected)
     ));
 }
 

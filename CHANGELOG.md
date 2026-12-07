@@ -8,6 +8,8 @@ All notable changes to this crate are documented here. The format follows
 
 ### Added
 
+- `State::parse_unique` rejects repeated XML elements that represent one switcher value.
+- `Client::wait_for_state` polls until a state predicate matches on the original connection. It shares one deadline across reads and reports the last valid state on timeout.
 - `sim::Faults::drop_function_reply_named` drops the reply to a single matching FUNCTION after it runs. Unrelated commands leave the fault armed.
 
 ## [1.0.0] - 2026-12-06

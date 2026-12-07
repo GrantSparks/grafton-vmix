@@ -63,6 +63,7 @@ use std::time::Duration;
 
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::JoinHandle;
+use tokio::time::{self, Instant};
 
 use crate::activator::Activator;
 use crate::endpoint::Endpoint;
@@ -138,6 +139,27 @@ pub struct ConnectionInfo {
     /// The version from vMix's greeting, if one arrived within the greeting
     /// timeout ([`ClientBuilder::greeting_timeout`]).
     pub version: Option<String>,
+}
+
+/// Why [Client::wait_for_state] did not find a matching state.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum WaitForStateError {
+    /// There was no connection when the wait started.
+    #[error("not connected to vMix")]
+    NotConnected,
+    /// The connection was lost, closed, or replaced during the wait.
+    #[error("vMix connection {connection} ended while waiting for state")]
+    ConnectionEnded {
+        /// The connection on which the wait started.
+        connection: ConnectionId,
+    },
+    /// The deadline expired.
+    #[error("the vMix state predicate was not satisfied before its deadline")]
+    TimedOut {
+        /// The latest valid state read before the deadline, if any.
+        last: Option<Box<State>>,
+    },
 }
 
 /// Something vMix can push once subscribed.
@@ -709,9 +731,7 @@ impl Shared {
     /// reply text.
     async fn query(&self, command: Command) -> Result<String, Error> {
         let jobs = self.jobs().ok_or(Error::NotConnected)?;
-        let (reply, answer) = oneshot::channel();
-        queue(&jobs, Job::Query { command, reply });
-        answered(answer).await
+        query(&jobs, command).await
     }
 
     /// Remember `subscription` and queue its `SUBSCRIBE` on the current
@@ -778,6 +798,13 @@ impl fmt::Debug for Shared {
             .field("reconnect", &self.reconnect)
             .finish_non_exhaustive()
     }
+}
+
+/// Send a query on this specific connection and wait for its reply text.
+async fn query(jobs: &mpsc::UnboundedSender<Job>, command: Command) -> Result<String, Error> {
+    let (reply, answer) = oneshot::channel();
+    queue(jobs, Job::Query { command, reply });
+    answered(answer).await
 }
 
 /// The reply text to a queued command. A reply dropped unanswered means the
@@ -1064,6 +1091,102 @@ impl Client {
     /// document (see [`State::parse`]).
     pub async fn state(&self) -> Result<State, Error> {
         Ok(State::parse(&self.xml().await?)?)
+    }
+
+    /// Read `XML` until `predicate` accepts a state or `deadline` expires.
+    ///
+    /// The first read starts immediately on the current connection. Further
+    /// reads are spaced by at least `poll_interval`, with intervals under
+    /// 1 ms raised to 1 ms. Every read and delay shares the same deadline.
+    /// An `ER` reply or a document rejected by [State::parse_unique] is
+    /// skipped while that connection remains open.
+    ///
+    /// This is useful after a function whose acknowledgment precedes its
+    /// effect. Only state reads are issued. An in-flight read may finish
+    /// after the wait expires so the client can keep using the connection.
+    ///
+    /// # Errors
+    /// Fails if the client starts disconnected, the original connection
+    /// ends, or the deadline expires. A timeout contains the last valid
+    /// state when available.
+    ///
+    /// ```no_run
+    /// # async fn example(client: grafton_vmix::Client) -> Result<(), Box<dyn std::error::Error>> {
+    /// use std::time::Duration;
+    /// use grafton_vmix::Function;
+    /// use tokio::time::Instant;
+    ///
+    /// client.function(Function::cut_direct(3)).await?;
+    /// let state = client
+    ///     .wait_for_state(
+    ///         Instant::now() + Duration::from_secs(2),
+    ///         Duration::from_millis(50),
+    ///         |state| state.program == Some(3),
+    ///     )
+    ///     .await?;
+    /// assert_eq!(state.program, Some(3));
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub async fn wait_for_state(
+        &self,
+        deadline: Instant,
+        poll_interval: Duration,
+        mut predicate: impl FnMut(&State) -> bool,
+    ) -> Result<State, WaitForStateError> {
+        let shared = self.shared();
+        let (connection, jobs) = shared
+            .session()
+            .current
+            .as_ref()
+            .map(|current| (current.info.id, current.jobs.clone()))
+            .ok_or(WaitForStateError::NotConnected)?;
+        let ensure_current = || {
+            shared
+                .session()
+                .is_current(connection)
+                .then_some(())
+                .ok_or(WaitForStateError::ConnectionEnded { connection })
+        };
+        let interval = poll_interval.max(Duration::from_millis(1));
+        let mut last = None;
+        loop {
+            ensure_current()?;
+            if Instant::now() >= deadline {
+                break;
+            }
+            let state = match time::timeout_at(deadline, query(&jobs, Command::Xml)).await {
+                Ok(Ok(document)) => State::parse_unique(&document).ok(),
+                Ok(Err(Error::Rejected(_))) => None,
+                Ok(Err(_)) => return Err(WaitForStateError::ConnectionEnded { connection }),
+                Err(_) => {
+                    ensure_current()?;
+                    break;
+                }
+            };
+            ensure_current()?;
+            if Instant::now() >= deadline {
+                break;
+            }
+            if let Some(state) = state {
+                let accepted = predicate(&state);
+                ensure_current()?;
+                if accepted && Instant::now() < deadline {
+                    return Ok(state);
+                }
+                last = Some(state);
+            }
+            let now = Instant::now();
+            let next_poll = now + interval.min(deadline.saturating_duration_since(now));
+            tokio::select! {
+                biased;
+                () = jobs.closed() => return Err(WaitForStateError::ConnectionEnded { connection }),
+                () = time::sleep_until(next_poll) => {}
+            }
+        }
+        Err(WaitForStateError::TimedOut {
+            last: last.map(Box::new),
+        })
     }
 
     /// One value from the state document by path, such as
