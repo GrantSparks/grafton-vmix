@@ -239,17 +239,21 @@ impl State {
     ///
     /// vMix resolves the parameter in one namespace, whichever
     /// [`InputRef`] variant rendered it: the first input in document order
-    /// whose number, key or title equals the token is selected. Keys and
-    /// titles match exactly, ASCII case included, and an empty token
+    /// whose number, key or title is the token is selected. A key matches
+    /// in either ASCII case and a title only as written, and an empty token
     /// selects nothing.
     ///
-    /// The `edges-20261123` capture shows a title selecting its input
+    /// The `output-sources-20261207` capture shows each of these on one
+    /// input: `SetOutput2 Value=Input&Input=<token>` showed input 1 for its
+    /// number, for its key as the document spells it (`output2-input-key`)
+    /// and in upper case (`output2-input-key-other-case`), and for its
+    /// title (`output2-input-title`), and changed nothing for that title in
+    /// the other case (`output2-input-title-other-case`). The
+    /// `edges-20261123` capture shows a title selecting its input too
     /// (`PreviewInput Input=NDI+Camera3+%28Chan+1%29` put input 3 on
-    /// Preview), and the other captures select inputs by number and by key,
-    /// always spelled as the document spells them. No capture sends a token
-    /// in another case or a title that several inputs share, although the
-    /// `edges-20261123` documents give up to four inputs one title, so for
-    /// those this follows the captured rule as written: an exact match, the
+    /// Preview). No capture sends a title that several inputs share,
+    /// although the `edges-20261123` documents give up to four inputs one
+    /// title, so for those this follows the captured rule as written: the
     /// first in document order.
     #[must_use]
     pub fn find_input(&self, input: &InputRef) -> Option<&Input> {
@@ -263,7 +267,9 @@ impl State {
             .ok()
             .filter(|number| *number != 0 && number.to_string() == token);
         self.inputs.iter().find(|candidate| {
-            number == Some(candidate.number) || candidate.key == token || candidate.title == token
+            number == Some(candidate.number)
+                || candidate.key.eq_ignore_ascii_case(&token)
+                || candidate.title == token
         })
     }
 

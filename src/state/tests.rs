@@ -227,10 +227,43 @@ fn finds_inputs_the_way_an_input_parameter_selects_them() {
     assert_eq!(selected(&state, InputRef::Key("k3".into())), Some(3));
     assert_eq!(selected(&state, InputRef::Title("Black".into())), Some(2));
     assert_eq!(selected(&state, 9), None);
-    // Keys and titles match exactly.
-    assert_eq!(selected(&state, InputRef::Key("K3".into())), None);
+    // A key matches in either case, a title only as written.
+    assert_eq!(selected(&state, InputRef::Key("K3".into())), Some(3));
     assert_eq!(selected(&state, InputRef::Title("black".into())), None);
     assert_eq!(selected(&state, InputRef::Title(String::new())), None);
+}
+
+#[test]
+fn find_input_matches_a_key_in_either_case_and_a_title_as_written() {
+    // Inputs 1 and 2 of the `output-sources-20261207` capture, and a third
+    // whose title is the first's in lower case.
+    let state = State::parse(
+        r#"<vmix><inputs><input key="4d08c3c4-dfd4-49db-9cf0-6712760c87f8" number="1" title="NDI Camera1 (Chan 1)"/><input key="7c40a4d9-d8c2-4bdc-b349-b62c8b4edce3" number="2" title="NDI Camera2 (Chan 1)"/><input key="É" number="3" title="ndi camera1 (chan 1)"/></inputs></vmix>"#,
+    )
+    .unwrap();
+    let key = |key: &str| InputRef::Key(key.into());
+    let title = |title: &str| InputRef::Title(title.into());
+    // `output2-input-key` and `output2-input-key-other-case`.
+    let lower = "4d08c3c4-dfd4-49db-9cf0-6712760c87f8";
+    assert_eq!(selected(&state, key(lower)), Some(1));
+    assert_eq!(selected(&state, key(&lower.to_ascii_uppercase())), Some(1));
+    assert_eq!(
+        selected(&state, key("7C40A4D9-d8c2-4BDC-b349-B62C8B4EDCE3")),
+        Some(2)
+    );
+    // `output2-input-title` and `output2-input-title-other-case`.
+    assert_eq!(selected(&state, title("NDI Camera1 (Chan 1)")), Some(1));
+    assert_eq!(selected(&state, title("ndi cAMERA1 (cHAN 1)")), None);
+    assert_eq!(selected(&state, title("ndi camera1 (chan 1)")), Some(3));
+    // The variant does not matter: a key in another case selects its input
+    // whichever variant renders it.
+    assert_eq!(
+        selected(&state, title(&lower.to_ascii_uppercase())),
+        Some(1)
+    );
+    // Only ASCII letters match in either case.
+    assert_eq!(selected(&state, key("É")), Some(3));
+    assert_eq!(selected(&state, key("é")), None);
 }
 
 #[test]
@@ -691,8 +724,10 @@ fn unique_state_rejects_duplicate_input_keys_but_accepts_repeated_titles() {
     let state = State::parse_unique(&document).unwrap();
     assert_eq!(state, State::parse(&document).unwrap());
     assert_eq!(selected(&state, InputRef::Title("Camera".into())), Some(1));
+    // Keys that differ only in ASCII case are two keys to the parser, and
+    // either selects the first of them in document order.
     assert_eq!(selected(&state, InputRef::Key("Cam-1".into())), Some(1));
-    assert_eq!(selected(&state, InputRef::Key("cam-1".into())), Some(2));
+    assert_eq!(selected(&state, InputRef::Key("cam-1".into())), Some(1));
 
     let repeated = r#"<input number="3" key=" Cam-1 " title="Different camera"/>"#;
     for between in ["", rows[1]] {
