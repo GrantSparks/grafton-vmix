@@ -1640,6 +1640,115 @@ async fn preparation_preserves_command_order_and_keeps_pushes_flowing() {
 }
 
 #[tokio::test]
+async fn queued_sends_and_preparation_progress_through_a_readable_push_batch() {
+    use std::fmt::Write as _;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    const PUSHES: u64 = 128;
+
+    struct YieldingGate {
+        client: Client,
+        first_poll: Option<u64>,
+        observations: Option<oneshot::Sender<(u64, u64)>>,
+    }
+
+    impl SendGate for YieldingGate {
+        type Refusal = std::convert::Infallible;
+
+        fn poll_prepare(
+            &mut self,
+            _connection: ConnectionId,
+            cx: &mut Context<'_>,
+        ) -> Poll<Result<(), Self::Refusal>> {
+            let pushes = self.client.pushes(Subscription::Activators);
+            if let Some(first) = self.first_poll {
+                self.observations
+                    .take()
+                    .unwrap()
+                    .send((first, pushes))
+                    .unwrap();
+                Poll::Ready(Ok(()))
+            } else {
+                self.first_poll = Some(pushes);
+                cx.waker().wake_by_ref();
+                Poll::Pending
+            }
+        }
+
+        fn admit(&mut self, _connection: ConnectionId) -> Result<(), Self::Refusal> {
+            Ok(())
+        }
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (queued, can_reply) = oneshot::channel();
+    let peer = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        stream.set_nodelay(true).unwrap();
+        let mut stream = BufReader::new(stream);
+        stream.get_mut().write_all(GREETING).await.unwrap();
+        let mut line = String::new();
+        stream.read_line(&mut line).await.unwrap();
+        assert_eq!(line, "VERSION\r\n");
+        can_reply.await.unwrap();
+
+        // One write leaves available lines after the client reads its reply.
+        let mut batch = String::from("VERSION OK 29.0.0.47\r\n");
+        for input in 1..=PUSHES {
+            write!(batch, "ACTS OK Input {input} 1\r\n").unwrap();
+        }
+        stream.get_mut().write_all(batch.as_bytes()).await.unwrap();
+        line.clear();
+        stream.read_line(&mut line).await.unwrap();
+        assert_eq!(line, "FUNCTION PreviewInput Input=2\r\n");
+        stream
+            .get_mut()
+            .write_all(b"FUNCTION OK Completed\r\n")
+            .await
+            .unwrap();
+    });
+
+    let client = builder().command_timeout(WAIT).build();
+    let mut events = client.events();
+    client.connect(address).await.unwrap();
+    let (observations, observed) = oneshot::channel();
+    let gate = YieldingGate {
+        client: client.clone(),
+        first_poll: None,
+        observations: Some(observations),
+    };
+    let mut version = std::pin::pin!(client.version());
+    let mut send = std::pin::pin!(client.function_gated(Function::preview_input(2), gate));
+    // Queue the version query before the function, then allow the reply and
+    // its batch of pushes to arrive.
+    tokio::select! {
+        biased;
+        _ = &mut version => panic!("version answered before the reply"),
+        _ = &mut send => panic!("function answered before its turn"),
+        () = std::future::ready(()) => {}
+    }
+    queued.send(()).unwrap();
+    let (version, delivery) = tokio::time::timeout(WAIT, async { tokio::join!(version, send) })
+        .await
+        .unwrap();
+    assert_eq!(version.unwrap(), "29.0.0.47");
+    assert!(matches!(delivery, Delivery::Acknowledged(_)));
+    let (first, ready) = observed.await.unwrap();
+    assert!(
+        0 < first && first <= ready && ready < PUSHES,
+        "preparation polled at {first} and {ready} of {PUSHES} pushes"
+    );
+    for input in 1..=PUSHES {
+        assert_eq!(
+            next_activator(&mut events).await,
+            format!("Input {input} 1")
+        );
+    }
+    peer.await.unwrap();
+}
+
+#[tokio::test]
 async fn a_preparation_refusal_settles_without_admitting() {
     let (sim, client, _events) = connected(builder()).await;
     let recorder = Recorder::default();

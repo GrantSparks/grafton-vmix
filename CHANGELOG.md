@@ -22,4 +22,8 @@ All notable changes to this crate are documented here. The format follows
 - Without default features, a runtime-free core that builds for `wasm32-unknown-unknown`.
 - Minimum supported Rust version: 1.88.
 
+### Fixed
+
+- Continuous vMix pushes can no longer keep queued commands or gate preparation from making progress.
+
 [Unreleased]: https://github.com/GrantSparks/grafton-vmix/commits/main
