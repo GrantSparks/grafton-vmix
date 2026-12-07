@@ -925,6 +925,18 @@ pub(super) fn put_overlay(xml: &mut String, channel: u32, input: Option<u32>) ->
 
 // Outputs.
 
+/// The `<outputs>` element as every captured document lists it, between its
+/// inputs and its overlays: the two fullscreen outputs and outputs 1 to 4,
+/// each showing `Output`, the first output with its `ndi` attribute.
+pub(super) const OUTPUTS: &str = "<outputs>\
+    <output type=\"fullscreen\" number=\"1\" source=\"Output\" />\
+    <output type=\"fullscreen\" number=\"2\" source=\"Output\" />\
+    <output type=\"output\" number=\"1\" source=\"Output\" ndi=\"True\" />\
+    <output type=\"output\" number=\"2\" source=\"Output\" />\
+    <output type=\"output\" number=\"3\" source=\"Output\" />\
+    <output type=\"output\" number=\"4\" source=\"Output\" />\
+    </outputs>";
+
 /// What an output shows, as its row in `<outputs>` records it. Every row a
 /// function changed in `output-sources-20261207` carries `type`, `number`
 /// and `source`, in that order, and then `inputNumber` when the source is an
@@ -1410,21 +1422,21 @@ mod tests {
         }
     }
 
-    /// The `<outputs>` of every captured document, after one input.
-    const OUTPUTS: &str = "<vmix><inputs><input key=\"a\" number=\"1\" title=\"A\" /></inputs>\
-        <outputs><output type=\"fullscreen\" number=\"1\" source=\"Output\" />\
-        <output type=\"fullscreen\" number=\"2\" source=\"Output\" />\
-        <output type=\"output\" number=\"1\" source=\"Output\" ndi=\"True\" />\
-        <output type=\"output\" number=\"2\" source=\"Output\" />\
-        <output type=\"output\" number=\"3\" source=\"Output\" />\
-        <output type=\"output\" number=\"4\" source=\"Output\" /></outputs></vmix>\r\n";
+    /// One input, then the `<outputs>` of every captured document.
+    fn with_outputs() -> String {
+        format!(
+            "<vmix><inputs><input key=\"a\" number=\"1\" title=\"A\" /></inputs>{OUTPUTS}\
+             </vmix>\r\n"
+        )
+    }
 
     #[test]
     fn an_output_row_is_written_as_vmix_writes_it() {
         // The rows `output2-sequence` of `output-sources-20261207` shows, in
         // its order, and the mixes of `output2-mix-0` and `output2-mix-2`.
         let baseline = "<output type=\"output\" number=\"2\" source=\"Output\" />";
-        let mut xml = OUTPUTS.to_owned();
+        let document = with_outputs();
+        let mut xml = document.clone();
         for (shown, source) in [
             (Shown::Preview, "source=\"Preview\""),
             (Shown::Input(1), "source=\"Input\" inputNumber=\"1\""),
@@ -1439,10 +1451,10 @@ mod tests {
         ] {
             assert!(put_output(&mut xml, "output", 2, shown), "{shown:?}");
             let row = format!("<output type=\"output\" number=\"2\" {source} />");
-            assert_eq!(xml, OUTPUTS.replace(baseline, &row), "{shown:?}");
+            assert_eq!(xml, document.replace(baseline, &row), "{shown:?}");
             assert_eq!(output(&xml, "output", 2), OutputRow::Shows(shown));
         }
-        assert_eq!(xml, OUTPUTS);
+        assert_eq!(xml, document);
 
         // A row is found by its type and its number together.
         assert!(put_output(&mut xml, "fullscreen", 2, Shown::Input(1)));
@@ -1457,7 +1469,7 @@ mod tests {
              <output type=\"output\" number=\"4\" source=\"Mix\" mix=\"1\" />"
         ));
         assert_eq!(output_inputs(&xml), [1, 7]);
-        assert!(output_inputs(OUTPUTS).is_empty());
+        assert!(output_inputs(&document).is_empty());
     }
 
     #[test]
@@ -1481,21 +1493,22 @@ mod tests {
 
     #[test]
     fn only_a_row_in_the_captured_shape_shows_a_source() {
+        let document = with_outputs();
         assert_eq!(
-            output(OUTPUTS, "output", 2),
+            output(&document, "output", 2),
             OutputRow::Shows(Shown::Output)
         );
         assert_eq!(
-            output(OUTPUTS, "fullscreen", 1),
+            output(&document, "fullscreen", 1),
             OutputRow::Shows(Shown::Output)
         );
         // No such row: another number or type, a document without
         // `<outputs>` or one the scanner refuses, and rows that are not the
         // root's.
         for (xml, kind, number) in [
-            (OUTPUTS, "output", 5),
-            (OUTPUTS, "fullscreen", 3),
-            (OUTPUTS, "Output", 2),
+            (document.as_str(), "output", 5),
+            (document.as_str(), "fullscreen", 3),
+            (document.as_str(), "Output", 2),
             ("<vmix />", "output", 2),
             ("<vmix><outputs></vmix>", "output", 2),
             (
@@ -1508,7 +1521,7 @@ mod tests {
             assert_eq!(output(xml, kind, number), OutputRow::Missing, "{xml}");
         }
         // The first output's row carries `ndi` in every captured document.
-        assert_eq!(output(OUTPUTS, "output", 1), OutputRow::Unlike);
+        assert_eq!(output(&document, "output", 1), OutputRow::Unlike);
         for attributes in [
             "type=\"output\" number=\"2\"",
             "type=\"output\" number=\"2\" source=\"Other\"",

@@ -1360,15 +1360,7 @@ mod tests {
 
     /// [`XML`] with the six outputs every captured document lists.
     fn with_outputs() -> String {
-        XML.replace(
-            "<overlays>",
-            "<outputs><output type=\"fullscreen\" number=\"1\" source=\"Output\" />\
-             <output type=\"fullscreen\" number=\"2\" source=\"Output\" />\
-             <output type=\"output\" number=\"1\" source=\"Output\" ndi=\"True\" />\
-             <output type=\"output\" number=\"2\" source=\"Output\" />\
-             <output type=\"output\" number=\"3\" source=\"Output\" />\
-             <output type=\"output\" number=\"4\" source=\"Output\" /></outputs><overlays>",
-        )
+        XML.replace("<overlays>", &format!("{}<overlays>", xml::OUTPUTS))
     }
 
     #[test]

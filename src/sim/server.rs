@@ -965,6 +965,24 @@ mod tests {
     }
 
     #[test]
+    fn a_built_document_lists_the_outputs_as_the_baseline_has_them() {
+        let block = xml::OUTPUTS;
+        let rows = block
+            .strip_prefix("<outputs>")
+            .and_then(|rest| rest.strip_suffix("</outputs>"));
+        assert_eq!(xml::outputs(BASELINE_XML).as_deref(), rows);
+        // They sit where every captured document has them, between the
+        // inputs and the overlays.
+        let placed = format!("</inputs>{block}<overlays>");
+        assert!(BASELINE_XML.contains(&placed));
+        for document in [Document::new(), Document::new().input("Colour", "A")] {
+            let xml = document.to_xml();
+            assert_eq!(xml::outputs(&xml), xml::outputs(BASELINE_XML));
+            assert!(xml.contains(&placed));
+        }
+    }
+
+    #[test]
     fn a_built_document_naming_an_unlisted_bus_is_refused() {
         for xml in [
             Document::new().program(5).to_xml(),

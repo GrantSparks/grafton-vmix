@@ -2201,6 +2201,55 @@ async fn an_output_change_is_in_the_next_xml_and_pushes_nothing() {
 }
 
 #[tokio::test]
+async fn the_output_functions_change_a_built_document_as_a_captured_one() {
+    // A built document lists the six outputs every captured document lists.
+    let built = Document::new()
+        .input("Colour", "A")
+        .input("Colour", "B")
+        .to_xml();
+    let sim = manual(&built).await;
+    let mut stream = connect(&sim).await;
+    let mut expected = built.clone();
+    for (function, kind, number, source) in [
+        ("SetOutput2", "output", 2, "Preview"),
+        ("SetOutput3", "output", 3, "MultiView"),
+        ("SetOutput4", "output", 4, "Replay"),
+        ("SetOutputFullscreen", "fullscreen", 1, "Preview"),
+        ("SetOutputFullscreen2", "fullscreen", 2, "Preview"),
+    ] {
+        let row = |source: &str| {
+            format!("<output type=\"{kind}\" number=\"{number}\" source=\"{source}\" />")
+        };
+        let command = format!("FUNCTION {function} Value={source}");
+        assert_eq!(request(&mut stream, &command).await, OK, "{command}");
+        expected = expected.replace(&row("Output"), &row(source));
+        assert_eq!(sim.xml().await, expected, "{command}");
+    }
+    // An input and a mix, through the function's other name.
+    for (query, shown) in [
+        ("Value=Input&Input=B", "source=\"Input\" inputNumber=\"2\""),
+        ("Value=Mix&Mix=1", "source=\"Mix\" mix=\"1\""),
+    ] {
+        let command = format!("FUNCTION SetOutputExternal2 {query}");
+        assert_eq!(request(&mut stream, &command).await, OK, "{command}");
+        assert!(
+            sim.xml()
+                .await
+                .contains(&format!("<output type=\"output\" number=\"2\" {shown} />")),
+            "{command}"
+        );
+    }
+    let effects = sim.applied_effects().await;
+    assert_eq!(effects.len(), 7);
+    assert!(
+        effects
+            .iter()
+            .all(|effect| matches!(effect.kind, EffectKind::Output { .. }))
+    );
+    assert!(sim.uncharacterised().await.is_empty());
+}
+
+#[tokio::test]
 async fn only_the_captured_removal_of_the_program_input_is_modelled() {
     let original =
         include_str!("../../tests/corpus/29.0.0.47/disposable-catalog-20261123/baseline.xml");

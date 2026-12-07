@@ -2974,6 +2974,34 @@ fn built_documents_parse_with_the_state_model() {
     assert_eq!(state.transitions.len(), 4);
     assert_eq!(state.overlays.len(), 16);
     assert!(state.audio.master.is_some());
+    // The six outputs every captured document lists, each showing Output.
+    let baseline =
+        grafton_vmix::State::parse(grafton_vmix::sim::BASELINE_XML).expect("well-formed baseline");
+    assert_eq!(state.outputs, baseline.outputs);
+    let outputs: Vec<_> = state
+        .outputs
+        .iter()
+        .map(|output| {
+            (
+                output.output_type.as_str(),
+                output.number,
+                output.source.as_str(),
+                output.input,
+                output.mix,
+            )
+        })
+        .collect();
+    assert_eq!(
+        outputs,
+        [
+            ("fullscreen", 1, "Output", None, None),
+            ("fullscreen", 2, "Output", None, None),
+            ("output", 1, "Output", None, None),
+            ("output", 2, "Output", None, None),
+            ("output", 3, "Output", None, None),
+            ("output", 4, "Output", None, None),
+        ]
+    );
 }
 
 /// Every distinct XML document in the corpus, with the path of one capture
