@@ -25,6 +25,7 @@ All notable changes to this crate are documented here. The format follows
 
 ### Fixed
 
+- Simulator: no bus or overlay names an input the document does not list. `SimBuilder::xml`, `SimServer::replace_document` and `--xml` refuse such a document, an `OperatorAction` naming an unlisted input or overlay channel is recorded as uncharacterised and changes nothing, and `Document` lists two Blank placeholders when it has fewer than two inputs so its default buses resolve.
 - Continuous vMix pushes can no longer keep queued commands or gate preparation from making progress.
 - `State::parse_unique` rejects child elements inside text-only state fields so adjacent text cannot be joined into a different switcher value.
 - `State::parse_unique` rejects duplicate input numbers and keys, overlay, transition and mix numbers, and output type and number pairs. Input titles may repeat.
@@ -34,6 +35,7 @@ All notable changes to this crate are documented here. The format follows
 - `grafton-vmix-sim` rejects a value on a flag that takes none, so `--quiet=false` no longer turns quiet on and `--help=no` no longer prints the help.
 - The simulator no longer acknowledges a function whose document edit cannot apply: a change whose element or attribute the document lacks changes nothing and is listed by `uncharacterised()`. One markup scanner now finds every element and attribute it reads or edits, so a title such as `Mic volume=`, a `>` inside a value, a comment or a nested `<mix>` no longer misdirects an edit, and a document whose markup it cannot read to its end is refused with `InvalidData`.
 - The simulator performs a modelled function only with the parameters and number spellings its captures used. A request with another parameter, such as `Mix` on any function but `PreviewInput`, with a query part that is not `Key=Value`, with a repeated parameter, or with a number that has a sign or a leading zero, changes nothing and is uncharacterised. `OverlayInput9` to `OverlayInput16` are recorded as functions no capture sent.
+- The simulator renumbers Program, Preview, the overlay channels and the other input numbers it holds along with the inputs when `RemoveInput` or an operator removes one, as `disposable-catalog-20261123` shows for Preview. Only that capture's removal of an input on a bus is modelled; any other is listed by `uncharacterised()` and changes nothing, and its notifications are listed while a connection is subscribed.
 - The simulator no longer pushes the off and on of one input for a take that moves no bus. `PreviewInput` of the input on Preview, and `OperatorAction::Preview` of it, answer with a TALLY push and no `InputPreview` event, as the captured restore steps of `events-20261123` do. `OperatorAction::Cut` of the input on Program pushes nothing, as `CutDirect` does. A transition to the input on Program, by `Fade`, `Merge`, `Zoom`, `Wipe`, `Slide`, `StingerN`, `TransitionN`, a bare `Fade` or `OperatorAction::Transition`, changes nothing and is uncharacterised. The events replay now also replays the capture's restore steps.
 
 [Unreleased]: https://github.com/GrantSparks/grafton-vmix/commits/main

@@ -215,7 +215,8 @@ async fn colour_replaces_blank_and_removal_retains_the_other_placeholder() {
     assert_ne!(regenerated_key, retained_key);
     assert_ne!(regenerated_key, colour_key);
     assert_eq!(program(&sim).await, Some(1));
-    assert_eq!(xml::preview(&sim.xml().await), Some(2));
+    // Preview followed its input from 2 to 1 (`restored.xml`).
+    assert_eq!(xml::preview(&sim.xml().await), Some(1));
 
     sim.operate(OperatorAction::AddColour).await;
     let readded = xml::inputs(&sim.xml().await);
@@ -972,7 +973,7 @@ async fn an_uncaptured_form_keeps_its_reply_and_is_recorded_once() {
 /// answered with its text content, as vMix is inferred to answer.
 #[tokio::test]
 async fn xmltext_of_an_element_with_child_elements_answers_its_text_without_markup() {
-    let document = "<vmix><version>29.0.0.47</version><audio><master volume=\"100\">a&amp;b<!-- c --></master>x<bus>y</bus><empty /></audio><inputs><input number=\"1\" title=\"T\" /></inputs><active>1</active><preview>2</preview></vmix>\r\n";
+    let document = "<vmix><version>29.0.0.47</version><audio><master volume=\"100\">a&amp;b<!-- c --></master>x<bus>y</bus><empty /></audio><inputs><input number=\"1\" title=\"T\" /><input number=\"2\" title=\"U\" /></inputs><active>1</active><preview>2</preview></vmix>\r\n";
     let sim = manual(document).await;
     let mut stream = connect(&sim).await;
     assert_eq!(
@@ -1740,12 +1741,17 @@ async fn a_title_holding_a_closing_bracket_is_one_value() {
         let input = |number, title| {
             format!("<input key=\"{number}\" number=\"{number}\" type=\"NDI\" title=\"{title}\" />")
         };
+        // The buses are on inputs 2 and 3, which follow their inputs.
         let xml = three_inputs(&format!(
             "{}{}{}",
             input(1, title),
             input(2, "B"),
             input(3, "C")
-        ));
+        ))
+        .replace(
+            "<preview>2</preview><active>1</active>",
+            "<preview>3</preview><active>2</active>",
+        );
         let sim = manual(&xml).await;
         let mut stream = connect(&sim).await;
         acknowledged(&sim, &mut stream, &["FUNCTION RemoveInput Input=1"]).await;
@@ -1881,7 +1887,7 @@ async fn whitespace_other_than_a_space_separates_attributes() {
         <input\tkey=\"a\" number=\"1\" type=\"NDI\" title=\"A\" />\
         <input key=\"b\"\r\nnumber=\"2\" type=\"NDI\" title=\"B\" />\
         <input key=\"c\" number=\"3\" type=\"NDI\" title=\"C\" />\
-        </inputs><preview>2</preview><active>1</active>\
+        </inputs><preview>3</preview><active>2</active>\
         <audio><master volume=\"100\"\nmuted=\"False\" /></audio></vmix>\r\n";
     let sim = manual(xml).await;
     let mut stream = connect(&sim).await;
@@ -1910,7 +1916,9 @@ async fn a_function_whose_element_is_missing_is_uncharacterised() {
     let without_buses = three_inputs(&inputs)
         .replace("<preview>2</preview><active>1</active>", "")
         .replace(" muted=\"False\" headphonesVolume=\"100\"", "");
-    let without_inputs = three_inputs("").replace("<inputs></inputs>", "<inputs />");
+    let without_inputs = three_inputs("")
+        .replace("<inputs></inputs>", "<inputs />")
+        .replace("<preview>2</preview><active>1</active>", "");
     for (xml, commands, expected) in [
         (
             without_buses,
@@ -1976,6 +1984,313 @@ async fn an_operator_change_the_document_cannot_record_is_uncharacterised() {
             "an overlay change that the document cannot record",
         ]
     );
+}
+
+/// The default document's inputs 2, 3 and 21 as a request may name them: by
+/// number, by key and by title.
+const INPUT_2_NAMES: [&str; 3] = [
+    "2",
+    "7c40a4d9-d8c2-4bdc-b349-b62c8b4edce3",
+    "NDI Camera2 (Chan 1)",
+];
+
+async fn title(sim: &SimServer, number: u32) -> String {
+    xml::input_attr(&sim.xml().await, number, "title").expect("input title")
+}
+
+async fn preview(sim: &SimServer) -> Option<u32> {
+    xml::preview(&sim.xml().await)
+}
+
+#[tokio::test]
+async fn removing_an_input_before_preview_moves_preview_with_its_input() {
+    // Program is input 1, Preview input 4, "NDI Camera4".
+    for name in INPUT_2_NAMES {
+        let sim = manual(BASELINE_XML).await;
+        let mut host = connect(&sim).await;
+        let command = format!("FUNCTION RemoveInput Input={}", name.replace(' ', "%20"));
+        acknowledged(&sim, &mut host, &[&command]).await;
+        assert_eq!(program(&sim).await, Some(1), "{name}");
+        assert_eq!(preview(&sim).await, Some(3), "{name}");
+        assert_eq!(title(&sim, 3).await, "NDI Camera4 (Chan 1)", "{name}");
+        assert_eq!(title(&sim, 2).await, "NDI Camera3 (Chan 1)", "{name}");
+        assert!(sim.uncharacterised().await.is_empty(), "{name}");
+    }
+
+    let sim = manual(BASELINE_XML).await;
+    sim.operate(OperatorAction::Remove(2)).await;
+    assert_eq!(
+        (program(&sim).await, preview(&sim).await),
+        (Some(1), Some(3))
+    );
+    assert_eq!(title(&sim, 3).await, "NDI Camera4 (Chan 1)");
+    assert!(sim.uncharacterised().await.is_empty());
+}
+
+#[tokio::test]
+async fn removing_an_input_before_an_overlay_moves_the_overlay_with_its_input() {
+    let sim = manual(BASELINE_XML).await;
+    let mut host = connect(&sim).await;
+    acknowledged(&sim, &mut host, &["FUNCTION OverlayInput1In Input=5"]).await;
+    assert_eq!(xml::overlay(&sim.xml().await, 1), Some(5));
+    assert_eq!(title(&sim, 5).await, "NDI Camera5 (Chan 1)");
+
+    acknowledged(&sim, &mut host, &["FUNCTION RemoveInput Input=3"]).await;
+    assert_eq!(xml::overlay(&sim.xml().await, 1), Some(4));
+    assert_eq!(title(&sim, 4).await, "NDI Camera5 (Chan 1)");
+    // Preview was on input 4 and followed it to 3.
+    assert_eq!(preview(&sim).await, Some(3));
+    assert_eq!(title(&sim, 3).await, "NDI Camera4 (Chan 1)");
+
+    sim.operate(OperatorAction::Remove(2)).await;
+    assert_eq!(xml::overlay(&sim.xml().await, 1), Some(3));
+    assert_eq!(title(&sim, 3).await, "NDI Camera5 (Chan 1)");
+    assert!(sim.uncharacterised().await.is_empty());
+}
+
+#[tokio::test]
+async fn removing_the_last_input_leaves_the_buses_where_they_were() {
+    let sim = manual(BASELINE_XML).await;
+    let mut host = connect(&sim).await;
+    sim.operate(OperatorAction::Overlay {
+        channel: 1,
+        input: Some(5),
+    })
+    .await;
+    acknowledged(&sim, &mut host, &["FUNCTION RemoveInput Input=21"]).await;
+    assert_eq!(
+        (program(&sim).await, preview(&sim).await),
+        (Some(1), Some(4))
+    );
+    assert_eq!(xml::overlay(&sim.xml().await, 1), Some(5));
+    assert_eq!(xml::inputs(&sim.xml().await).len(), 20);
+    assert!(sim.uncharacterised().await.is_empty());
+}
+
+#[tokio::test]
+async fn removing_an_input_on_a_bus_changes_nothing_and_is_uncharacterised() {
+    // Program is input 1, Preview input 4, and input 5 is on overlay 1.
+    for input in [1, 4, 5] {
+        let sim = manual(BASELINE_XML).await;
+        sim.operate(OperatorAction::Overlay {
+            channel: 1,
+            input: Some(5),
+        })
+        .await;
+        let before = sim.xml().await;
+        let effects = sim.applied_effects().await.len();
+        let mut host = connect(&sim).await;
+        let command = format!("FUNCTION RemoveInput Input={input}");
+        acknowledged(&sim, &mut host, &[&command]).await;
+        sim.operate(OperatorAction::Remove(input)).await;
+        assert_eq!(sim.xml().await, before, "input {input}");
+        assert_eq!(sim.applied_effects().await.len(), effects, "input {input}");
+        assert_eq!(
+            sim.uncharacterised().await,
+            [
+                "RemoveInput of an input on Program, Preview or an overlay",
+                "an operator's removal of an input on Program, Preview or an overlay"
+            ],
+            "input {input}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn only_the_captured_removal_of_the_program_input_is_modelled() {
+    let original =
+        include_str!("../../tests/corpus/29.0.0.47/disposable-catalog-20261123/baseline.xml");
+    // The captured removal: Program 1 of two inputs, Preview 2.
+    let sim = manual(original).await;
+    let mut host = connect(&sim).await;
+    acknowledged(&sim, &mut host, &["FUNCTION RemoveInput Input=1"]).await;
+    assert_eq!(
+        (program(&sim).await, preview(&sim).await),
+        (Some(1), Some(1))
+    );
+    assert_eq!(xml::inputs(&sim.xml().await).len(), 2);
+    assert!(sim.uncharacterised().await.is_empty());
+
+    // Program on input 2, or Preview on input 1, was not captured.
+    for (program_input, preview_input) in [(2, 1), (1, 1), (2, 2)] {
+        let moved = original.replace(
+            "<preview>2</preview><active>1</active>",
+            &format!("<preview>{preview_input}</preview><active>{program_input}</active>"),
+        );
+        let sim = manual(&moved).await;
+        sim.operate(OperatorAction::Remove(program_input)).await;
+        assert_eq!(sim.xml().await, moved);
+        assert_eq!(sim.uncharacterised().await.len(), 1);
+    }
+
+    // Nor was Program removed with more than two inputs, or while an overlay
+    // shows it.
+    let mut crowded = manual(BASELINE_XML).await;
+    crowded.operate(OperatorAction::Remove(1)).await;
+    assert_eq!(xml::inputs(&crowded.xml().await).len(), 21);
+    crowded = manual(original).await;
+    crowded
+        .operate(OperatorAction::Overlay {
+            channel: 1,
+            input: Some(1),
+        })
+        .await;
+    crowded.operate(OperatorAction::Remove(1)).await;
+    assert_eq!(xml::inputs(&crowded.xml().await).len(), 2);
+    assert_eq!(xml::overlay(&crowded.xml().await, 1), Some(1));
+    assert_eq!(crowded.uncharacterised().await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_removal_that_moves_a_bus_records_its_notifications_for_a_subscriber() {
+    let sim = manual(BASELINE_XML).await;
+    let mut host = connect(&sim).await;
+    subscribe(&mut host).await;
+
+    // On no bus and before no bus: the pushes the capture shows.
+    assert_eq!(
+        request(&mut host, "FUNCTION RemoveInput Input=21").await,
+        OK
+    );
+    sim.advance(ms(100)).await;
+    assert_eq!(line(&mut host).await, "ACTS OK InputPlaying 21 0\r\n");
+    assert!(line(&mut host).await.starts_with("TALLY OK "));
+    assert!(sim.uncharacterised().await.is_empty());
+
+    assert_eq!(request(&mut host, "FUNCTION RemoveInput Input=2").await, OK);
+    sim.advance(ms(100)).await;
+    assert_eq!(preview(&sim).await, Some(3));
+    assert_eq!(
+        sim.uncharacterised().await,
+        ["notifications of an input removal that renumbers a bus or an overlay"]
+    );
+}
+
+#[tokio::test]
+async fn a_removal_queued_behind_a_fade_follows_the_inputs_the_fade_names() {
+    let sim = manual(BASELINE_XML).await;
+    let mut host = connect(&sim).await;
+    // Fade to input 3 and remove input 2 before the fade completes: the
+    // fade's input is renumbered with its removal.
+    assert_eq!(
+        request(&mut host, "FUNCTION Fade Input=3&Duration=2000").await,
+        OK
+    );
+    assert_eq!(request(&mut host, "FUNCTION RemoveInput Input=2").await, OK);
+    sim.advance(Duration::from_secs(5)).await;
+    assert_eq!(title(&sim, 2).await, "NDI Camera3 (Chan 1)");
+    assert_eq!(program(&sim).await, Some(2));
+    assert_eq!(preview(&sim).await, Some(1));
+    assert_eq!(title(&sim, 1).await, "NDI Camera1 (Chan 1)");
+    assert!(sim.uncharacterised().await.is_empty());
+
+    // Removing the fade's own input would leave its take pointing at a
+    // vanished input: nothing changes.
+    let sim = manual(BASELINE_XML).await;
+    let mut host = connect(&sim).await;
+    assert_eq!(
+        request(&mut host, "FUNCTION Fade Input=3&Duration=2000").await,
+        OK
+    );
+    assert_eq!(request(&mut host, "FUNCTION RemoveInput Input=3").await, OK);
+    sim.advance(Duration::from_secs(5)).await;
+    assert_eq!(xml::inputs(&sim.xml().await).len(), 21);
+    assert_eq!(program(&sim).await, Some(3));
+    // The fade has staged its input on Preview by then, or has yet to: either
+    // way the removal is recorded, not performed.
+    assert_eq!(sim.uncharacterised().await.len(), 1);
+}
+
+#[tokio::test]
+async fn an_operator_action_naming_an_unlisted_input_changes_nothing() {
+    let missing = 99;
+    let actions = [
+        ("preview", OperatorAction::Preview(missing)),
+        ("cut", OperatorAction::Cut(missing)),
+        (
+            "transition",
+            OperatorAction::Transition {
+                input: missing,
+                duration: ms(500),
+            },
+        ),
+        ("removal", OperatorAction::Remove(missing)),
+        (
+            "overlay",
+            OperatorAction::Overlay {
+                channel: 1,
+                input: Some(missing),
+            },
+        ),
+        (
+            "volume change",
+            OperatorAction::Volume {
+                input: missing,
+                level: 50.0,
+            },
+        ),
+        (
+            "mute",
+            OperatorAction::Mute {
+                input: missing,
+                muted: true,
+            },
+        ),
+    ];
+    for (what, action) in actions {
+        let sim = manual(XML).await;
+        let mut observer = connect(&sim).await;
+        assert_eq!(subscribe(&mut observer).await, "TALLY OK 12\r\n");
+        sim.operate(action).await;
+        sim.schedule(ms(10), action).await;
+        sim.advance(ms(5000)).await;
+        assert_eq!(sim.xml().await, XML, "{what}");
+        assert!(sim.applied_effects().await.is_empty(), "{what}");
+        assert_eq!(
+            sim.uncharacterised().await,
+            [format!(
+                "an operator's {what} of an input the document does not list"
+            )],
+            "{what}"
+        );
+        // Nothing was pushed: the next line is the reply to this request.
+        assert_eq!(
+            request(&mut observer, "TALLY").await,
+            "TALLY OK 12\r\n",
+            "{what}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_operator_overlay_on_an_unlisted_channel_changes_nothing() {
+    for input in [Some(1), None] {
+        let sim = manual(XML).await;
+        let mut observer = connect(&sim).await;
+        assert_eq!(subscribe(&mut observer).await, "TALLY OK 12\r\n");
+        sim.operate(OperatorAction::Overlay { channel: 2, input })
+            .await;
+        assert_eq!(sim.xml().await, XML);
+        assert!(sim.applied_effects().await.is_empty());
+        assert_eq!(
+            sim.uncharacterised().await,
+            ["an overlay change that the document cannot record"]
+        );
+        assert_eq!(request(&mut observer, "TALLY").await, "TALLY OK 12\r\n");
+    }
+}
+
+#[tokio::test]
+async fn an_operator_clearing_a_listed_channel_or_adding_a_colour_is_performed() {
+    let sim = manual(XML).await;
+    sim.operate(OperatorAction::Overlay {
+        channel: 1,
+        input: None,
+    })
+    .await;
+    sim.operate(OperatorAction::AddColour).await;
+    assert!(sim.uncharacterised().await.is_empty());
+    assert_eq!(sim.applied_effects().await.len(), 2);
 }
 
 /// Three NDI inputs, Program `program` and Preview `preview`, with transition

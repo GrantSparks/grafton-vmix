@@ -33,7 +33,7 @@ const GT_STINGER_OVERLAY: u32 = 9;
 /// The fewest inputs vMix lists: removing an input from a project with two
 /// adds a Blank placeholder, as `capture-gap.json` in
 /// `disposable-catalog-20261123` records.
-const MINIMUM_INPUTS: u32 = 2;
+pub(super) const MINIMUM_INPUTS: u32 = 2;
 
 /// TALLY pushes before the ACTS events of `OverlayInputAllOff`: sixteen in
 /// `events-20261123`, as many as there are overlay channels.
@@ -222,6 +222,81 @@ pub(super) enum Action {
     ClearOverlays,
     /// Streaming reports that it stopped.
     StreamingStopped,
+}
+
+impl Action {
+    /// The input numbers the action holds.
+    fn inputs(&self) -> Vec<u32> {
+        match self {
+            Self::Preview { input }
+            | Self::TransitionPreview { input }
+            | Self::Cut { input, .. }
+            | Self::TransitionStarted { input }
+            | Self::Volume { input, .. }
+            | Self::Mute { input, .. }
+            | Self::Solo { input, .. }
+            | Self::SoloPfl { input }
+            | Self::VolumeFadePublish { input, .. }
+            | Self::Rename { input, .. }
+            | Self::Text { input, .. }
+            | Self::StingerGtInput { input, .. }
+            | Self::Remove { input } => vec![*input],
+            Self::GtStinger { source, .. } => vec![*source],
+            Self::Transition {
+                input, original, ..
+            } => vec![*input, *original],
+            Self::Overlay { input, .. } => input.iter().copied().collect(),
+            Self::MasterLevel { .. }
+            | Self::MasterMute { .. }
+            | Self::Event(_)
+            | Self::Tally
+            | Self::ToggleBlack
+            | Self::AddColour
+            | Self::SavePreset { .. }
+            | Self::OpenPreset { .. }
+            | Self::ClearOverlays
+            | Self::StreamingStopped => Vec::new(),
+        }
+    }
+
+    /// Renumber the inputs the action holds as `numbers` says, by their
+    /// number now, leaving any it does not list.
+    fn renumber(&mut self, numbers: &BTreeMap<u32, u32>) {
+        let follow = |input: &mut u32| *input = numbers.get(input).copied().unwrap_or(*input);
+        match self {
+            Self::Preview { input }
+            | Self::TransitionPreview { input }
+            | Self::Cut { input, .. }
+            | Self::TransitionStarted { input }
+            | Self::Volume { input, .. }
+            | Self::Mute { input, .. }
+            | Self::Solo { input, .. }
+            | Self::SoloPfl { input }
+            | Self::VolumeFadePublish { input, .. }
+            | Self::Rename { input, .. }
+            | Self::Text { input, .. }
+            | Self::StingerGtInput { input, .. }
+            | Self::Remove { input } => follow(input),
+            Self::GtStinger { source, .. } => follow(source),
+            Self::Transition {
+                input, original, ..
+            } => {
+                follow(input);
+                follow(original);
+            }
+            Self::Overlay { input, .. } => input.iter_mut().for_each(follow),
+            Self::MasterLevel { .. }
+            | Self::MasterMute { .. }
+            | Self::Event(_)
+            | Self::Tally
+            | Self::ToggleBlack
+            | Self::AddColour
+            | Self::SavePreset { .. }
+            | Self::OpenPreset { .. }
+            | Self::ClearOverlays
+            | Self::StreamingStopped => {}
+        }
+    }
 }
 
 /// A level of the master audio bus.
@@ -860,8 +935,18 @@ impl State {
                 (EffectKind::GtStinger { source, phase }, pushes)
             }
             Action::Remove { input } => {
-                if !self.remove_input(input) {
+                if let Some(gap) = self.removal_gap(input) {
+                    self.uncharacterised(format!("RemoveInput of {gap}"));
+                    return None;
+                }
+                let Some(moved) = self.remove_input(input) else {
                     return self.unrecorded("an input removal");
+                };
+                // No capture shows the pushes of a removal that moves a bus
+                // or an overlay channel: the captured removal of an input on
+                // no bus sends the ones below.
+                if moved {
+                    self.uncaptured_pushes("an input removal that renumbers a bus or an overlay");
                 }
                 let pushes = Pushes::events([format!("ACTS OK InputPlaying {input} 0")]);
                 (EffectKind::Remove { input }, pushes)
@@ -958,20 +1043,92 @@ impl State {
         Some(pushes)
     }
 
-    /// Remove input `number` and renumber the inputs after it, keeping at
-    /// least [`MINIMUM_INPUTS`] listed with Blank placeholders, and report
-    /// whether it could. A document without the input, or with another
-    /// input without a number, is left unchanged.
-    fn remove_input(&mut self, number: u32) -> bool {
+    /// The inputs on Program, Preview and the overlay channels, as the
+    /// document names them.
+    fn bus_inputs(&self) -> Vec<u32> {
+        let buses = Buses::of(&self.xml);
+        buses
+            .program
+            .into_iter()
+            .chain(buses.preview)
+            .chain(self.overlay_inputs())
+            .collect()
+    }
+
+    /// The inputs on the overlay channels, as the document names them.
+    fn overlay_inputs(&self) -> Vec<u32> {
+        (1..=OVERLAY_CHANNELS)
+            .filter_map(|channel| xml::overlay(&self.xml, channel))
+            .collect()
+    }
+
+    /// Why removing input `number` is not modelled, as what is removed: the
+    /// removal changes nothing and is recorded as uncharacterised. `None`
+    /// when it is.
+    ///
+    /// Only one removal of an input on a bus is captured: in
+    /// `disposable-catalog-20261123` the Program input, number 1 of two
+    /// inputs, with the other on Preview and no overlay showing it, was
+    /// removed and Preview followed its input from 2 to 1 while Program
+    /// stayed on 1. No capture shows what vMix does with a bus when its
+    /// input is removed otherwise, and none shows a removal that a queued
+    /// change, a running transition or a configured GT stinger source
+    /// names, whose input numbers would move.
+    pub(super) fn removal_gap(&self, number: u32) -> Option<&'static str> {
+        let buses = Buses::of(&self.xml);
+        let on_bus = self.bus_inputs().contains(&number);
+        let captured = buses.program == Some(1)
+            && number == 1
+            && buses.preview == Some(2)
+            && xml::inputs(&self.xml).len() == 2
+            && !self.overlay_inputs().contains(&1);
+        if on_bus && !captured {
+            return Some("an input on Program, Preview or an overlay");
+        }
+        let named = self.transitioning == Some(number)
+            || self
+                .stinger_gt_inputs
+                .values()
+                .any(|input| *input == number)
+            || self
+                .pending
+                .iter()
+                .any(|effect| effect.action.inputs().contains(&number));
+        named.then_some("an input that a queued change, a transition or a stinger names")
+    }
+
+    /// Remove input `number` and renumber the inputs after it, and with
+    /// them every bus, overlay channel and other input number the switcher
+    /// holds, keeping at least [`MINIMUM_INPUTS`] listed with Blank
+    /// placeholders. Report whether it could, and whether it moved a bus or
+    /// overlay channel to a new number: `None`, changing nothing, for a
+    /// document without the input, or with another input without a number.
+    fn remove_input(&mut self, number: u32) -> Option<bool> {
+        let numbers = xml::renumbering(&self.xml, number)?;
+        let moved = self
+            .bus_inputs()
+            .iter()
+            .any(|input| numbers.get(input).is_some_and(|new| new != input));
         if !xml::remove_input(&mut self.xml, number) {
-            return false;
+            return None;
+        }
+        let follow = |input: &mut u32| *input = numbers.get(input).copied().unwrap_or(*input);
+        self.stinger_gt_inputs.values_mut().for_each(follow);
+        if let Some(stinger) = &mut self.gt_stinger {
+            follow(&mut stinger.source);
+        }
+        self.transitioning.iter_mut().for_each(follow);
+        for effect in &mut self.pending {
+            effect.action.renumber(&numbers);
         }
         let listed = u32::try_from(xml::inputs(&self.xml).len()).unwrap_or(u32::MAX);
         // The inputs element held the removed input, so it holds these too.
-        (listed.saturating_add(1)..=MINIMUM_INPUTS).all(|number| {
-            let blank = self.new_input(number, "Blank");
-            xml::place_input(&mut self.xml, number, &blank)
-        })
+        (listed.saturating_add(1)..=MINIMUM_INPUTS)
+            .all(|number| {
+                let blank = self.new_input(number, "Blank");
+                xml::place_input(&mut self.xml, number, &blank)
+            })
+            .then_some(moved)
     }
 
     /// A new input element of type `kind` numbered `number`, titled after
@@ -1352,5 +1509,95 @@ mod tests {
             ]
             .map(|change| format!("{change} that the document cannot record"))
         );
+    }
+
+    #[test]
+    fn a_removal_renumbers_every_input_number_the_switcher_holds() {
+        // Program 2, Preview 3 and a GT source on overlay 9, all after the
+        // removed input 1.
+        let renumbered = XML
+            .replace(
+                "<preview>2</preview><active>1</active>",
+                "<preview>3</preview><active>2</active>",
+            )
+            .replace(
+                "<overlay number=\"9\" />",
+                "<overlay number=\"9\">3</overlay>",
+            );
+        let mut state = State::new(renumbered);
+        state.stinger_gt_inputs.insert(1, 3);
+        state.gt_stinger = Some(GtStinger {
+            source: 3,
+            on_air: true,
+        });
+        state.transitioning = Some(3);
+        let queued = [
+            Action::Cut {
+                input: 3,
+                generation: 0,
+            },
+            Action::Transition {
+                input: 2,
+                original: 3,
+                generation: 0,
+            },
+            Action::Overlay {
+                channel: 1,
+                input: Some(2),
+                tally_pushes: 0,
+            },
+            Action::Preview { input: 5 },
+        ];
+        let steps = queued.into_iter().map(|action| (ms(5), action)).collect();
+        state.queue_steps(steps, &EffectOrigin::Console, None);
+        assert_eq!(state.removal_gap(1), None);
+
+        console(&mut state, Action::Remove { input: 1 });
+        assert_eq!(xml::program(&state.xml), Some(1));
+        assert_eq!(xml::preview(&state.xml), Some(2));
+        assert_eq!(xml::overlay(&state.xml, 9), Some(2));
+        assert_eq!(state.stinger_gt_inputs.get(&1), Some(&2));
+        assert_eq!(state.gt_stinger.map(|stinger| stinger.source), Some(2));
+        assert_eq!(state.transitioning, Some(2));
+        let held: Vec<_> = state
+            .pending
+            .iter()
+            .map(|effect| effect.action.inputs())
+            .collect();
+        assert_eq!(held, [vec![2], vec![1, 2], vec![1], vec![5]]);
+        assert!(state.uncharacterised_requests.is_empty());
+    }
+
+    #[test]
+    fn a_removal_that_a_queued_change_or_a_configured_source_names_changes_nothing() {
+        let named = [
+            Some(Action::Preview { input: 3 }),
+            Some(Action::Transition {
+                input: 1,
+                original: 3,
+                generation: 0,
+            }),
+            None,
+        ];
+        for action in named {
+            let mut state = State::new(XML.to_owned());
+            match action {
+                Some(action) => {
+                    state.queue_steps(vec![(ms(5), action)], &EffectOrigin::Console, None)
+                }
+                None => {
+                    state.stinger_gt_inputs.insert(1, 3);
+                }
+            }
+            assert!(state.removal_gap(3).is_some());
+            console(&mut state, Action::Remove { input: 3 });
+            assert_eq!(state.xml, XML);
+            assert!(state.applied.is_empty());
+            assert_eq!(state.uncharacterised_requests.len(), 1);
+        }
+    }
+
+    fn ms(milliseconds: u64) -> Duration {
+        Duration::from_millis(milliseconds)
     }
 }

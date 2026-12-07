@@ -137,6 +137,73 @@ async fn every_captured_xml_document_roundtrips_byte_for_byte() {
 }
 
 #[tokio::test]
+async fn every_captured_document_names_listed_inputs_and_the_gate_accepts_it() {
+    let simulator = SimServer::builder()
+        .clock(ClockMode::Manual)
+        .start()
+        .await
+        .expect("baseline simulator");
+    let mut accepted = 0;
+    for directory in std::fs::read_dir(corpus_root()).expect("version corpus") {
+        let directory = directory.expect("capture directory").path();
+        if !directory.is_dir() {
+            continue;
+        }
+        for entry in std::fs::read_dir(&directory).expect("capture entries") {
+            let path = entry.expect("capture entry").path();
+            if path.extension().and_then(|value| value.to_str()) != Some("xml") {
+                continue;
+            }
+            let xml = std::fs::read_to_string(&path).expect("captured XML");
+            simulator
+                .replace_document(xml)
+                .await
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            accepted += 1;
+        }
+    }
+    assert!(accepted > 0, "no captured document found");
+    simulator
+        .replace_document(grafton_vmix::sim::Document::new().to_xml())
+        .await
+        .expect("the default built document");
+}
+
+#[tokio::test]
+async fn a_document_with_a_bus_or_overlay_on_an_unlisted_input_is_refused() {
+    let two = grafton_vmix::sim::Document::new()
+        .input("Colour", "A")
+        .input("Colour", "B");
+    let simulator = SimServer::builder()
+        .xml(two.to_xml())
+        .clock(ClockMode::Manual)
+        .start()
+        .await
+        .expect("two inputs");
+    let served = simulator.xml().await;
+    let bus = two.program(5).preview(0).to_xml();
+    let overlay = served.replace(
+        "<overlay number=\"3\" />",
+        "<overlay number=\"3\">9</overlay>",
+    );
+    assert_ne!(overlay, served);
+    for rejected in [bus, overlay] {
+        let error = SimServer::builder()
+            .xml(rejected.as_str())
+            .start()
+            .await
+            .expect_err("start refuses");
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        let error = simulator
+            .replace_document(rejected)
+            .await
+            .expect_err("replace refuses");
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(simulator.xml().await, served);
+    }
+}
+
+#[tokio::test]
 async fn captured_driving_replies_and_settled_xml_match() {
     assert_driving_directory(&corpus_root().join("drive-20261123-corrected")).await;
 }
@@ -668,6 +735,86 @@ async fn captured_catalog_commands_and_xml_match() {
         .strip_prefix(&[initial])
         .unwrap_or(&expected_events);
     assert_eq!(events, expected_events, "catalog event order");
+    assert_eq!(simulator.uncharacterised().await, Vec::<String>::new());
+}
+
+/// The documents of `disposable-catalog-20261123`, whose transcript a
+/// recovery run overwrote (`capture-gap.json`): its steps are driven and
+/// each document compared, not its pushes. Removing the Program input of two
+/// left Program on 1, and Preview followed its input from 2 to 1.
+#[tokio::test]
+async fn captured_disposable_catalog_documents_match() {
+    let directory = corpus_root().join("disposable-catalog-20261123");
+    let read = |name: &str| std::fs::read_to_string(directory.join(name)).expect(name);
+    let manifest: serde_json::Value =
+        serde_json::from_str(&read("manifest.json")).expect("catalog JSON");
+    let captured_key = manifest["createdKey"].as_str().expect("created key");
+    let baseline = read("baseline.xml");
+    let simulator = SimServer::builder()
+        .xml(&baseline)
+        .clock(ClockMode::Manual)
+        .start()
+        .await
+        .expect("catalog simulator");
+    let mut stream = connect(simulator.local_addr()).await.expect("stream");
+    for (request, snapshot, wait) in [
+        ("FUNCTION AddInput Value=Colour|%23FF0000", "added.xml", 200),
+        ("rename", "renamed.xml", 100),
+        ("remove", "restored.xml", 200),
+    ] {
+        let request = match request {
+            "rename" => format!(
+                "FUNCTION SetInputName Input={}&Value=Capture%20Colour",
+                input_key_for_title(&simulator.xml().await, "Colour").expect("new input key")
+            ),
+            "remove" => format!(
+                "FUNCTION RemoveInput Input={}",
+                input_key_for_title(&simulator.xml().await, "Capture Colour")
+                    .expect("renamed input key")
+            ),
+            request => request.to_owned(),
+        };
+        assert_eq!(
+            command(&mut stream, &request).await.expect("reply"),
+            b"FUNCTION OK Completed\r\n"
+        );
+        simulator.advance(Duration::from_millis(wait)).await;
+        let actual = simulator.xml().await;
+        let expected = read(snapshot);
+        let expected = if snapshot == "restored.xml" {
+            // The placeholder vMix created has a key of its own, which the
+            // simulator generates differently: the second input's.
+            let key_of_second = |xml: &str| {
+                xml.split("key=\"")
+                    .nth(2)
+                    .and_then(|rest| rest.split('"').next())
+                    .expect("second input key")
+                    .to_owned()
+            };
+            expected.replace(&key_of_second(&expected), &key_of_second(&actual))
+        } else {
+            let title = if snapshot == "added.xml" {
+                "Colour"
+            } else {
+                "Capture Colour"
+            };
+            let actual_key = input_key_for_title(&actual, title).expect("simulated created key");
+            expected.replace(captured_key, &actual_key)
+        };
+        for element in ["active", "preview"] {
+            assert_eq!(
+                xml_element(&actual, element),
+                xml_element(&expected, element),
+                "{snapshot} {element}"
+            );
+        }
+        assert_eq!(
+            normalise_meters(&actual),
+            normalise_meters(&expected),
+            "{snapshot}"
+        );
+    }
+    assert_eq!(xml_element(&simulator.xml().await, "preview"), "1");
     assert_eq!(simulator.uncharacterised().await, Vec::<String>::new());
 }
 
