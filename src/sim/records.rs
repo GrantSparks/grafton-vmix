@@ -317,6 +317,23 @@ pub enum EffectKind {
         /// The preset path, as the command gave it.
         path: String,
     },
+    /// An output changed what it shows. The fields are its row in the
+    /// document's `<outputs>` after the change, as vMix writes it.
+    Output {
+        /// The row's `type`: `fullscreen` or `output`.
+        output_type: String,
+        /// The row's `number`, among the outputs of its type.
+        number: u32,
+        /// The row's `source`, as vMix spells it: `Output`, `Preview`,
+        /// `MultiView`, `Replay`, `Input` or `Mix`.
+        source: String,
+        /// The input a source of `Input` shows, the row's `inputNumber`;
+        /// `None` for any other source.
+        input: Option<u32>,
+        /// The row's `mix`, the mix a source of `Mix` shows; `None` for any
+        /// other source.
+        mix: Option<u32>,
+    },
     /// Streaming reported that it stopped.
     StreamingStopped,
 }

@@ -24,7 +24,7 @@ use super::{
         SOLO_ALL_OFF_DELAY, STINGER_DURATION, UNCONFIGURED_STREAMING_DELAY,
         UNTIMED_TRANSITION_DURATION, UnconfiguredStreamingNotification,
     },
-    xml::{self, attr},
+    xml::{self, OutputRow, Shown, attr},
 };
 
 /// The reply to a FUNCTION vMix accepted. vMix gives it to functions it does
@@ -35,6 +35,11 @@ pub(super) const COMPLETED: &str = "FUNCTION OK Completed\r\n";
 /// `volume-fade-invalid` scenario of `drive-20261123-corrected`, and the
 /// decimal levels of the restoration commands in `drive-20261123`.
 const INVALID_PARAMETERS: &str = "FUNCTION ER Invalid Parameters.\r\n";
+
+/// The reply to a `SetOutput…` function sent without a query: the
+/// `output2-value-missing` scenario of `output-sources-20261207`.
+const OBJECT_REFERENCE: &str =
+    "FUNCTION ER Object reference not set to an instance of an object.\r\n";
 
 /// The transitions a FUNCTION names by effect, each captured with `Input`
 /// in `drive-20261123-corrected` (with `Duration`) and
@@ -340,6 +345,9 @@ fn plan(state: &mut State, function: Function<'_>) -> Outcome {
     if let Some(suffix) = name.strip_prefix("OverlayInput") {
         return overlay(state, request, suffix);
     }
+    if let Some((kind, number)) = output_function(name) {
+        return output(&state.xml, request, kind, number);
+    }
     let input = InputParameter::of(&state.xml, request);
     let value = request.get("Value");
     let result = match name {
@@ -543,6 +551,12 @@ fn captured_parameters(name: &str) -> Option<&'static [&'static str]> {
             "" | "In" => INPUT,
             _ => NONE,
         });
+    }
+    if output_function(name).is_some() {
+        // `Value` in every scenario of `output-sources-20261207`, `Input` in
+        // those named `…-input` and `Mix` in `output2-mix-0` to
+        // `output2-mix-2`.
+        return Some(&["Value", "Input", "Mix"]);
     }
     let keys: &'static [&'static str] = match name {
         // `Mix` in `main-mix` and `missing-mix` of `edges-20261123`.
@@ -1093,6 +1107,134 @@ fn overlay(state: &mut State, request: &Request<'_>, suffix: &str) -> Outcome {
     }
 }
 
+/// The output a `SetOutput…` function sets, as the `type` and `number` of
+/// its row in the document's `<outputs>`; `None` for any other function.
+/// Each of the six changed that row, and no other, in its `…-preview` and
+/// `…-input` scenarios of `output-sources-20261207`: `SetOutputExternal2`
+/// the row `SetOutput2` changes.
+fn output_function(name: &str) -> Option<(&'static str, u32)> {
+    let row = match name {
+        "SetOutput2" | "SetOutputExternal2" => ("output", 2),
+        "SetOutput3" => ("output", 3),
+        "SetOutput4" => ("output", 4),
+        "SetOutputFullscreen" => ("fullscreen", 1),
+        "SetOutputFullscreen2" => ("fullscreen", 2),
+        _ => return None,
+    };
+    Some(row)
+}
+
+/// `SetOutput2`, `SetOutput3`, `SetOutput4`, `SetOutputExternal2`,
+/// `SetOutputFullscreen` and `SetOutputFullscreen2`: output `number` of type
+/// `kind` shows the source `Value` names, in the document `xml`.
+///
+/// Every rule is a scenario of `output-sources-20261207`. That session sent
+/// Preview and an input to each of the six and every other source to
+/// `SetOutput2`; the six behave alike here. Its `XML` queries, the first
+/// written as the reply was read and answered 1 ms to 5 ms later, show the
+/// row as the request left it and nothing else changed, and the session,
+/// subscribed to TALLY and ACTS, received no push. So the row changes at
+/// the reply and pushes nothing. vMix took 47 ms to 58 ms to send that reply
+/// to every request that reached an output; the simulator replies at once,
+/// as it does to every function but `AddInput`.
+fn output(xml: &str, request: &Request<'_>, kind: &'static str, number: u32) -> Outcome {
+    let name = request.name;
+    // `output2-value-missing`: the function without a query.
+    if request.parameters.is_empty() {
+        return Outcome::Reject(OBJECT_REFERENCE);
+    }
+    let shown = match output_source(xml, request) {
+        Ok(Some(shown)) => shown,
+        // `output2-input-unlisted`, `Input=22` of 21 inputs, and
+        // `output2-input-title-other-case`: an `Input` that names no input
+        // leaves the output as it is.
+        Ok(None) => return Outcome::Ignore,
+        Err(outcome) => return outcome,
+    };
+    match xml::output(xml, kind, number) {
+        // Every captured document lists the six outputs.
+        OutputRow::Missing => {
+            Outcome::Uncharacterised(format!("{name} without its output element"))
+        }
+        // The session changes rows of `type`, `number` and `source` only.
+        OutputRow::Unlike => {
+            Outcome::Uncharacterised(format!("{name} of an output row unlike the captured ones"))
+        }
+        // A row that shows the source already stays as it is when the
+        // change applies (`output2-output`).
+        OutputRow::Shows(_) => Outcome::after(
+            Duration::ZERO,
+            Action::Output {
+                kind,
+                number,
+                shown,
+            },
+        ),
+    }
+}
+
+/// What the `Value` of a `SetOutput…` request asks its output to show in
+/// the document `xml`: `None` when it names an input the document does not
+/// list, and the outcome of a request the session does not characterise.
+///
+/// `Value` names a source in either ASCII case (`Value=multiview` in
+/// `output2-value-other-case`), and any other `Value`, the empty one
+/// included, is Preview (`output2-value-unknown`,
+/// `output2-value-unknown-after-multiview`, `output2-value-empty`). `Input`
+/// reads the `Input` parameter (`output2-input`, and by key and by title in
+/// the scenarios named after them) and `Mix` the `Mix` parameter, 0, 1 or 2
+/// (`output2-mix-0` to `output2-mix-2`). No capture sends a query without
+/// `Value`, `Input` without an `Input` parameter, `Mix` without a `Mix`
+/// parameter or with another number, or a parameter the `Value` does not
+/// read.
+fn output_source(xml: &str, request: &Request<'_>) -> Result<Option<Shown>, Outcome> {
+    let name = request.name;
+    let value = required(name, "Value", request.get("Value"))?;
+    let names = |source: &str| value.eq_ignore_ascii_case(source);
+    let reads = |keys: &[&str]| {
+        if ["Input", "Mix"]
+            .iter()
+            .all(|key| keys.contains(key) || request.get(key).is_none())
+        {
+            Ok(())
+        } else {
+            Err(Outcome::Uncharacterised(format!(
+                "{name} with an Input or Mix its Value does not read"
+            )))
+        }
+    };
+    if names("Input") {
+        reads(&["Input"])?;
+        return match InputParameter::of(xml, request) {
+            InputParameter::Found(input) => Ok(Some(Shown::Input(input))),
+            InputParameter::Unknown => Ok(None),
+            InputParameter::Missing => Err(Outcome::Uncharacterised(format!(
+                "{name} of an input without Input"
+            ))),
+        };
+    }
+    if names("Mix") {
+        reads(&["Mix"])?;
+        let Some(mix) = request.get("Mix") else {
+            return Err(Outcome::Uncharacterised(format!(
+                "{name} of a mix without Mix"
+            )));
+        };
+        return match number(mix) {
+            Some(mix @ 0..=2) => Ok(Some(Shown::Mix(mix))),
+            _ => Err(Outcome::Uncharacterised(format!(
+                "{name} with a Mix other than 0, 1 or 2"
+            ))),
+        };
+    }
+    reads(&[])?;
+    let shown = Shown::PLAIN
+        .into_iter()
+        .find(|shown| names(shown.source()))
+        .unwrap_or(Shown::Preview);
+    Ok(Some(shown))
+}
+
 /// `SetVolumeFade`, whose level and duration share `Value`, as `50,200`.
 /// The fader steps once a frame and its level is published on a timer of
 /// its own (see the `fade` module), as the fades of `volume-fades-20261206`
@@ -1438,6 +1580,8 @@ mod tests {
             ),
             ("FUNCTION AddInput Value=Video|clip.mp4", COMPLETED),
             ("FUNCTION PTZMoveToVirtualInputPosition Input=1", COMPLETED),
+            ("FUNCTION SetOutput2", OBJECT_REFERENCE),
+            ("FUNCTION SetOutput2 Value=Preview", COMPLETED),
         ] {
             assert_eq!(prepared(&mut state, command), reply, "{command}");
         }
@@ -1449,6 +1593,8 @@ mod tests {
             "FUNCTION StopStreaming",
             // `to-current-200ms` in `volume-fades-20261206`.
             "FUNCTION SetVolumeFade Input=1&Value=100%2C200",
+            // `output2-input-unlisted` in `output-sources-20261207`.
+            "FUNCTION SetOutput2 Value=Input&Input=22",
         ] {
             assert_eq!(prepared(&mut state, command), COMPLETED, "{command}");
         }
@@ -1478,6 +1624,7 @@ mod tests {
                 "PTZMoveToVirtualInputPosition of an input that is not virtual",
                 "PreviewInput with a Mix other than 0 or 99",
                 "PreviewInput without Input",
+                "SetOutput2 without its output element",
                 "SetText of a field the input lacks",
                 "SetVolume with a Value other than a plain number from 0 to 100",
                 "SetVolumeFade over no time",
@@ -1906,6 +2053,377 @@ mod tests {
             state.step_to(Duration::from_secs(at));
             assert_eq!(xml::overlay(&state.xml, channel), Some(5), "{command}");
         }
+        assert!(state.uncharacterised_requests.is_empty());
+    }
+
+    /// The six `SetOutput…` functions, each with the `type` and `number` of
+    /// the row it changes.
+    const OUTPUT_FUNCTIONS: [(&str, &str, u32); 6] = [
+        ("SetOutput2", "output", 2),
+        ("SetOutput3", "output", 3),
+        ("SetOutput4", "output", 4),
+        ("SetOutputExternal2", "output", 2),
+        ("SetOutputFullscreen", "fullscreen", 1),
+        ("SetOutputFullscreen2", "fullscreen", 2),
+    ];
+
+    /// The row of output `number` of type `kind` as the captures write it:
+    /// `source` is its `source` attribute and what follows it.
+    fn output_row(kind: &str, number: u32, source: &str) -> String {
+        format!("<output type=\"{kind}\" number=\"{number}\" {source} />")
+    }
+
+    /// The baseline document with the row of output `number` of type `kind`
+    /// showing `source`, written as in [`output_row`].
+    fn baseline_showing(kind: &str, number: u32, source: &str) -> String {
+        let baseline = output_row(kind, number, "source=\"Output\"");
+        assert!(BASELINE_XML.contains(&baseline), "{baseline}");
+        BASELINE_XML.replace(&baseline, &output_row(kind, number, source))
+    }
+
+    /// Prepare the FUNCTION line `command` and apply what is due at its
+    /// reply, as a connection does once it has written the reply.
+    fn acknowledged(state: &mut State, command: &str) -> &'static str {
+        let reply = prepared(state, command);
+        state.apply_due();
+        reply
+    }
+
+    #[test]
+    fn each_output_function_changes_its_own_row_at_the_reply() {
+        // The `…-preview` and `…-input` scenarios of
+        // `output-sources-20261207`, and the `Value=Output` that restores
+        // each.
+        for (name, kind, number) in OUTPUT_FUNCTIONS {
+            let mut state = State::new(BASELINE_XML.to_owned());
+            let mut receiver = state.signals.pushes.subscribe();
+            for (query, source) in [
+                ("Value=Preview", "source=\"Preview\""),
+                ("Value=Input&Input=1", "source=\"Input\" inputNumber=\"1\""),
+                ("Value=Output", "source=\"Output\""),
+            ] {
+                let command = format!("FUNCTION {name} {query}");
+                assert_eq!(prepared(&mut state, &command), COMPLETED, "{command}");
+                assert_eq!(state.pending.len(), 1, "{command}");
+                state.apply_due();
+                assert_eq!(
+                    state.xml,
+                    baseline_showing(kind, number, source),
+                    "{command}"
+                );
+            }
+            assert_eq!(state.xml, BASELINE_XML, "{name}");
+            let row = |source: &str, input| EffectKind::Output {
+                output_type: kind.to_owned(),
+                number,
+                source: source.to_owned(),
+                input,
+                mix: None,
+            };
+            let effects: Vec<_> = state
+                .applied
+                .iter()
+                .map(|effect| (effect.elapsed, effect.kind.clone()))
+                .collect();
+            assert_eq!(
+                effects,
+                [
+                    row("Preview", None),
+                    row("Input", Some(1)),
+                    row("Output", None)
+                ]
+                .map(|kind| (Duration::ZERO, kind)),
+                "{name}"
+            );
+            assert!(sent(&mut receiver).is_empty(), "{name}");
+            assert!(state.uncharacterised_requests.is_empty(), "{name}");
+        }
+    }
+
+    #[test]
+    fn an_output_shows_the_source_its_value_names() {
+        let mut state = State::new(BASELINE_XML.to_owned());
+        let mut receiver = state.signals.pushes.subscribe();
+        // The queries `output-sources-20261207` sent `SetOutput2`, each with
+        // the row its `XML` samples show.
+        let cases = [
+            // `output2-sequence`, in its order: no row keeps an attribute of
+            // the source before it.
+            ("Value=Preview", "source=\"Preview\""),
+            ("Value=Input&Input=1", "source=\"Input\" inputNumber=\"1\""),
+            ("Value=MultiView", "source=\"MultiView\""),
+            ("Value=Mix&Mix=1", "source=\"Mix\" mix=\"1\""),
+            ("Value=Replay", "source=\"Replay\""),
+            ("Value=Input&Input=1", "source=\"Input\" inputNumber=\"1\""),
+            ("Value=Output", "source=\"Output\""),
+            // `output2-mix-0` and `output2-mix-2`.
+            ("Value=Mix&Mix=0", "source=\"Mix\" mix=\"0\""),
+            ("Value=Mix&Mix=2", "source=\"Mix\" mix=\"2\""),
+            // `output2-value-other-case`.
+            ("Value=multiview", "source=\"MultiView\""),
+            // `output2-value-unknown-after-multiview`.
+            ("Value=CaptureProbe", "source=\"Preview\""),
+            ("Value=Output", "source=\"Output\""),
+            // `output2-value-unknown` and `output2-value-empty`.
+            ("Value=CaptureProbe", "source=\"Preview\""),
+            ("Value=Output", "source=\"Output\""),
+            ("Value=", "source=\"Preview\""),
+            // `output2-input-key`, `output2-input-key-other-case` and
+            // `output2-input-title`: the row holds the input's number.
+            (
+                "Value=Input&Input=4d08c3c4%2Ddfd4%2D49db%2D9cf0%2D6712760c87f8",
+                "source=\"Input\" inputNumber=\"1\"",
+            ),
+            ("Value=Output", "source=\"Output\""),
+            (
+                "Value=Input&Input=4D08C3C4%2DDFD4%2D49DB%2D9CF0%2D6712760C87F8",
+                "source=\"Input\" inputNumber=\"1\"",
+            ),
+            ("Value=Output", "source=\"Output\""),
+            (
+                "Value=Input&Input=NDI%20Camera1%20%28Chan%201%29",
+                "source=\"Input\" inputNumber=\"1\"",
+            ),
+            // Another input, by its key in upper case and by its title.
+            (
+                "Value=Input&Input=7C40A4D9%2DD8C2%2D4BDC%2DB349%2DB62C8B4EDCE3",
+                "source=\"Input\" inputNumber=\"2\"",
+            ),
+            (
+                "Value=Input&Input=NDI%20Camera5%20%28Chan%201%29",
+                "source=\"Input\" inputNumber=\"5\"",
+            ),
+            // The other spellings of each source's name.
+            ("Value=PREVIEW", "source=\"Preview\""),
+            ("Value=input&Input=3", "source=\"Input\" inputNumber=\"3\""),
+            ("Value=MIX&Mix=1", "source=\"Mix\" mix=\"1\""),
+            ("Value=replay", "source=\"Replay\""),
+            ("Value=output", "source=\"Output\""),
+        ];
+        for (index, (query, source)) in cases.into_iter().enumerate() {
+            let command = format!("FUNCTION SetOutput2 {query}");
+            assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
+            assert_eq!(
+                state.xml,
+                baseline_showing("output", 2, source),
+                "{command}"
+            );
+            assert_eq!(state.applied.len(), index + 1, "{command}");
+        }
+        assert_eq!(state.xml, BASELINE_XML);
+        assert!(sent(&mut receiver).is_empty());
+        assert!(state.uncharacterised_requests.is_empty());
+    }
+
+    #[test]
+    fn output_requests_that_change_nothing_as_captured_are_not_recorded() {
+        for (name, _, _) in OUTPUT_FUNCTIONS {
+            let mut state = State::new(BASELINE_XML.to_owned());
+            let mut receiver = state.signals.pushes.subscribe();
+            // `output2-value-missing`: the function without a query.
+            let bare = format!("FUNCTION {name}");
+            assert_eq!(acknowledged(&mut state, &bare), OBJECT_REFERENCE, "{name}");
+            for query in [
+                // `output2-output`: the source the output shows already.
+                "Value=Output",
+                // `output2-input-unlisted`: the baseline lists 21 inputs.
+                "Value=Input&Input=22",
+                // `output2-input-title-other-case`.
+                "Value=Input&Input=ndi%20cAMERA1%20%28cHAN%201%29",
+                // No input has an empty number, key or title to name.
+                "Value=Input&Input=",
+            ] {
+                let command = format!("FUNCTION {name} {query}");
+                assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
+            }
+            assert!(state.pending.is_empty(), "{name}");
+            assert_eq!(state.xml, BASELINE_XML, "{name}");
+            assert!(state.applied.is_empty(), "{name}");
+            assert!(sent(&mut receiver).is_empty(), "{name}");
+            assert!(state.uncharacterised_requests.is_empty(), "{name}");
+        }
+
+        // An output showing another source is asked for it again.
+        let mut state = State::new(BASELINE_XML.to_owned());
+        for query in ["Value=Mix&Mix=1", "Value=Mix&Mix=1", "Value=mix&Mix=1"] {
+            let command = format!("FUNCTION SetOutput3 {query}");
+            assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
+        }
+        assert_eq!(
+            state.xml,
+            baseline_showing("output", 3, "source=\"Mix\" mix=\"1\"")
+        );
+        assert_eq!(state.applied.len(), 1);
+        assert!(state.uncharacterised_requests.is_empty());
+    }
+
+    #[test]
+    fn output_requests_the_session_does_not_show_change_nothing() {
+        let unread = "with an Input or Mix its Value does not read";
+        let other_mix = "with a Mix other than 0, 1 or 2";
+        let shapes = [
+            // A query without `Value`.
+            ("SetOutput2 Input=1", "SetOutput2 without Value"),
+            ("SetOutput3 Mix=1", "SetOutput3 without Value"),
+            ("SetOutput4 Input=1&Mix=1", "SetOutput4 without Value"),
+            // A source without the parameter it reads.
+            (
+                "SetOutput2 Value=Input",
+                "SetOutput2 of an input without Input",
+            ),
+            (
+                "SetOutputFullscreen Value=input",
+                "SetOutputFullscreen of an input without Input",
+            ),
+            ("SetOutput2 Value=Mix", "SetOutput2 of a mix without Mix"),
+            (
+                "SetOutputExternal2 Value=mix",
+                "SetOutputExternal2 of a mix without Mix",
+            ),
+            // A mix the session did not send, or a number spelt as it spells
+            // none.
+            ("SetOutput2 Value=Mix&Mix=3", other_mix),
+            ("SetOutput2 Value=Mix&Mix=99", other_mix),
+            ("SetOutput2 Value=Mix&Mix=", other_mix),
+            ("SetOutput2 Value=Mix&Mix=01", other_mix),
+            ("SetOutput2 Value=Mix&Mix=%2B1", other_mix),
+            ("SetOutput2 Value=Mix&Mix=one", other_mix),
+            // A parameter the `Value` does not read, described before a
+            // missing one.
+            ("SetOutput2 Value=Preview&Input=1", unread),
+            ("SetOutput2 Value=Output&Mix=0", unread),
+            ("SetOutput2 Value=CaptureProbe&Input=1", unread),
+            ("SetOutput2 Value=&Mix=1", unread),
+            ("SetOutput2 Value=Input&Input=1&Mix=1", unread),
+            ("SetOutput2 Value=Input&Input=22&Mix=1", unread),
+            ("SetOutput2 Value=Mix&Mix=1&Input=1", unread),
+            ("SetOutput2 Value=Input&Mix=1", unread),
+            ("SetOutput2 Value=Mix&Input=1", unread),
+        ];
+        let named = shapes.map(|(command, record)| {
+            let name = command.split(' ').next().unwrap_or(command);
+            let record = if record.starts_with("with ") {
+                format!("{name} {record}")
+            } else {
+                record.to_owned()
+            };
+            (command, record)
+        });
+        // The query rules of every modelled function, and names no capture
+        // sent.
+        let further = [
+            (
+                "SetOutput2 value=Preview",
+                "SetOutput2 with parameters other than Value, Input and Mix",
+            ),
+            (
+                "SetOutput2 Value=Preview&Duration=500",
+                "SetOutput2 with parameters other than Value, Input and Mix",
+            ),
+            (
+                "SetOutput2 Value=Preview&Value=Output",
+                "SetOutput2 with a repeated parameter",
+            ),
+            (
+                "SetOutput2 Preview",
+                "SetOutput2 with a query part that is not Key=Value",
+            ),
+            ("SetOutput Value=Preview", "SetOutput"),
+            ("SetOutput1 Value=Preview", "SetOutput1"),
+            ("SetOutput5 Value=Preview", "SetOutput5"),
+            ("SetOutput02 Value=Preview", "SetOutput02"),
+            ("SetOutputExternal Value=Preview", "SetOutputExternal"),
+            ("SetOutputExternal3 Value=Preview", "SetOutputExternal3"),
+            ("SetOutputFullscreen1 Value=Preview", "SetOutputFullscreen1"),
+            ("SetOutputFullscreen3 Value=Preview", "SetOutputFullscreen3"),
+            ("setoutput2 Value=Preview", "setoutput2"),
+        ]
+        .map(|(command, record)| (command, record.to_owned()));
+        // Output 2 shows input 1, so that a request performed by a lenient
+        // reading would change the document.
+        let showing = baseline_showing("output", 2, "source=\"Input\" inputNumber=\"1\"");
+        for (command, record) in named.into_iter().chain(further) {
+            let mut state = State::new(showing.clone());
+            let mut receiver = state.signals.pushes.subscribe();
+            let command = format!("FUNCTION {command}");
+            assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
+            state.step_to(Duration::from_secs(10));
+            assert_eq!(state.xml, showing, "{command}");
+            assert!(state.applied.is_empty(), "{command}");
+            assert!(sent(&mut receiver).is_empty(), "{command}");
+            let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+            assert_eq!(recorded, [record], "{command}");
+        }
+    }
+
+    #[test]
+    fn an_output_function_changes_only_a_row_in_the_captured_shape() {
+        let row = output_row("output", 2, "source=\"Output\"");
+        let without_row = BASELINE_XML.replace(&row, "");
+        let without_outputs = BASELINE_XML
+            .find("<outputs>")
+            .zip(BASELINE_XML.find("</outputs>"))
+            .map(|(start, end)| {
+                let mut xml = BASELINE_XML.to_owned();
+                xml.replace_range(start..end + "</outputs>".len(), "");
+                xml
+            })
+            .expect("the outputs element");
+        let missing = "SetOutput2 without its output element";
+        let unlike = "SetOutput2 of an output row unlike the captured ones";
+        let cases = [
+            (without_row, missing),
+            (without_outputs, missing),
+            // The attribute the first output's row carries in every captured
+            // document, and rows no capture shows.
+            (
+                baseline_showing("output", 2, "source=\"Output\" ndi=\"True\""),
+                unlike,
+            ),
+            (
+                baseline_showing("output", 2, "source=\"Preview\" inputNumber=\"1\""),
+                unlike,
+            ),
+            (baseline_showing("output", 2, "source=\"Input\""), unlike),
+            (baseline_showing("output", 2, "source=\"Virtual\""), unlike),
+        ];
+        for (xml, record) in cases {
+            assert_ne!(xml, BASELINE_XML, "{record}");
+            for query in ["Value=Preview", "Value=Input&Input=1", "Value=Output"] {
+                let mut state = State::new(xml.clone());
+                let command = format!("FUNCTION SetOutput2 {query}");
+                assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
+                state.step_to(Duration::from_secs(10));
+                assert_eq!(state.xml, xml, "{command}");
+                assert!(state.applied.is_empty(), "{command}");
+                let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+                assert_eq!(recorded, [record], "{command}");
+            }
+            // The requests that reach no output are answered as captured.
+            let mut state = State::new(xml.clone());
+            assert_eq!(
+                acknowledged(&mut state, "FUNCTION SetOutput2"),
+                OBJECT_REFERENCE
+            );
+            let unlisted = "FUNCTION SetOutput2 Value=Input&Input=22";
+            assert_eq!(acknowledged(&mut state, unlisted), COMPLETED);
+            assert_eq!(state.xml, xml);
+            assert!(state.uncharacterised_requests.is_empty(), "{record}");
+        }
+
+        // The other outputs' rows are as captured, and change.
+        let mut state = State::new(baseline_showing(
+            "output",
+            2,
+            "source=\"Output\" ndi=\"True\"",
+        ));
+        let command = "FUNCTION SetOutput3 Value=Preview";
+        assert_eq!(acknowledged(&mut state, command), COMPLETED);
+        assert!(
+            state
+                .xml
+                .contains(&output_row("output", 3, "source=\"Preview\""))
+        );
         assert!(state.uncharacterised_requests.is_empty());
     }
 

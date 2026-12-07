@@ -394,6 +394,7 @@ mod sim {
             "FUNCTION PreviewInput Input=2",
             "FUNCTION Fade Input=3&Duration=500",
             "FUNCTION CutDirect Input=4",
+            "FUNCTION SetOutput2 Value=Input&Input=1",
             "XML",
         ] {
             stream
@@ -461,6 +462,21 @@ mod sim {
             effects
                 .iter()
                 .any(|effect| matches!(effect.kind, EffectKind::TransitionCompleted { .. }))
+        );
+        // The one effect with a field whose name has several words.
+        let output = effects
+            .iter()
+            .find(|effect| matches!(effect.kind, EffectKind::Output { .. }))
+            .expect("an output effect");
+        assert_eq!(
+            serde_json::to_value(&output.kind).expect("serializes"),
+            json!({ "output": {
+                "outputType": "output",
+                "number": 2,
+                "source": "Input",
+                "input": 1,
+                "mix": null
+            } })
         );
         for effect in &effects {
             check(effect);

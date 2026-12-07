@@ -33,7 +33,7 @@ use quick_xml::{Reader, XmlVersion};
 const CORPUS: &str = "tests/corpus/29.0.0.47";
 
 /// Number of captured documents rooted at `<vmix>`.
-const DOCUMENTS: usize = 934;
+const DOCUMENTS: usize = 936;
 
 /// Number of documents in the capture transcripts that pair with a tally
 /// vMix sent (see [`tally_pairs`]).

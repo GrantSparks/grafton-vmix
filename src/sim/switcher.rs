@@ -19,7 +19,7 @@ use super::{
         AppliedEffect, ConnectionId, EffectKind, EffectOrigin, Exchange, GtStingerPhase, Sequence,
     },
     timing::Variants,
-    xml::{self, OVERLAY_CHANNELS, attr},
+    xml::{self, OVERLAY_CHANNELS, OutputRow, Shown, attr},
 };
 
 /// How many pushes a connection may fall behind before it misses some.
@@ -220,6 +220,13 @@ pub(super) enum Action {
     OpenPreset { path: String },
     /// Clear every overlay channel.
     ClearOverlays,
+    /// Make output `number` of type `kind`, `fullscreen` or `output`, show
+    /// `shown`.
+    Output {
+        kind: &'static str,
+        number: u32,
+        shown: Shown,
+    },
     /// Streaming reports that it stopped.
     StreamingStopped,
 }
@@ -246,6 +253,10 @@ impl Action {
                 input, original, ..
             } => vec![*input, *original],
             Self::Overlay { input, .. } => input.iter().copied().collect(),
+            Self::Output {
+                shown: Shown::Input(input),
+                ..
+            } => vec![*input],
             Self::MasterLevel { .. }
             | Self::MasterMute { .. }
             | Self::Event(_)
@@ -255,6 +266,7 @@ impl Action {
             | Self::SavePreset { .. }
             | Self::OpenPreset { .. }
             | Self::ClearOverlays
+            | Self::Output { .. }
             | Self::StreamingStopped => Vec::new(),
         }
     }
@@ -285,6 +297,10 @@ impl Action {
                 follow(original);
             }
             Self::Overlay { input, .. } => input.iter_mut().for_each(follow),
+            Self::Output {
+                shown: Shown::Input(input),
+                ..
+            } => follow(input),
             Self::MasterLevel { .. }
             | Self::MasterMute { .. }
             | Self::Event(_)
@@ -294,6 +310,7 @@ impl Action {
             | Self::SavePreset { .. }
             | Self::OpenPreset { .. }
             | Self::ClearOverlays
+            | Self::Output { .. }
             | Self::StreamingStopped => {}
         }
     }
@@ -971,6 +988,37 @@ impl State {
                 let pushes = self.open_preset(&path, before)?;
                 (EffectKind::OpenPreset { path }, pushes)
             }
+            Action::Output {
+                kind,
+                number,
+                shown,
+            } => {
+                // `output2-output` in `output-sources-20261207`: an output
+                // asked for the source it shows stays as it is.
+                if xml::output(&self.xml, kind, number) == OutputRow::Shows(shown) {
+                    return None;
+                }
+                if !xml::put_output(&mut self.xml, kind, number, shown) {
+                    return self.unrecorded("an output change");
+                }
+                let (input, mix) = match shown {
+                    Shown::Input(input) => (Some(input), None),
+                    Shown::Mix(mix) => (None, Some(mix)),
+                    Shown::Output | Shown::Preview | Shown::MultiView | Shown::Replay => {
+                        (None, None)
+                    }
+                };
+                let effect = EffectKind::Output {
+                    output_type: kind.to_owned(),
+                    number,
+                    source: shown.source().to_owned(),
+                    input,
+                    mix,
+                };
+                // `output-sources-20261207` was subscribed to TALLY and ACTS,
+                // and no change of an output sent it a line.
+                (effect, Pushes::none())
+            }
             Action::StreamingStopped => {
                 if !xml::put_element(&mut self.xml, "streaming", "False") {
                     return self.unrecorded("a streaming stop");
@@ -1073,7 +1121,9 @@ impl State {
     /// stayed on 1. No capture shows what vMix does with a bus when its
     /// input is removed otherwise, and none shows a removal that a queued
     /// change, a running transition or a configured GT stinger source
-    /// names, whose input numbers would move.
+    /// names, whose input numbers would move. Nor does any show what an
+    /// output's row names once the input it shows, or one before it, is
+    /// removed: `output-sources-20261207` removes none.
     pub(super) fn removal_gap(&self, number: u32) -> Option<&'static str> {
         let buses = Buses::of(&self.xml);
         let on_bus = self.bus_inputs().contains(&number);
@@ -1084,6 +1134,10 @@ impl State {
             && !self.overlay_inputs().contains(&1);
         if on_bus && !captured {
             return Some("an input on Program, Preview or an overlay");
+        }
+        let shown = xml::output_inputs(&self.xml);
+        if shown.iter().any(|input| *input >= number) {
+            return Some("an input an output shows or one before it");
         }
         let named = self.transitioning == Some(number)
             || self
@@ -1155,6 +1209,11 @@ impl State {
     /// document; that session subscribed to nothing, so its notifications are
     /// unknown: none are sent, and the gap is recorded when a connection is
     /// subscribed.
+    ///
+    /// Every output showed `Output` when those projects were saved and when
+    /// they were reopened, so no capture shows whether a project holds what
+    /// its outputs show: one saved with `<outputs>` other than the
+    /// document's is not reopened.
     fn open_preset(&mut self, path: &str, before: Buses) -> Option<Pushes> {
         let Some(saved) = self.presets.get(path).cloned() else {
             self.uncharacterised("OpenPreset of a project not saved in this session");
@@ -1173,6 +1232,10 @@ impl State {
         let colour_pair = kinds == ["Colour", "Colour"];
         if !gt_fixture && !colour_pair {
             self.uncharacterised("OpenPreset of a project unlike the captured ones");
+            return None;
+        }
+        if xml::outputs(&saved) != xml::outputs(&self.xml) {
+            self.uncharacterised("OpenPreset of a project saved with other outputs");
             return None;
         }
         self.xml = saved;
@@ -1293,6 +1356,19 @@ mod tests {
 
     fn console(state: &mut State, action: Action) {
         state.apply(action, EffectOrigin::Console, None);
+    }
+
+    /// [`XML`] with the six outputs every captured document lists.
+    fn with_outputs() -> String {
+        XML.replace(
+            "<overlays>",
+            "<outputs><output type=\"fullscreen\" number=\"1\" source=\"Output\" />\
+             <output type=\"fullscreen\" number=\"2\" source=\"Output\" />\
+             <output type=\"output\" number=\"1\" source=\"Output\" ndi=\"True\" />\
+             <output type=\"output\" number=\"2\" source=\"Output\" />\
+             <output type=\"output\" number=\"3\" source=\"Output\" />\
+             <output type=\"output\" number=\"4\" source=\"Output\" /></outputs><overlays>",
+        )
     }
 
     #[test]
@@ -1480,6 +1556,11 @@ mod tests {
                 value: "x".to_owned(),
             },
             Action::Remove { input: 2 },
+            Action::Output {
+                kind: "output",
+                number: 2,
+                shown: Shown::Preview,
+            },
             Action::StreamingStopped,
         ];
         for action in actions {
@@ -1505,6 +1586,7 @@ mod tests {
                 "an input solo PFL change",
                 "an input solo change",
                 "an input volume change",
+                "an output change",
                 "an overlay change",
             ]
             .map(|change| format!("{change} that the document cannot record"))
@@ -1547,6 +1629,17 @@ mod tests {
                 tally_pushes: 0,
             },
             Action::Preview { input: 5 },
+            Action::Output {
+                kind: "output",
+                number: 2,
+                shown: Shown::Input(3),
+            },
+            // A mix's number is not an input's.
+            Action::Output {
+                kind: "output",
+                number: 3,
+                shown: Shown::Mix(3),
+            },
         ];
         let steps = queued.into_iter().map(|action| (ms(5), action)).collect();
         state.queue_steps(steps, &EffectOrigin::Console, None);
@@ -1564,7 +1657,10 @@ mod tests {
             .iter()
             .map(|effect| effect.action.inputs())
             .collect();
-        assert_eq!(held, [vec![2], vec![1, 2], vec![1], vec![5]]);
+        assert_eq!(
+            held,
+            [vec![2], vec![1, 2], vec![1], vec![5], vec![2], vec![]]
+        );
         assert!(state.uncharacterised_requests.is_empty());
     }
 
@@ -1576,6 +1672,11 @@ mod tests {
                 input: 1,
                 original: 3,
                 generation: 0,
+            }),
+            Some(Action::Output {
+                kind: "output",
+                number: 2,
+                shown: Shown::Input(3),
             }),
             None,
         ];
@@ -1595,6 +1696,129 @@ mod tests {
             assert!(state.applied.is_empty());
             assert_eq!(state.uncharacterised_requests.len(), 1);
         }
+    }
+
+    #[test]
+    fn an_output_change_records_its_row_and_pushes_nothing() {
+        let mut state = State::new(with_outputs());
+        let mut receiver = state.signals.pushes.subscribe();
+        let show = |shown| Action::Output {
+            kind: "fullscreen",
+            number: 2,
+            shown,
+        };
+        for shown in [
+            Shown::Input(3),
+            // The source the output shows already: nothing changes.
+            Shown::Input(3),
+            Shown::Mix(1),
+            Shown::Replay,
+            Shown::Output,
+            // `output2-output` in `output-sources-20261207`.
+            Shown::Output,
+        ] {
+            console(&mut state, show(shown));
+        }
+        assert_eq!(state.xml, with_outputs());
+        let row = |source: &str, input, mix| EffectKind::Output {
+            output_type: "fullscreen".to_owned(),
+            number: 2,
+            source: source.to_owned(),
+            input,
+            mix,
+        };
+        let kinds: Vec<_> = state
+            .applied
+            .iter()
+            .map(|effect| effect.kind.clone())
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                row("Input", Some(3), None),
+                row("Mix", None, Some(1)),
+                row("Replay", None, None),
+                row("Output", None, None),
+            ]
+        );
+        assert!(
+            receiver.try_recv().is_err(),
+            "an output change pushes nothing"
+        );
+        assert!(state.uncharacterised_requests.is_empty());
+    }
+
+    #[test]
+    fn a_removal_of_an_input_an_output_shows_or_one_before_it_changes_nothing() {
+        // Program and Preview on input 1, and output 3 showing input 3.
+        let xml = with_outputs().replace("<preview>2</preview>", "<preview>1</preview>");
+        let mut state = State::new(xml);
+        let show = |input| Action::Output {
+            kind: "output",
+            number: 3,
+            shown: Shown::Input(input),
+        };
+        console(&mut state, show(3));
+        let shown = state.xml.clone();
+        for input in [2, 3] {
+            assert_eq!(
+                state.removal_gap(input),
+                Some("an input an output shows or one before it"),
+                "input {input}"
+            );
+            console(&mut state, Action::Remove { input });
+        }
+        assert_eq!(state.xml, shown);
+        assert_eq!(state.applied.len(), 1);
+        let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+        assert_eq!(
+            recorded,
+            ["RemoveInput of an input an output shows or one before it"]
+        );
+
+        // An input after the one the output shows is removed as any other.
+        console(&mut state, show(2));
+        assert_eq!(state.removal_gap(3), None);
+        console(&mut state, Action::Remove { input: 3 });
+        assert_eq!(xml::inputs(&state.xml).len(), 2);
+        assert_eq!(xml::output_inputs(&state.xml), [2]);
+        assert_eq!(state.uncharacterised_requests.len(), 1);
+    }
+
+    #[test]
+    fn a_project_saved_with_other_outputs_is_not_reopened() {
+        // Two Colour inputs, the project `project-colour-20261123` reopens,
+        // with one output.
+        let xml = "<vmix><inputs>\
+            <input key=\"a\" number=\"1\" type=\"Colour\" title=\"A\">A</input>\
+            <input key=\"b\" number=\"2\" type=\"Colour\" title=\"B\">B</input>\
+            </inputs><outputs><output type=\"output\" number=\"2\" source=\"Output\" /></outputs>\
+            <preview>2</preview><active>1</active></vmix>\r\n";
+        let mut state = State::new(xml.to_owned());
+        let path = || "saved".to_owned();
+        let show = |shown| Action::Output {
+            kind: "output",
+            number: 2,
+            shown,
+        };
+        console(&mut state, Action::SavePreset { path: path() });
+        console(&mut state, show(Shown::Preview));
+        let shown = state.xml.clone();
+        console(&mut state, Action::OpenPreset { path: path() });
+        assert_eq!(state.xml, shown);
+        assert_eq!(state.applied.len(), 2);
+        let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+        assert_eq!(
+            recorded,
+            ["OpenPreset of a project saved with other outputs"]
+        );
+
+        // With the output as the project was saved, it reopens.
+        console(&mut state, show(Shown::Output));
+        console(&mut state, Action::OpenPreset { path: path() });
+        let reopened = state.applied.last().map(|effect| effect.kind.clone());
+        assert_eq!(reopened, Some(EffectKind::OpenPreset { path: path() }));
+        assert_eq!(state.uncharacterised_requests.len(), 1);
     }
 
     fn ms(milliseconds: u64) -> Duration {

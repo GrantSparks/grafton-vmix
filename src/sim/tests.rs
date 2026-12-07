@@ -2096,6 +2096,111 @@ async fn removing_an_input_on_a_bus_changes_nothing_and_is_uncharacterised() {
 }
 
 #[tokio::test]
+async fn removing_an_input_an_output_shows_or_one_before_it_is_uncharacterised() {
+    // Program is input 1, Preview input 4, and output 2 shows input 5.
+    let sim = manual(BASELINE_XML).await;
+    let mut host = connect(&sim).await;
+    let show = "FUNCTION SetOutput2 Value=Input&Input=5";
+    acknowledged(&sim, &mut host, &[show]).await;
+    let before = sim.xml().await;
+    for input in [3, 5] {
+        let command = format!("FUNCTION RemoveInput Input={input}");
+        acknowledged(&sim, &mut host, &[&command]).await;
+        sim.operate(OperatorAction::Remove(input)).await;
+        assert_eq!(sim.xml().await, before, "input {input}");
+    }
+    assert_eq!(sim.applied_effects().await.len(), 1);
+    assert_eq!(
+        sim.uncharacterised().await,
+        [
+            "RemoveInput of an input an output shows or one before it",
+            "an operator's removal of an input an output shows or one before it"
+        ]
+    );
+
+    // An input after it is removed as any other, and the output keeps its
+    // input.
+    acknowledged(&sim, &mut host, &["FUNCTION RemoveInput Input=21"]).await;
+    assert_eq!(xml::inputs(&sim.xml().await).len(), 20);
+    assert_eq!(xml::output_inputs(&sim.xml().await), [5]);
+    // So is the input itself once the output shows no input.
+    let restore = [
+        "FUNCTION SetOutput2 Value=Output",
+        "FUNCTION RemoveInput Input=5",
+    ];
+    acknowledged(&sim, &mut host, &restore).await;
+    assert_eq!(xml::inputs(&sim.xml().await).len(), 19);
+    assert_eq!(title(&sim, 5).await, "PTZ - NDI Camera1 (Chan 1)");
+    assert_eq!(sim.uncharacterised().await.len(), 2);
+}
+
+#[tokio::test]
+async fn an_output_change_is_in_the_next_xml_and_pushes_nothing() {
+    let sim = manual(BASELINE_XML).await;
+    let mut stream = connect(&sim).await;
+    subscribe(&mut stream).await;
+    let row = |source: &str| format!("<output type=\"output\" number=\"2\" {source} />");
+    let showing = |source: &str| BASELINE_XML.replace(&row("source=\"Output\""), &row(source));
+    // `output2-input`, `output2-mix-2` and their restore steps in
+    // `output-sources-20261207`, the second through the function's other
+    // name, as `external2-preview` shows it.
+    for (command, source) in [
+        (
+            "FUNCTION SetOutput2 Value=Input&Input=1",
+            "source=\"Input\" inputNumber=\"1\"",
+        ),
+        (
+            "FUNCTION SetOutputExternal2 Value=Mix&Mix=2",
+            "source=\"Mix\" mix=\"2\"",
+        ),
+        ("FUNCTION SetOutput2 Value=Output", "source=\"Output\""),
+    ] {
+        assert_eq!(request(&mut stream, command).await, OK, "{command}");
+        // The clock has not moved and nothing was pushed: the next line is
+        // the header of the query's reply.
+        assert_eq!(
+            xml_query(&mut stream).await,
+            showing(source).into_bytes(),
+            "{command}"
+        );
+    }
+    // `output2-value-missing`.
+    assert_eq!(
+        request(&mut stream, "FUNCTION SetOutput2").await,
+        "FUNCTION ER Object reference not set to an instance of an object.\r\n"
+    );
+    assert_eq!(xml_query(&mut stream).await, BASELINE_XML.as_bytes());
+    let effects = sim.applied_effects().await;
+    let sources: Vec<_> = effects
+        .iter()
+        .map(|effect| match &effect.kind {
+            EffectKind::Output {
+                output_type,
+                number: 2,
+                source,
+                input,
+                mix,
+            } if output_type == "output" => (source.as_str(), *input, *mix),
+            other => panic!("not a change of output 2: {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        sources,
+        [
+            ("Input", Some(1), None),
+            ("Mix", None, Some(2)),
+            ("Output", None, None)
+        ]
+    );
+    assert!(
+        effects
+            .iter()
+            .all(|effect| effect.elapsed == Duration::ZERO)
+    );
+    assert!(sim.uncharacterised().await.is_empty());
+}
+
+#[tokio::test]
 async fn only_the_captured_removal_of_the_program_input_is_modelled() {
     let original =
         include_str!("../../tests/corpus/29.0.0.47/disposable-catalog-20261123/baseline.xml");
