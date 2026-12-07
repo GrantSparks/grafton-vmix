@@ -1026,6 +1026,182 @@ def drive_gaps(host, port, output, timeout, ptz_input=None, ptz_return=None):
     return manifest
 
 
+# The quiet window, in seconds, read on the subscribed connection after each
+# fenced exchange and before each case: a line that follows a fence is kept
+# with its exchange, and none is left over for the next.
+FENCE_SETTLE_SECONDS = .5
+
+
+def fenced_kind(line):
+    """The transcript kind of a line read on the fenced-query capture's
+    subscribed connection. Every TALLY OK and ACTS OK line is an event: on a
+    connection subscribed to both topics a query's own answer cannot be told
+    apart from a push. Every other line is a reply."""
+    return 'event' if line.startswith((b'TALLY OK', b'ACTS OK')) else 'reply'
+
+
+def line_text(line):
+    return line.decode('utf-8', 'replace').rstrip('\r\n')
+
+
+def answers_query(query, line):
+    """Whether line may answer query, a TALLY or an ACTS command: it has the
+    shape of its reply, naming the activator asked for (ignoring case), or it
+    refuses it."""
+    keyword, _, name = query.partition(' ')
+    text = line_text(line)
+    if text == 'ER' or text.startswith(('ER ', keyword + ' ER')):
+        return True
+    if text != keyword + ' OK' and not text.startswith(keyword + ' OK '):
+        return False
+    return not name or text[len(keyword) + 4:].split(' ', 1)[0].lower() == name.lower()
+
+
+def read_through_fence(connection, deadline):
+    """Read an exchange through the reply to its VERSION fence, recording each
+    line with its fenced_kind, and return the lines."""
+    lines = []
+    while True:
+        line = connection.line(deadline=deadline)
+        connection.transcript[-1]['kind'] = fenced_kind(line)
+        lines.append(line)
+        if line.startswith(b'VERSION '):
+            return lines
+        if not line.startswith((b'TALLY ', b'ACTS ', b'FUNCTION ', b'ER')):
+            raise ValueError(f'unexpected line in a fenced exchange: {line!r}')
+
+
+def read_quiet(connection, seconds):
+    """Read whatever arrives within seconds, recording each line with its
+    fenced_kind, and return the lines."""
+    deadline = time.monotonic() + seconds
+    lines = []
+    while True:
+        try:
+            line = connection.line(deadline=deadline)
+        except TimeoutError:
+            return lines
+        connection.transcript[-1]['kind'] = fenced_kind(line)
+        lines.append(line)
+
+
+def drive_fenced_queries(host, port, output, timeout):
+    """Capture TALLY and ACTS queries fenced by VERSION on a connection
+    subscribed to TALLY and ACTS: unraced; raced by a CutDirect pipelined
+    ahead of them in the same write; raced by a CutDirect written just before
+    them on a second connection; and refused. The query and its fence go out
+    in one write, and the exchange is read through the fence's reply and a
+    quiet window after it. A cut case cuts to Inputs 4 then 5, or 5 then 4,
+    one exchange each, and every case is restored and verified before the
+    next."""
+    def check(state):
+        require_scratch(state, (4, 5))
+        for number in ('4', '5'):
+            for bus, current in (('Program', state.findtext('active')), ('Preview', state.findtext('preview'))):
+                if current == number:
+                    raise ValueError('capture refused: Inputs 4 and 5 must be on neither Program nor Preview; '
+                                     f'Input {number} is on {bus}')
+        shown = [overlay.get('number') or '?' for overlay in state.findall('overlays/overlay') if overlay.text]
+        if shown:
+            raise ValueError('capture refused: the overlays must be empty; overlay ' + ', '.join(shown)
+                             + ' shows an input')
+
+    connection, transcript, baseline, root = start_session(host, port, output, timeout, check)
+    (output / 'baseline.xml').write_bytes(baseline)
+    active, preview = root.findtext('active'), root.findtext('preview')
+    scenarios = []
+    manifest = dict(schemaVersion=1, mode='driveFencedQueries', host=MANIFEST_HOST, port=port,
+                    subscriptions=['TALLY', 'ACTS'], fence='VERSION', settleMs=FENCE_SETTLE_SECONDS * 1000,
+                    scenarios=scenarios, completed=False, restored=False)
+    second = None
+
+    def restore():
+        state = ET.fromstring(connection.command('XML'))
+        if state.findtext('active') != active:
+            connection.command('FUNCTION CutDirect Input=' + active)
+            state = ET.fromstring(await_document(connection, lambda now: now.findtext('active') == active))
+        if state.findtext('preview') != preview:
+            connection.command('FUNCTION PreviewInput Input=' + preview)
+            state = ET.fromstring(await_document(connection, lambda now: now.findtext('preview') == preview))
+        return restore_audio(connection, root, baseline, state, output, 'fenced query capture')
+
+    def lines(read):
+        return [dict(kind=fenced_kind(line), line=line_text(line)) for line in read]
+
+    def exchange(query, cut, racing):
+        """Write query and its fence in one write on the subscribed connection:
+        after a CutDirect to cut in the same write, or, when racing, after the
+        CutDirect has been written on the second connection."""
+        commands, race = [query, 'VERSION'], None
+        if cut is not None:
+            if racing:
+                race = f'FUNCTION CutDirect Input={cut}'
+            else:
+                commands.insert(0, f'FUNCTION CutDirect Input={cut}')
+        start = len(transcript)
+        deadline = time.monotonic() + connection.timeout
+        if race is not None:
+            data = (race + '\r\n').encode()
+            second.record('sent', 'command', data)
+            second.socket.settimeout(second.timeout)
+            second.socket.sendall(data)
+        data = ('\r\n'.join(commands) + '\r\n').encode()
+        connection.record('sent', 'commands', data)
+        connection.socket.settimeout(connection.timeout)
+        connection.socket.sendall(data)
+        read = read_through_fence(connection, deadline)
+        fence = len(transcript)
+        record = dict(connection=1, commands=commands, race=None)
+        if race is not None:
+            # The second connection is not subscribed: its next line is the reply.
+            reply = second.line()
+            if not reply.startswith(b'FUNCTION '):
+                raise ValueError(f'unexpected reply to the racing cut: {reply!r}')
+            record['race'] = dict(connection=2, command=race, reply=line_text(reply))
+        after = read_quiet(connection, FENCE_SETTLE_SECONDS)
+        answers = [line_text(line) for line in read if answers_query(query, line)]
+        record.update(lines=lines(read), answers=answers, answer=answers[-1] if answers else None,
+                      afterFence=lines(after), transcriptStart=start, fenceEnd=fence,
+                      transcriptEnd=len(transcript))
+        return record
+
+    def case(name, label, query, cuts=(None,), racing=False):
+        start = len(transcript)
+        before = read_quiet(connection, FENCE_SETTLE_SECONDS)
+        exchanges = [exchange(query, cut, racing) for cut in cuts]
+        restore()
+        scenarios.append(dict(name=name, case=label, query=query, cuts=[cut for cut in cuts if cut is not None],
+                              race='secondConnection' if racing else 'pipelined' if cuts != (None,) else None,
+                              beforeCase=lines(before), exchanges=exchanges, transcriptStart=start,
+                              transcriptEnd=len(transcript), restored=True))
+
+    cases = [('tally-unraced', 'a', 'TALLY'), ('activator-unraced', 'b', 'ACTS Input')]
+    for label, query, racing, kind in (('c', 'TALLY', False, 'tally-pipelined'),
+                                       ('d', 'ACTS Input', False, 'activator-pipelined'),
+                                       ('e', 'TALLY', True, 'tally-second-connection'),
+                                       ('f', 'ACTS Input', True, 'activator-second-connection')):
+        for cuts in ((4, 5), (5, 4)):
+            cases.append((f'{kind}-cut-{cuts[0]}-then-{cuts[1]}', label, query, cuts, racing))
+    cases.append(('overlay-refused', 'g', 'ACTS Overlay1'))
+    try:
+        try:
+            connection.command('SUBSCRIBE TALLY')
+            connection.command('SUBSCRIBE ACTS')
+            second = Connection(host, port, timeout, transcript, 2, connection.origin)
+            for scenario in cases:
+                case(*scenario)
+            connection.command('UNSUBSCRIBE TALLY')
+            connection.command('UNSUBSCRIBE ACTS')
+            manifest['completed'] = True
+        finally:
+            if second is not None:
+                second.close()
+    finally:
+        finish(output, connection, transcript, manifest,
+               lambda: (output / 'restored.xml').write_bytes(restore()))
+    return manifest
+
+
 class PtzHelper:
     """Read and move the scratch camera of the PTZ contract through an
     operator-supplied command, so the capture tool needs no camera protocol.
@@ -1822,14 +1998,16 @@ def interlock_self_test():
     import tempfile
     import threading
 
-    def document(preset, recording='False', streaming='False', numbers=range(1, 9), active=1, virtual={}):
+    def document(preset, recording='False', streaming='False', numbers=range(1, 9), active=1, virtual={},
+                 preview=2, overlays=''):
         """virtual maps input numbers to the titles of PTZ virtual inputs."""
         inputs = ''.join(f'<input key="k{n}" number="{n}" type="Virtual" title="{virtual[n]}">{virtual[n]}</input>'
                          if n in virtual else
                          f'<input key="k{n}" number="{n}" type="Colour" title="C{n}" volume="100" muted="False" '
                          f'solo="False" soloPFL="False" audiobusses="M">C{n}</input>' for n in numbers)
         return (f'<vmix><version>29.0.0.47</version><preset>{preset}</preset><inputs>{inputs}</inputs>'
-                f'<active>{active}</active><preview>2</preview><recording>{recording}</recording>'
+                f'<overlays>{overlays}</overlays>'
+                f'<active>{active}</active><preview>{preview}</preview><recording>{recording}</recording>'
                 f'<streaming>{streaming}</streaming><audio><master volume="100" muted="False" '
                 f'headphonesVolume="100" /></audio></vmix>\r\n').encode()
 
@@ -1883,6 +2061,12 @@ def interlock_self_test():
             lambda host, port, output, timeout: drive_gaps(host, port, output, timeout, ptz_input=5))
     refused(document(scratch, numbers=range(1, 9)), 'input numbers 12',
             lambda host, port, output, timeout: drive_gaps(host, port, output, timeout, ptz_input=12))
+    refused(document('C:\\Users\\User\\Desktop\\dev.vmix'), 'is not a saved scratch preset', drive_fenced_queries)
+    refused(document(scratch, numbers=range(1, 5)), 'input numbers 5', drive_fenced_queries)
+    refused(document(scratch, active=4), 'Input 4 is on Program', drive_fenced_queries)
+    refused(document(scratch, preview=5), 'Input 5 is on Preview', drive_fenced_queries)
+    refused(document(scratch, overlays='<overlay number="1" /><overlay number="2">3</overlay>'),
+            'overlays must be empty; overlay 2 shows', drive_fenced_queries)
     refused(document(scratch).replace(b'volume="100" muted="False" solo="False" soloPFL="False" '
                                       b'audiobusses="M">C1<', b'>C1<'),
             'Input 1 must carry audio', drive_volume_fades)
@@ -2290,6 +2474,183 @@ def contract_capture_self_test():
     print('vMix capture contract self-test passed')
 
 
+def fenced_queries_self_test():
+    """Drive --drive-fenced-queries against a scripted switcher on loopback.
+    The switcher pushes a cut's TALLY and ACTS changes to the subscribed
+    connection ahead of the cut's reply, takes cuts from the second
+    connection, and answers the first TALLY after its fence, which the
+    capture must record after the fence rather than take for the answer."""
+    import tempfile
+    import threading
+    from unittest.mock import patch
+
+    preset = r'C:\scratch\disposable-capture-fenced.vmix'
+    lock = threading.Lock()
+    state = dict(active='3', preview='2')
+    subscribed = {}
+    deferred = [1]
+    errors, workers = [], []
+    listener = socket.socket()
+    listener.bind(('127.0.0.1', 0))
+    listener.listen(2)
+    listener.settimeout(5)
+    port = listener.getsockname()[1]
+
+    def tally():
+        return ''.join('1' if str(n) == state['active'] else '2' if str(n) == state['preview'] else '0'
+                       for n in range(1, 7))
+
+    def document():
+        inputs = ''.join(f'<input key="k{n}" number="{n}" type="Colour" title="C{n}">C{n}</input>' for n in range(1, 7))
+        return (f'<vmix><version>29.0.0.47</version><preset>{preset}</preset><inputs>{inputs}</inputs>'
+                '<overlays><overlay number="1" /><overlay number="2" /></overlays>'
+                f'<active>{state["active"]}</active><preview>{state["preview"]}</preview>'
+                '<recording>False</recording><streaming>False</streaming></vmix>\r\n').encode()
+
+    def push(lines):
+        for stream, topics in subscribed.items():
+            data = b''.join(f'{line}\r\n'.encode() for line in lines if line.split(' ', 1)[0] in topics)
+            if data:
+                stream.sendall(data)
+
+    def respond(stream, command, held):
+        verb, _, argument = command.partition(' ')
+        if command == 'XML':
+            body = document()
+            return f'XML {len(body)}\r\n'.encode() + body
+        if verb == 'SUBSCRIBE':
+            subscribed.setdefault(stream, set()).add(argument)
+            first = f'TALLY OK {tally()}\r\n' if argument == 'TALLY' else ''
+            return f'SUBSCRIBE OK {argument} Subscribed\r\n{first}'.encode()
+        if verb == 'UNSUBSCRIBE':
+            subscribed.setdefault(stream, set()).discard(argument)
+            return f'UNSUBSCRIBE OK {argument} Unsubscribed\r\n'.encode()
+        if verb == 'FUNCTION':
+            name, _, number = argument.partition(' Input=')
+            bus, activator = dict(CutDirect=('active', 'Input'), PreviewInput=('preview', 'InputPreview'))[name]
+            old, state[bus] = state[bus], number
+            push([f'TALLY OK {tally()}', f'ACTS OK {activator} {old} 0', f'ACTS OK {activator} {number} 1'])
+            return b'FUNCTION OK Completed\r\n'
+        if command == 'TALLY':
+            reply = f'TALLY OK {tally()}\r\n'.encode()
+            if deferred[0]:
+                deferred[0] -= 1
+                held.append(reply)
+                return b''
+            return reply
+        if command == 'ACTS Input':
+            return f'ACTS OK Input {state["active"]} 1\r\n'.encode()
+        if command == 'ACTS Overlay1':
+            return b'ACTS ER No Input\r\n'
+        if command == 'VERSION':
+            reply = b'VERSION OK 29.0.0.47\r\n' + b''.join(held)
+            held.clear()
+            return reply
+        raise AssertionError(f'unexpected command {command!r}')
+
+    def serve(stream):
+        held = []
+        try:
+            with stream, stream.makefile('rb') as reader:
+                stream.sendall(b'VERSION OK 29.0.0.47\r\n')
+                for line in reader:
+                    with lock:
+                        reply = respond(stream, line.decode().rstrip('\r\n'), held)
+                        if reply:
+                            stream.sendall(reply)
+        except Exception as error:
+            errors.append(error)
+        finally:
+            with lock:
+                subscribed.pop(stream, None)
+
+    def accept():
+        try:
+            for _ in range(2):
+                stream, _ = listener.accept()
+                stream.settimeout(10)
+                worker = threading.Thread(target=serve, args=(stream,))
+                worker.start()
+                workers.append(worker)
+        except Exception as error:
+            errors.append(error)
+        finally:
+            listener.close()
+
+    acceptor = threading.Thread(target=accept)
+    acceptor.start()
+    with tempfile.TemporaryDirectory() as scratch, \
+            patch.object(sys.modules[__name__], 'FENCE_SETTLE_SECONDS', .05):
+        output = Path(scratch) / 'capture'
+        try:
+            manifest = drive_fenced_queries('127.0.0.1', port, output, 2)
+        finally:
+            acceptor.join(5)
+            for worker in workers:
+                worker.join(5)
+        assert not errors, errors
+        assert not acceptor.is_alive() and not any(worker.is_alive() for worker in workers)
+        assert manifest['completed'] and manifest['restored'], manifest
+        assert json.loads((output / 'manifest.json').read_text())['scenarios'] == manifest['scenarios']
+        assert (output / 'restored.xml').read_bytes() == (output / 'baseline.xml').read_bytes()
+        rows = json.loads(gzip.decompress((output / 'transcript.json.gz').read_bytes()))
+        payloads = [base64.b64decode(row['base64']) for row in rows]
+        scenarios = {scenario['name']: scenario for scenario in manifest['scenarios']}
+        orders = ('4-then-5', '5-then-4')
+        assert list(scenarios) == ['tally-unraced', 'activator-unraced',
+                                   *(f'{kind}-cut-{order}' for kind in ('tally-pipelined', 'activator-pipelined',
+                                                                        'tally-second-connection',
+                                                                        'activator-second-connection')
+                                     for order in orders),
+                                   'overlay-refused'], list(scenarios)
+        # On the subscribed connection every TALLY OK and ACTS OK line is an
+        # event, the queries' answers included, and every other line a reply.
+        for row, payload in zip(rows, payloads):
+            if row['connection'] == 1 and row['direction'] == 'received' and row['kind'] != 'banner':
+                expected = 'xmlBody' if row['kind'] == 'xmlBody' else fenced_kind(payload)
+                assert row['kind'] == expected, (row['kind'], payload)
+        # A query and its fence go out in one write, with a pipelined cut in
+        # the same write, or right after the racing cut on the second
+        # connection.
+        writes = [(row['connection'], payload) for row, payload in zip(rows, payloads) if row['direction'] == 'sent']
+        assert (1, b'FUNCTION CutDirect Input=4\r\nTALLY\r\nVERSION\r\n') in writes
+        assert (1, b'FUNCTION CutDirect Input=5\r\nACTS Input\r\nVERSION\r\n') in writes
+        for index, (identity, payload) in enumerate(writes):
+            if identity == 2:
+                assert payload.startswith(b'FUNCTION CutDirect Input='), payload
+                assert writes[index + 1][0] == 1 and writes[index + 1][1].endswith(b'\r\nVERSION\r\n')
+        # The first TALLY was answered after its fence: nothing before the
+        # fence answers it, and its reply follows the fence.
+        late = scenarios['tally-unraced']['exchanges']
+        assert late[0]['lines'] == [dict(kind='reply', line='VERSION OK 29.0.0.47')], late
+        assert late[0]['answer'] is None and late[0]['answers'] == [], late
+        assert late[0]['afterFence'] == [dict(kind='event', line='TALLY OK 021000')], late
+        # A pipelined cut: its pushes and reply, the query's answer, the fence.
+        cuts = scenarios['activator-pipelined-cut-4-then-5']['exchanges']
+        assert [(line['kind'], line['line']) for line in cuts[0]['lines']] == [
+            ('event', 'TALLY OK 020100'), ('event', 'ACTS OK Input 3 0'), ('event', 'ACTS OK Input 4 1'),
+            ('reply', 'FUNCTION OK Completed'), ('event', 'ACTS OK Input 4 1'),
+            ('reply', 'VERSION OK 29.0.0.47')], cuts
+        assert cuts[0]['answers'] == ['ACTS OK Input 3 0', 'ACTS OK Input 4 1', 'ACTS OK Input 4 1'], cuts
+        assert [exchange['answer'] for exchange in cuts] == ['ACTS OK Input 4 1', 'ACTS OK Input 5 1'], cuts
+        assert cuts[1]['commands'] == ['FUNCTION CutDirect Input=5', 'ACTS Input', 'VERSION'], cuts
+        assert all(exchange['race'] is None for exchange in cuts)
+        # A cut on the second connection, answered there.
+        raced = scenarios['tally-second-connection-cut-5-then-4']['exchanges']
+        assert [exchange['race'] for exchange in raced] == [
+            dict(connection=2, command=f'FUNCTION CutDirect Input={number}', reply='FUNCTION OK Completed')
+            for number in (5, 4)], raced
+        assert all(exchange['commands'] == ['TALLY', 'VERSION'] and exchange['answer'].startswith('TALLY OK ')
+                   for exchange in raced), raced
+        # A refusal answers the query too.
+        refusal = scenarios['overlay-refused']['exchanges']
+        assert refusal[0]['lines'] == [dict(kind='reply', line='ACTS ER No Input'),
+                                       dict(kind='reply', line='VERSION OK 29.0.0.47')], refusal
+        assert refusal[0]['answer'] == 'ACTS ER No Input', refusal
+        assert all(scenario['restored'] for scenario in scenarios.values())
+    print('vMix capture fenced query self-test passed')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--host')
@@ -2316,6 +2677,7 @@ def main():
     mode.add_argument('--drive', action='store_true', help='explicitly mutate and restore switching/audio state')
     mode.add_argument('--drive-gaps', action='store_true', help='capture transitions without Duration, Cut with an Input and audio pushes')
     mode.add_argument('--drive-volume-fades', action='store_true', help='capture SetVolumeFade on Input 1 across durations, directions and targets')
+    mode.add_argument('--drive-fenced-queries', action='store_true', help='capture TALLY and ACTS queries fenced by VERSION on a subscribed connection, unraced and raced by cuts to Inputs 4 and 5')
     args = parser.parse_args()
     if args.self_test:
         self_test()
@@ -2325,6 +2687,7 @@ def main():
         ptz_helper_self_test()
         contract_inventory_self_test()
         contract_capture_self_test()
+        fenced_queries_self_test()
         return
     if not args.host or args.output is None:
         parser.error('--host and --output are required')
@@ -2359,6 +2722,9 @@ def main():
         return
     if args.streaming_unconfigured:
         parser.error('--streaming-unconfigured requires --drive-output-edges')
+    if args.drive_fenced_queries:
+        print(json.dumps(drive_fenced_queries(args.host, args.port, args.output, args.timeout)))
+        return
     if args.connection_count is not None:
         print(json.dumps(observe_connections(args.host, args.port, args.output, args.timeout, args.connection_count, args.idle_seconds or 0)))
         return

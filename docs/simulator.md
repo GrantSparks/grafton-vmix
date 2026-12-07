@@ -74,10 +74,43 @@ make capture VMIX_HOST=vmix.example VMIX_CAPTURE_OUTPUT=captures/events-new VMIX
 `VMIX_CAPTURE_OUTPUT` must not exist yet. `captures/` is ignored by Git:
 review a capture there before copying it into the corpus. The vMix traffic
 itself is recorded as sent, so check the preset paths and input titles in
-the XML before a capture goes public. `make capture`
-takes exactly one switching mode, and `make capture-contracts` runs the
-contract mode below; run the script directly for the project, fixture and
-connection modes.
+the XML before a capture goes public. `make capture` takes exactly one of the
+switching modes the Makefile lists in `DRIVE_MODES`: `--drive`,
+`--drive-events`, `--drive-catalog`, `--drive-cut-interrupt`,
+`--drive-output-edges`, `--edge-queries`, `--drive-gaps`,
+`--drive-volume-fades` and `--drive-fenced-queries`. `make capture-contracts`
+runs the contract mode below; run the script directly for the project,
+fixture and connection modes.
+
+### Fenced query captures
+
+`--drive-fenced-queries` captures what the client relies on to answer
+`TALLY` and `ACTS` on a connection subscribed to their pushes, where a push
+has the shape of the reply. One connection subscribes to `TALLY` and `ACTS`.
+Each exchange writes a query and a `VERSION` fence in one write, reads
+through the fence's reply, and then reads for half a second more. The cases:
+
+- `TALLY` + `VERSION`, and `ACTS Input` + `VERSION`, with nothing changing;
+- each of them behind `FUNCTION CutDirect` in the same write, so that the
+  cut's pushes race the query on its own connection;
+- each of them written just after a second, unsubscribed connection writes
+  the `CutDirect`, so that the pushes of a cut made elsewhere race it;
+- `ACTS Overlay1` + `VERSION` with overlay 1 empty, which vMix refuses.
+
+A cut case makes two exchanges, cutting to Input 4 and then to Input 5, and
+runs again cutting to 5 and then to 4. Each case starts by reading for half a
+second, keeping any line as `beforeCase`, and is restored and verified before
+the next.
+
+On the subscribed connection the transcript records every `TALLY OK` and
+`ACTS OK` line as an event, the query's own answer included, since nothing
+tells the two apart, and every other line as a reply. Each exchange in the
+manifest lists its `commands`, the racing cut if any, the `lines` read
+through the fence with their kinds, the `answers` among them (lines of the
+reply's shape, naming the activator asked for, or a refusal) with the last as
+`answer`, the lines read after the fence as `afterFence`, and the transcript
+rows it spans: `transcriptStart`, `fenceEnd` just after the fence's reply,
+and `transcriptEnd`. The racing connection's reply is read after the fence.
 
 ### Contract captures
 
@@ -149,7 +182,9 @@ production use, whatever its state.
   audio; it drives bus A only when the preset has one.
   `--drive-volume-fades` needs audio on Input 1 at fader level 100, and
   every input and bus gain at a whole fader level, so that it can restore
-  them exactly. `--drive-catalog` refuses Blank inputs.
+  them exactly. `--drive-fenced-queries` needs Inputs 4 and 5, both on
+  neither Program nor Preview, and empty overlays. `--drive-catalog` refuses
+  Blank inputs.
   `--drive-output-edges` requires Colour inputs only, different inputs on
   Program and Preview, empty overlays and Fade to Black off.
   `--drive-fixture-config` requires the preset and inputs its configuration
