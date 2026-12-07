@@ -1,10 +1,11 @@
 //! One connection: opening its socket, and the task that owns the socket.
 
-use std::future::Future;
+use std::future::{Future, poll_fn};
 use std::io;
 use std::net::SocketAddr;
 use std::ops::ControlFlow;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -223,6 +224,9 @@ pub(super) fn queue(jobs: &mpsc::UnboundedSender<Job>, job: Job) {
 /// A function send as the I/O task drives it: its gate and its caller, with
 /// the gate's type erased.
 pub(super) trait Admission: Send {
+    /// Prepare the front job. A refusal settles and answers the caller.
+    fn poll_prepare(&mut self, connection: ConnectionId, cx: &mut Context<'_>) -> Poll<bool>;
+
     /// Run the gate for `connection`. A refusal settles the send, answers its
     /// caller and returns `false`.
     fn admit(&mut self, connection: ConnectionId) -> bool;
@@ -285,6 +289,20 @@ impl<G: SendGate> Drop for Gated<G> {
 }
 
 impl<G: SendGate> Admission for Gated<G> {
+    fn poll_prepare(&mut self, connection: ConnectionId, cx: &mut Context<'_>) -> Poll<bool> {
+        let Some(gate) = self.gate.as_mut() else {
+            return Poll::Ready(false);
+        };
+        match gate.poll_prepare(connection, cx) {
+            Poll::Pending => Poll::Pending,
+            Poll::Ready(Ok(())) => Poll::Ready(true),
+            Poll::Ready(Err(refusal)) => {
+                self.finish(Delivery::Unsent(Unsent::Refused(refusal)));
+                Poll::Ready(false)
+            }
+        }
+    }
+
     fn admit(&mut self, connection: ConnectionId) -> bool {
         let Some(gate) = self.gate.as_mut() else {
             return false;
@@ -442,6 +460,20 @@ impl Task {
         }
     }
 
+    /// Wait for the front gate without taking any later job. Socket reads
+    /// remain cancel-safe when preparation becomes ready mid-line.
+    async fn prepare(&mut self, admission: &mut dyn Admission) -> Result<bool, DisconnectReason> {
+        let connection = self.id;
+        loop {
+            tokio::select! {
+                biased;
+                reason = &mut self.stop => return Err(stopped(reason)),
+                read = self.socket.read_line() => self.idle(read)?,
+                ready = poll_fn(|cx| admission.poll_prepare(connection, cx)) => return Ok(ready),
+            }
+        }
+    }
+
     /// Run one job. Breaks when the connection has ended.
     async fn execute(&mut self, job: Job) -> ControlFlow<()> {
         match job {
@@ -468,6 +500,17 @@ impl Task {
                 function,
                 mut admission,
             } => {
+                match self.prepare(admission.as_mut()).await {
+                    Ok(true) => {}
+                    Ok(false) => return ControlFlow::Continue(()),
+                    Err(reason) => {
+                        self.shared.end(self.id, reason);
+                        return ControlFlow::Break(());
+                    }
+                }
+                if !self.shared.session().is_current(self.id) {
+                    return ControlFlow::Break(());
+                }
                 // The write starts in the same poll as an admitting gate.
                 if !admission.admit(self.id) {
                     return ControlFlow::Continue(());

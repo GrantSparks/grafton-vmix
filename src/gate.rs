@@ -3,8 +3,10 @@
 //!
 //! [`Client::function`](crate::Client::function) is enough for most uses. Use
 //! [`Client::function_gated`](crate::Client::function_gated) when you need
-//! either of these:
+//! any of these:
 //!
+//! - **Preparation in command order.** [SendGate::poll_prepare] can wait
+//!   for a prerequisite once the send reaches the front of the queue.
 //! - **A last-moment check.** [`SendGate::admit`] runs on the connection's
 //!   I/O task immediately before the function is written, with no await
 //!   point between its decision and the write. A safety interlock checked
@@ -23,17 +25,21 @@
 //! 2. The connection's I/O task takes the send in its turn. If the
 //!    connection ends first, the send is never written and the result is
 //!    [`Unsent::ConnectionEnded`].
-//! 3. [`SendGate::admit`] runs. A refusal gives [`Unsent::Refused`].
-//! 4. The function is written and its reply read, each within the command
+//! 3. [SendGate::poll_prepare] runs with the send at the front of the queue.
+//!    The task keeps handling pushes and connection loss while it waits.
+//! 4. [`SendGate::admit`] runs. A refusal at either step gives [`Unsent::Refused`].
+//! 5. The function is written and its reply read, each within the command
 //!    timeout. Once the line has been written in full, and before the reply
 //!    is read, [`SendGate::written`] runs; a write that fails or times out
 //!    skips it. `FUNCTION OK` is [`Delivery::Acknowledged`]. `FUNCTION ER`
 //!    and `ER` are [`Delivery::Rejected`] and the connection stays open.
 //!    Anything else is [`Delivery::Unknown`], and the connection is closed
 //!    because the reply stream can no longer be trusted.
-//! 5. [`SendGate::settle`] runs exactly once with the final [`Disposition`],
+//! 6. [`SendGate::settle`] runs exactly once with the final [`Disposition`],
 //!    before the caller sees the result. It runs even if the caller stopped
 //!    waiting, so a gate can account for every send it admitted.
+
+use std::task::{Context, Poll};
 
 use crate::client::{ConnectionId, DisconnectReason};
 
@@ -43,6 +49,25 @@ pub trait SendGate: Send + 'static {
     /// Why the gate refused. Returned to the caller unchanged in
     /// [`Unsent::Refused`].
     type Refusal: Send + 'static;
+
+    /// Prepare at the front of `connection`'s command queue. The default is
+    /// immediately ready. A pending preparation keeps its place while the
+    /// I/O task continues to process pushes and detect connection loss.
+    ///
+    /// Return [Poll::Pending] only after arranging a wakeup through `cx`.
+    /// Supply a preparation deadline if one is needed. The command timeout
+    /// starts with the write, after preparation and admission. Preparation
+    /// cannot wait for another command on this same connection.
+    ///
+    /// A ready refusal leaves the function unsent without calling [Self::admit].
+    /// Check any conditions that must hold at write time in [Self::admit].
+    fn poll_prepare(
+        &mut self,
+        _connection: ConnectionId,
+        _cx: &mut Context<'_>,
+    ) -> Poll<Result<(), Self::Refusal>> {
+        Poll::Ready(Ok(()))
+    }
 
     /// Decide whether the function is written to `connection`. Runs on the
     /// connection's I/O task; the write follows `Ok` with no await point in
@@ -123,7 +148,7 @@ impl<R> Delivery<R> {
 pub enum Unsent<R> {
     /// There was no connection when the send's future was first polled.
     NotConnected,
-    /// The connection ended before the send's turn came.
+    /// The connection ended before the send was admitted.
     ConnectionEnded,
     /// The gate refused.
     Refused(R),

@@ -8,6 +8,7 @@ All notable changes to this crate are documented here. The format follows
 
 ### Added
 
+- `SendGate::poll_prepare` lets a gated function wait at the front of the command queue while the client continues to handle pushes and connection loss.
 - `State::parse_unique` rejects repeated XML elements that represent one switcher value.
 - `Client::wait_for_state` polls until a state predicate matches on the original connection. It shares one deadline across reads and reports the last valid state on timeout.
 - `sim::Faults::drop_function_reply_named` drops the reply to a single matching FUNCTION after it runs. Unrelated commands leave the fault armed.
