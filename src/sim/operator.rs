@@ -31,14 +31,18 @@ use super::{
 )]
 #[non_exhaustive]
 pub enum OperatorAction {
-    /// Select this input on Preview.
+    /// Select this input on Preview. For the input already there, subscribers
+    /// receive a TALLY push and nothing else, as for `FUNCTION PreviewInput`.
     Preview(u32),
     /// Cut this input to Program. A cut supersedes any pending take or
-    /// transition.
+    /// transition. Of the input already on Program it does nothing, as
+    /// `FUNCTION CutDirect` does.
     Cut(u32),
     /// Transition `input` to Program. It stages `input` on Preview, and when
     /// `duration` has passed on the simulator's clock swaps Program and
-    /// Preview.
+    /// Preview. No capture shows a transition to the input on Program: that
+    /// changes nothing and is listed by
+    /// [`SimServer::uncharacterised`](super::SimServer::uncharacterised).
     Transition {
         /// Input to take to Program.
         input: u32,
@@ -160,6 +164,21 @@ impl State {
                     self.uncharacterised(format!("an operator's removal of {gap}"));
                     return;
                 }
+            }
+            // A take that leaves a bus where it is pushes what the
+            // function path pushes for the same request: a TALLY push for
+            // `PreviewInput` of the input on Preview, as `FUNCTION
+            // PreviewInput` sends, and nothing for a cut of the input on
+            // Program, as `CutDirect` does.
+            OperatorAction::Preview(input) if xml::preview(&self.xml) == Some(input) => {
+                self.apply(Action::Tally, EffectOrigin::Console, schedule);
+                return;
+            }
+            OperatorAction::Cut(input) if xml::program(&self.xml) == Some(input) => return,
+            // No capture shows a transition to the input on Program.
+            OperatorAction::Transition { input, .. } if xml::program(&self.xml) == Some(input) => {
+                self.uncharacterised("an operator's transition of the input on Program");
+                return;
             }
             _ => {}
         }

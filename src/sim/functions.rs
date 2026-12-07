@@ -675,9 +675,23 @@ fn preview_input(
                     "PreviewInput without a preview element".to_owned(),
                 ));
             }
+            if xml::preview(xml) == Some(input) {
+                // The ten `PreviewInput Input=4` restore steps of
+                // `events-20261123` that found input 4 already on Preview:
+                // the reply and a TALLY push, no `InputPreview` event and
+                // no change to the document.
+                return Ok(Outcome::after(Duration::ZERO, Action::Tally));
+            }
             Ok(Outcome::after(Duration::ZERO, Action::Preview { input }))
         }
     }
+}
+
+/// The outcome of a `name` request that takes the input on Program to
+/// Program, which no capture shows: `CutDirect` is the only take the
+/// captures send against that input.
+fn on_program(name: &str) -> Outcome {
+    Outcome::Uncharacterised(format!("{name} of the input on Program"))
 }
 
 /// `Cut`, which swaps Program and Preview without staging a transition
@@ -701,9 +715,7 @@ fn cut(
         input => input.required(name)?,
     };
     if input == program {
-        return Err(Outcome::Uncharacterised(format!(
-            "{name} of the input on Program"
-        )));
+        return Err(on_program(name));
     }
     let mut steps = Vec::with_capacity(2);
     if input != preview {
@@ -922,6 +934,9 @@ fn named_transition(state: &mut State, request: &Request<'_>) -> Outcome {
     if !xml::has_buses(&state.xml) {
         return Outcome::Uncharacterised(format!("{name} without a preview or active element"));
     }
+    if xml::program(&state.xml) == Some(input) {
+        return on_program(name);
+    }
     let (duration, started_tally) = match request.get("Duration").map(number::<u64>) {
         Some(Some(milliseconds)) => (Duration::from_millis(milliseconds), false),
         Some(None) => {
@@ -950,6 +965,9 @@ fn transition_button(state: &mut State, slot: u32) -> Outcome {
             "Transition{slot} without a preview or active element"
         ));
     }
+    if xml::program(&state.xml) == Some(input) {
+        return on_program(&format!("Transition{slot}"));
+    }
     match xml::transition_duration(&state.xml, &slot.to_string()) {
         Some(milliseconds) => {
             Outcome::later(state.transition(input, Duration::from_millis(milliseconds)))
@@ -971,6 +989,9 @@ fn stinger(state: &mut State, request: &Request<'_>, slot: u32) -> Outcome {
             "{} without a preview or active element",
             request.name
         ));
+    }
+    if xml::program(&state.xml) == Some(input) {
+        return on_program(request.name);
     }
     match state.stinger_gt_inputs.get(&slot).copied() {
         Some(source) => gt_stinger(state, source, input),

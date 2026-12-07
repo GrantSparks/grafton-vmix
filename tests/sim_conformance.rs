@@ -504,7 +504,8 @@ async fn assert_events_directory(directory: &std::path::Path) {
         let end = scenario["transcriptEnd"].as_u64().expect("transcript end") as usize;
         let mut expected_events = Vec::new();
         let mut samples = 0;
-        for row in &transcript[start..end] {
+        let mut last_sample = start;
+        for (offset, row) in transcript[start..end].iter().enumerate() {
             if row["kind"] == "xmlBody" {
                 samples += 1;
             }
@@ -512,6 +513,7 @@ async fn assert_events_directory(directory: &std::path::Path) {
                 expected_events.push(String::from_utf8(captured_bytes(row)).expect("event UTF-8"));
             }
             if samples == snapshots.len() {
+                last_sample = start + offset;
                 break;
             }
         }
@@ -520,6 +522,10 @@ async fn assert_events_directory(directory: &std::path::Path) {
                 "{name}: ordered events differ\nactual {events:?}\nexpected {expected_events:?}"
             ));
         }
+        // The capture tool then restored the project with commands of its
+        // own, after the last snapshot: replay them too.
+        let restore = &transcript[last_sample..end];
+        mismatches.extend(replay_restore(name, &simulator, &mut stream, restore).await);
         let uncharacterised = simulator.uncharacterised().await;
         if !uncharacterised.is_empty() {
             mismatches.push(format!("{name}: uncharacterised {uncharacterised:?}"));
@@ -707,6 +713,94 @@ async fn assert_fenced_directory(directory: &std::path::Path) {
         "fenced query conformance failures\n{}",
         mismatches.join("\n")
     );
+}
+
+/// Replay the restore steps of a scenario of the events capture: the
+/// commands the capture tool sent after the scenario's last snapshot, with
+/// what vMix answered and pushed. `rows` start at that snapshot's own row;
+/// `simulator` and `stream` carry on from the scenario.
+///
+/// The simulator is advanced by the time the capture let pass before each
+/// command. The replies other than XML replies are compared, and so are the
+/// pushes, in order, with runs of identical TALLY lines collapsed: vMix
+/// repeats a TALLY push 0 to 9 times in these steps, and no model of the
+/// pushes reproduces that. Each XML poll is compared as the snapshots are.
+async fn replay_restore(
+    name: &str,
+    simulator: &SimServer,
+    stream: &mut Client,
+    rows: &[serde_json::Value],
+) -> Vec<String> {
+    let collapsed = |lines: Vec<String>| {
+        let mut collapsed: Vec<String> = Vec::new();
+        for line in lines {
+            if !(line.starts_with("TALLY ") && collapsed.last() == Some(&line)) {
+                collapsed.push(line);
+            }
+        }
+        collapsed
+    };
+    let mut expected_events = Vec::new();
+    let mut expected_replies = Vec::new();
+    let mut expected_samples = Vec::new();
+    let mut actual_events = Vec::new();
+    let mut actual_replies = Vec::new();
+    let mut actual_samples = Vec::new();
+    let mut elapsed = rows[0]["elapsedNs"].as_u64().expect("row time");
+    for row in &rows[1..] {
+        let captured = String::from_utf8(captured_bytes(row)).expect("captured UTF-8");
+        match (row["direction"].as_str(), row["kind"].as_str()) {
+            (Some("received"), Some("event")) => expected_events.push(captured),
+            (Some("received"), Some("reply")) if !captured.starts_with("XML ") => {
+                expected_replies.push(captured);
+            }
+            (Some("received"), Some("xmlBody")) => expected_samples.push(captured),
+            (Some("sent"), _) => {
+                let at = row["elapsedNs"].as_u64().expect("row time");
+                simulator.advance(Duration::from_nanos(at - elapsed)).await;
+                elapsed = at;
+                stream
+                    .get_mut()
+                    .write_all(captured.as_bytes())
+                    .await
+                    .expect("restore send");
+                for line in captured.split("\r\n").filter(|line| !line.is_empty()) {
+                    let prefix = format!("{} ", line.split(' ').next().expect("command word"));
+                    let reply = receive_reply(stream, &prefix, &mut actual_events)
+                        .await
+                        .expect("restore reply");
+                    if prefix == "XML " {
+                        actual_samples.push(xml_body(&reply).to_owned());
+                    } else {
+                        actual_replies.push(String::from_utf8(reply).expect("reply UTF-8"));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut mismatches = Vec::new();
+    if actual_replies != expected_replies {
+        mismatches.push(format!(
+            "{name}: restore replies differ\nactual {actual_replies:?}\nexpected {expected_replies:?}"
+        ));
+    }
+    let (actual_events, expected_events) = (collapsed(actual_events), collapsed(expected_events));
+    if actual_events != expected_events {
+        mismatches.push(format!(
+            "{name}: restore events differ\nactual {actual_events:?}\nexpected {expected_events:?}"
+        ));
+    }
+    let normalised = |samples: &[String]| -> Vec<String> {
+        samples
+            .iter()
+            .map(|sample| normalise_meters(sample))
+            .collect()
+    };
+    if normalised(&actual_samples) != normalised(&expected_samples) {
+        mismatches.push(format!("{name}: restore XML differs"));
+    }
+    mismatches
 }
 
 fn input_key_for_title(xml: &str, title: &str) -> Option<String> {

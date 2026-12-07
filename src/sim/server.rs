@@ -815,7 +815,7 @@ mod tests {
     async fn console_clock_advances_and_a_pending_transition_releases_a_dropped_server() {
         let simulator = real_time().await;
         let before = simulator.inner.epoch.elapsed();
-        simulator.operate(OperatorAction::Preview(2)).await;
+        simulator.operate(OperatorAction::Preview(1)).await;
         assert!(simulator.applied_effects().await[0].elapsed >= before);
 
         let transition = OperatorAction::Transition {

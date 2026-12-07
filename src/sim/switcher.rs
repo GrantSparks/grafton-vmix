@@ -186,6 +186,8 @@ pub(super) enum Action {
     /// Send the ACTS event `event`, without its line ending, and change
     /// nothing.
     Event(String),
+    /// Send a TALLY push, and change nothing.
+    Tally,
     /// Publish the fader level of `input` that volume fade `fade` has
     /// reached, and queue the next publish until the fade ends.
     VolumeFadePublish { input: u32, fade: u64 },
@@ -247,6 +249,7 @@ impl Action {
             Self::MasterLevel { .. }
             | Self::MasterMute { .. }
             | Self::Event(_)
+            | Self::Tally
             | Self::ToggleBlack
             | Self::AddColour
             | Self::SavePreset { .. }
@@ -285,6 +288,7 @@ impl Action {
             Self::MasterLevel { .. }
             | Self::MasterMute { .. }
             | Self::Event(_)
+            | Self::Tally
             | Self::ToggleBlack
             | Self::AddColour
             | Self::SavePreset { .. }
@@ -685,6 +689,13 @@ impl State {
             self.publish(vec![format!("{event}\r\n")], tally, unobserved);
             return;
         }
+        if matches!(action, Action::Tally) {
+            // Like an event, a TALLY push changes nothing: no effect.
+            let tally = self.tally();
+            let line = format!("TALLY OK {tally}\r\n");
+            self.publish(vec![line], tally, unobserved);
+            return;
+        }
         let staged_transition = match &action {
             Action::TransitionPreview { input } => Some(*input),
             _ => None,
@@ -722,6 +733,7 @@ impl State {
         let performed = match action {
             Action::Preview { input } | Action::TransitionPreview { input } => {
                 let old = before.preview.unwrap_or(0);
+                debug_assert_ne!(old, input, "an InputPreview off/on pair for one input");
                 if !xml::set_preview(&mut self.xml, input) {
                     return self.unrecorded("a Preview change");
                 }
@@ -736,6 +748,7 @@ impl State {
                     return None;
                 }
                 let old = before.program.unwrap_or(0);
+                debug_assert_ne!(old, input, "an Input off/on pair for one input");
                 if !xml::set_program(&mut self.xml, input) {
                     return self.unrecorded("a Program change");
                 }
@@ -758,6 +771,7 @@ impl State {
                 if generation != self.cut_generation {
                     return None;
                 }
+                debug_assert_ne!(original, input, "an Input off/on pair for one input");
                 if !xml::set_buses(&mut self.xml, input, original) {
                     return self.unrecorded("a completed transition");
                 }
@@ -859,7 +873,7 @@ impl State {
                     self.audio_pushes(AudioEvent::Sent, changed, line, "a master mute change");
                 (EffectKind::MasterMute { muted }, pushes)
             }
-            Action::Event(_) => return None,
+            Action::Event(_) | Action::Tally => return None,
             Action::ToggleBlack => {
                 let on = xml::flag(&self.xml, "fadeToBlack") != Some(true);
                 if !xml::put_element(&mut self.xml, "fadeToBlack", xml::boolean(on)) {
@@ -1426,7 +1440,7 @@ mod tests {
             },
             Action::Transition {
                 input: 1,
-                original: 1,
+                original: 2,
                 generation: 0,
             },
             Action::Overlay {
