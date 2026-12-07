@@ -2,10 +2,10 @@
 
 use std::fmt::Write as _;
 
-use super::xml::{self, OVERLAY_CHANNELS};
-
-/// The inputs vMix keeps listed, as the switcher's `MINIMUM_INPUTS`.
-const MINIMUM_INPUTS: u32 = 2;
+use super::{
+    switcher::MINIMUM_INPUTS,
+    xml::{self, OVERLAY_CHANNELS},
+};
 
 /// A builder for minimal, well-formed vMix state documents.
 ///
