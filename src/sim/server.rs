@@ -216,7 +216,9 @@ impl SimBuilder {
     /// # Errors
     ///
     /// Fails with [`io::ErrorKind::InvalidData`] when the document does not
-    /// start with `<vmix>`, or with the error binding the listener.
+    /// start with `<vmix>` or its markup cannot be read to its end (see the
+    /// [module documentation](super)), or with the error binding the
+    /// listener.
     pub async fn start(self) -> io::Result<SimServer> {
         let xml = served_document(self.xml.as_deref().unwrap_or(BASELINE_XML))?;
         let listener = TcpListener::bind(self.bind).await?;
@@ -761,7 +763,8 @@ impl SimServer {
     /// # Errors
     ///
     /// Fails with [`io::ErrorKind::InvalidData`] when the document does not
-    /// start with `<vmix>`, and then changes nothing.
+    /// start with `<vmix>` or its markup cannot be read to its end (see the
+    /// [module documentation](super)), and then changes nothing.
     pub async fn replace_document(&self, xml: impl Into<String>) -> io::Result<()> {
         let xml = served_document(&xml.into())?;
         self.inner.synchronized().await.replace_document(xml);
