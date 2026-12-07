@@ -171,7 +171,10 @@
 //! streaming is off, a `SetOutput…` function asked for the source its
 //! output shows (`output2-output` in `output-sources-20261207`) or for an
 //! `Input` that names no input (`output2-input-unlisted` and
-//! `output2-input-title-other-case` there). `PTZMoveToVirtualInputPosition` of a virtual input
+//! `output2-input-title-other-case` there). An `Input` names no input when
+//! it is a plain number no input has, as `99` and `22` are in those
+//! scenarios, or a text that is no input's key or title, as the title in
+//! the other case is. `PTZMoveToVirtualInputPosition` of a virtual input
 //! acknowledges with no XML change beyond meter fluctuations and no pushes in `gaps-20261206` and
 //! `contracts-ptz-20261206`. The latter independently measured the camera move
 //! and return. The simulator reproduces the vMix TCP behavior.
@@ -214,6 +217,14 @@
 //! - `PTZMoveToVirtualInputPosition` of an input that is not virtual;
 //! - a function whose `Input` names no input, other than `PreviewInput` and
 //!   the `SetOutput…` functions;
+//! - an `Input` that is empty or blank, or a number that is not a plain
+//!   number from 1 up: `0`, or digits with a sign, a leading zero or a space
+//!   around them, such as `-1`, `+1`, `01` or ` 1`. Every function that
+//!   reads its `Input` records one, `PreviewInput` and the `SetOutput…`
+//!   functions included: no capture sends one, and it names no input even
+//!   where a title is written that way. vMix's developer documentation
+//!   gives two of them a meaning no capture shows: "0 can be used for
+//!   Preview and -1 for Active";
 //! - a `SetOutput…` function with a query that has no `Value`, with
 //!   `Value=Input` and no `Input`, with `Value=Mix` and no `Mix` or a `Mix`
 //!   other than the captured 0, 1 and 2, or with an `Input` or `Mix` its

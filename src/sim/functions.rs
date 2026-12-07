@@ -217,17 +217,24 @@ impl Outcome {
 enum InputParameter {
     /// It has no `Input` parameter.
     Missing,
-    /// Its `Input` names no input the document lists.
+    /// Its `Input` is written as no capture writes one: see
+    /// [`uncaptured_input`].
+    Uncaptured,
+    /// Its `Input` names no input the document lists: it is a plain number
+    /// no input has, or a text that is no input's key or title.
     Unknown,
     /// Its `Input` names this input, by number, key or title.
     Found(u32),
 }
 
 impl InputParameter {
-    /// The input `request` names in the document `xml`.
+    /// The input `request` names in the document `xml`. How the value is
+    /// written is read first, so that a title such as `0` or `007` does not
+    /// make an `Input` no capture sends name an input.
     fn of(xml: &str, request: &Request<'_>) -> Self {
         match request.get("Input") {
             None => Self::Missing,
+            Some(value) if uncaptured_input(value) => Self::Uncaptured,
             Some(value) => xml::resolve(xml, value).map_or(Self::Unknown, Self::Found),
         }
     }
@@ -238,11 +245,39 @@ impl InputParameter {
         match self {
             Self::Found(input) => Ok(input),
             Self::Missing => Err(Outcome::Uncharacterised(format!("{name} without Input"))),
+            Self::Uncaptured => Err(Self::uncaptured(name)),
             Self::Unknown => Err(Outcome::Uncharacterised(format!(
                 "{name} with an Input that names no input"
             ))),
         }
     }
+
+    /// The outcome of a `name` request whose `Input` is
+    /// [`Uncaptured`](Self::Uncaptured).
+    fn uncaptured(name: &str) -> Outcome {
+        Outcome::Uncharacterised(format!(
+            "{name} with an Input that is empty, 0 or not a plain number"
+        ))
+    }
+}
+
+/// Whether `value` is an `Input` written as no capture writes one: empty or
+/// blank, or a number that is not a [plain number](number) from 1 up. That
+/// is `0`, and digits with a sign, a leading zero or whitespace around them,
+/// such as `-1`, `+1`, `01` or ` 1`.
+///
+/// Every captured `Input` is a plain number from 1 up, a key or a title.
+/// Those that name no input are a plain number no input has (`Input=99` in
+/// `missing-preview-input`, `Input=22` in `output2-input-unlisted`) and a
+/// title in the other case (`output2-input-title-other-case`). vMix's
+/// developer documentation gives two of the values no capture sends a
+/// meaning of their own: "0 can be used for Preview and -1 for Active".
+fn uncaptured_input(value: &str) -> bool {
+    let text = value.trim();
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let numeric = !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
+    let plain = digits == value && !value.starts_with('0');
+    text.is_empty() || (numeric && !plain)
 }
 
 /// How vMix reads a fader level parameter, 0 to 100.
@@ -668,6 +703,10 @@ fn preview_input(
     request: &Request<'_>,
     input: InputParameter,
 ) -> Result<Outcome, Outcome> {
+    // No capture sends such an `Input`, with a mix or without one.
+    if matches!(input, InputParameter::Uncaptured) {
+        return Err(InputParameter::uncaptured(request.name));
+    }
     match request.get("Mix") {
         // `main-mix` in `edges-20261123`.
         None | Some("0") => {}
@@ -1098,11 +1137,14 @@ fn overlay(state: &mut State, request: &Request<'_>, suffix: &str) -> Outcome {
             Ok(input) => show(input, OVERLAY_TOGGLE_IN_TALLY_PUSHES),
             Err(outcome) => outcome,
         },
-        (_, Some(showing)) => match input {
-            InputParameter::Found(input) if input == showing => clear(OVERLAY_OUT_DELAY),
-            _ => Outcome::Uncharacterised(
+        // The toggle reads its `Input` as the other arms do, and only the
+        // input the channel shows takes it off.
+        (_, Some(showing)) => match input.required(name) {
+            Ok(input) if input == showing => clear(OVERLAY_OUT_DELAY),
+            Ok(_) => Outcome::Uncharacterised(
                 "OverlayInput toggle of a channel showing another input".to_owned(),
             ),
+            Err(outcome) => outcome,
         },
     }
 }
@@ -1184,9 +1226,9 @@ fn output(xml: &str, request: &Request<'_>, kind: &'static str, number: u32) -> 
 /// reads the `Input` parameter (`output2-input`, and by key and by title in
 /// the scenarios named after them) and `Mix` the `Mix` parameter, 0, 1 or 2
 /// (`output2-mix-0` to `output2-mix-2`). No capture sends a query without
-/// `Value`, `Input` without an `Input` parameter, `Mix` without a `Mix`
-/// parameter or with another number, or a parameter the `Value` does not
-/// read.
+/// `Value`, `Input` without an `Input` parameter or with one
+/// [written as none is](uncaptured_input), `Mix` without a `Mix` parameter
+/// or with another number, or a parameter the `Value` does not read.
 fn output_source(xml: &str, request: &Request<'_>) -> Result<Option<Shown>, Outcome> {
     let name = request.name;
     let value = required(name, "Value", request.get("Value"))?;
@@ -1211,6 +1253,7 @@ fn output_source(xml: &str, request: &Request<'_>) -> Result<Option<Shown>, Outc
             InputParameter::Missing => Err(Outcome::Uncharacterised(format!(
                 "{name} of an input without Input"
             ))),
+            InputParameter::Uncaptured => Err(InputParameter::uncaptured(name)),
         };
     }
     if names("Mix") {
@@ -1355,8 +1398,8 @@ mod tests {
 
     use super::*;
     use crate::sim::{
-        BASELINE_XML, EffectKind, OperatorAction, StartedTransitionTallies, command::Command,
-        observation::Push,
+        BASELINE_XML, Document, EffectKind, OperatorAction, StartedTransitionTallies,
+        command::Command, observation::Push,
     };
 
     /// Two NDI inputs with audio: Program 1, Preview 2.
@@ -1452,6 +1495,106 @@ mod tests {
         // Too large for the type.
         assert_eq!(number::<u8>("256"), None);
         assert_eq!(number::<u64>("18446744073709551616"), None);
+    }
+
+    #[test]
+    fn an_input_is_captured_as_a_plain_number_from_1_a_key_or_a_title() {
+        for value in [
+            "",
+            " ",
+            "\t",
+            "0",
+            "00",
+            "-0",
+            "+0",
+            "-1",
+            "+1",
+            "01",
+            "007",
+            " 1",
+            "1 ",
+            " 1 ",
+            " -1",
+            "-22",
+            "+99999999999",
+        ] {
+            assert!(uncaptured_input(value), "{value:?}");
+        }
+        for value in [
+            "1",
+            "22",
+            "99",
+            "99999999999",
+            "4d08c3c4-dfd4-49db-9cf0-6712760c87f8",
+            "NDI Camera1 (Chan 1)",
+            "ndi cAMERA1 (cHAN 1)",
+            " A ",
+            "-",
+            "+",
+            "- 1",
+            "1.0",
+            "1e3",
+            "1x",
+            "\u{662}",
+        ] {
+            assert!(!uncaptured_input(value), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn an_input_written_as_no_capture_writes_one_names_no_input_by_title() {
+        // Titles only a built or hand-written document holds: each reads as
+        // a number, and no input has the number 9.
+        let xml = Document::new()
+            .input("Colour", "A")
+            .input("Colour", "B")
+            .input("Colour", "007")
+            .input("Colour", "0")
+            .input("Colour", "9")
+            .to_xml();
+        let mut state = State::new(xml.clone());
+        for command in [
+            "FUNCTION PreviewInput Input=007",
+            "FUNCTION PreviewInput Input=0",
+            "FUNCTION SetOutput2 Value=Input&Input=007",
+            "FUNCTION SetOutput2 Value=Input&Input=0",
+        ] {
+            assert_eq!(acknowledged(&mut state, command), COMPLETED, "{command}");
+            assert_eq!(state.xml, xml, "{command}");
+        }
+        assert!(state.applied.is_empty());
+        let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+        assert_eq!(
+            recorded,
+            [
+                "PreviewInput with an Input that is empty, 0 or not a plain number",
+                "SetOutput2 with an Input that is empty, 0 or not a plain number",
+            ]
+        );
+
+        // A title that is a plain number names its input, as any title
+        // does, and the inputs titled otherwise answer to their numbers.
+        for (command, input) in [
+            ("FUNCTION PreviewInput Input=9", 5),
+            ("FUNCTION PreviewInput Input=3", 3),
+            ("FUNCTION PreviewInput Input=4", 4),
+        ] {
+            assert_eq!(acknowledged(&mut state, command), COMPLETED, "{command}");
+            assert_eq!(xml::preview(&state.xml), Some(input), "{command}");
+        }
+        for (command, input) in [
+            ("FUNCTION SetOutput2 Value=Input&Input=9", 5),
+            ("FUNCTION SetOutput2 Value=Input&Input=3", 3),
+        ] {
+            assert_eq!(acknowledged(&mut state, command), COMPLETED, "{command}");
+            let row = output_row(
+                "output",
+                2,
+                &format!("source=\"Input\" inputNumber=\"{input}\""),
+            );
+            assert!(state.xml.contains(&row), "{command}");
+        }
+        assert_eq!(state.uncharacterised_requests.len(), 2);
     }
 
     #[test]
@@ -1641,10 +1784,10 @@ mod tests {
     /// Requests no capture sent, each with the record it makes on the
     /// baseline document, Program 1 and Preview 4: with a parameter no
     /// capture of the function used, with a query part that is not
-    /// `Key=Value`, or with a number spelt as no capture spells one. A
-    /// lenient reading performed most of them, as if the parameter were
-    /// absent or the number plain.
-    const UNCAPTURED_SHAPES: [(&str, &str); 33] = [
+    /// `Key=Value`, with a number spelt as no capture spells one, or with an
+    /// `Input` written as no capture writes one. A lenient reading performed
+    /// most of them, as if the parameter were absent or the number plain.
+    const UNCAPTURED_SHAPES: [(&str, &str); 47] = [
         // Parameters no capture used.
         (
             "FUNCTION CutDirect Input=3&Mix=1",
@@ -1747,6 +1890,66 @@ mod tests {
         ),
         ("FUNCTION OverlayInput9In Input=5", "OverlayInput9In"),
         ("FUNCTION OverlayInput16 Input=5", "OverlayInput16"),
+        // An `Input` written as no capture writes one: empty, blank, 0, or a
+        // number behind a sign, a leading zero or a space. vMix documents 0
+        // as Preview and -1 as the active input.
+        (
+            "FUNCTION PreviewInput Input=",
+            "PreviewInput with an Input that is empty, 0 or not a plain number",
+        ),
+        (
+            "FUNCTION PreviewInput Input=%20",
+            "PreviewInput with an Input that is empty, 0 or not a plain number",
+        ),
+        (
+            "FUNCTION PreviewInput Input=0",
+            "PreviewInput with an Input that is empty, 0 or not a plain number",
+        ),
+        (
+            "FUNCTION PreviewInput Input=-1",
+            "PreviewInput with an Input that is empty, 0 or not a plain number",
+        ),
+        (
+            "FUNCTION PreviewInput Input=%2B1",
+            "PreviewInput with an Input that is empty, 0 or not a plain number",
+        ),
+        (
+            "FUNCTION PreviewInput Input=01",
+            "PreviewInput with an Input that is empty, 0 or not a plain number",
+        ),
+        (
+            "FUNCTION PreviewInput Input=%201",
+            "PreviewInput with an Input that is empty, 0 or not a plain number",
+        ),
+        // With the mix of `main-mix` and the missing one of `missing-mix`.
+        (
+            "FUNCTION PreviewInput Input=-1&Mix=0",
+            "PreviewInput with an Input that is empty, 0 or not a plain number",
+        ),
+        (
+            "FUNCTION PreviewInput Input=0&Mix=99",
+            "PreviewInput with an Input that is empty, 0 or not a plain number",
+        ),
+        (
+            "FUNCTION CutDirect Input=3+",
+            "CutDirect with an Input that is empty, 0 or not a plain number",
+        ),
+        (
+            "FUNCTION Fade Input=03&Duration=100",
+            "Fade with an Input that is empty, 0 or not a plain number",
+        ),
+        (
+            "FUNCTION OverlayInput1In Input=-5",
+            "OverlayInput1In with an Input that is empty, 0 or not a plain number",
+        ),
+        (
+            "FUNCTION SetVolume Input=01&Value=50",
+            "SetVolume with an Input that is empty, 0 or not a plain number",
+        ),
+        (
+            "FUNCTION RemoveInput Input=00",
+            "RemoveInput with an Input that is empty, 0 or not a plain number",
+        ),
     ];
 
     #[test]
@@ -2230,8 +2433,6 @@ mod tests {
                 "Value=Input&Input=22",
                 // `output2-input-title-other-case`.
                 "Value=Input&Input=ndi%20cAMERA1%20%28cHAN%201%29",
-                // No input has an empty number, key or title to name.
-                "Value=Input&Input=",
             ] {
                 let command = format!("FUNCTION {name} {query}");
                 assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
@@ -2261,6 +2462,7 @@ mod tests {
     fn output_requests_the_session_does_not_show_change_nothing() {
         let unread = "with an Input or Mix its Value does not read";
         let other_mix = "with a Mix other than 0, 1 or 2";
+        let uncaptured = "with an Input that is empty, 0 or not a plain number";
         let shapes = [
             // A query without `Value`.
             ("SetOutput2 Input=1", "SetOutput2 without Value"),
@@ -2299,6 +2501,22 @@ mod tests {
             ("SetOutput2 Value=Mix&Mix=1&Input=1", unread),
             ("SetOutput2 Value=Input&Mix=1", unread),
             ("SetOutput2 Value=Mix&Input=1", unread),
+            // An `Input` written as no capture writes one: empty, blank, 0,
+            // or a number behind a sign, a leading zero or a space.
+            ("SetOutput2 Value=Input&Input=", uncaptured),
+            ("SetOutput2 Value=Input&Input=%20", uncaptured),
+            ("SetOutput2 Value=Input&Input=0", uncaptured),
+            ("SetOutput2 Value=Input&Input=-1", uncaptured),
+            ("SetOutput2 Value=Input&Input=%2B1", uncaptured),
+            ("SetOutput2 Value=Input&Input=01", uncaptured),
+            ("SetOutput2 Value=Input&Input=%201", uncaptured),
+            ("SetOutput2 Value=Input&Input=02", uncaptured),
+            ("SetOutput2 Value=Input&Input=2+", uncaptured),
+            ("SetOutput3 Value=Input&Input=0", uncaptured),
+            ("SetOutput4 Value=Input&Input=-1", uncaptured),
+            ("SetOutputExternal2 Value=input&Input=", uncaptured),
+            ("SetOutputFullscreen Value=Input&Input=00", uncaptured),
+            ("SetOutputFullscreen2 Value=Input&Input=%2B2", uncaptured),
         ];
         let named = shapes.map(|(command, record)| {
             let name = command.split(' ').next().unwrap_or(command);

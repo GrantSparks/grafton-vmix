@@ -1858,6 +1858,53 @@ async fn an_overlay_channel_with_other_attributes_holds_its_input() {
 }
 
 #[tokio::test]
+async fn a_toggle_of_a_busy_overlay_channel_reads_its_input() {
+    // Channel 1 shows input 3, and Preview is input 2.
+    let xml = three_inputs(&format!("{}{}{}", ndi(1, "A"), ndi(2, "B"), ndi(3, "C"))).replace(
+        "<overlay number=\"1\" />",
+        "<overlay number=\"1\">3</overlay>",
+    );
+    let sim = manual(&xml).await;
+    let mut stream = connect(&sim).await;
+    // Another input; an `Input` written as no capture writes one, of which
+    // vMix documents 0 as Preview and -1 as the active input; one that names
+    // no input; and none.
+    let toggles = [
+        "FUNCTION OverlayInput1 Input=2",
+        "FUNCTION OverlayInput1 Input=0",
+        "FUNCTION OverlayInput1 Input=-1",
+        "FUNCTION OverlayInput1 Input=03",
+        "FUNCTION OverlayInput1 Input=",
+        "FUNCTION OverlayInput1 Input=9",
+        "FUNCTION OverlayInput1",
+    ];
+    acknowledged(&sim, &mut stream, &toggles).await;
+    assert_eq!(sim.xml().await, xml);
+    assert!(sim.applied_effects().await.is_empty());
+    assert_eq!(
+        sim.uncharacterised().await,
+        [
+            "OverlayInput toggle of a channel showing another input",
+            "OverlayInput1 with an Input that is empty, 0 or not a plain number",
+            "OverlayInput1 with an Input that names no input",
+            "OverlayInput1 without Input",
+        ]
+    );
+
+    // The input the channel shows toggles it off (`overlay-toggle` in
+    // `events-20261123`).
+    acknowledged(&sim, &mut stream, &["FUNCTION OverlayInput1 Input=3"]).await;
+    assert_eq!(
+        sim.xml().await,
+        xml.replace(
+            "<overlay number=\"1\">3</overlay>",
+            "<overlay number=\"1\" />"
+        )
+    );
+    assert_eq!(sim.uncharacterised().await.len(), 4);
+}
+
+#[tokio::test]
 async fn a_self_closing_text_field_takes_its_text() {
     let field = "<text index=\"0\" name=\"Headline.Text\" />";
     let gt = format!(
@@ -2417,6 +2464,11 @@ async fn an_empty_input_selects_no_input_even_when_a_title_is_empty() {
     acknowledged(&sim, &mut stream, &["FUNCTION PreviewInput Input="]).await;
     assert_eq!(sim.xml().await, xml);
     assert!(sim.applied_effects().await.is_empty());
+    // No capture sends an empty `Input`, so the request is listed.
+    assert_eq!(
+        sim.uncharacterised().await,
+        ["PreviewInput with an Input that is empty, 0 or not a plain number"]
+    );
 }
 
 #[tokio::test]
