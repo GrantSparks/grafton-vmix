@@ -8,6 +8,7 @@ All notable changes to this crate are documented here. The format follows
 
 ### Added
 
+- `Event::Tally` and `Event::Activator` carry the `ConnectionId` they were read on and their ordinal within the subscription (the value `Client::pushes` reaches when the push is counted), so a receiver that gets `Event::Lagged` can resynchronise from the next push.
 - `Client`: an async connection to the vMix TCP API, owned by a background task, with typed commands, pushed tally and activator events, and optional reconnection (`Backoff`) that keeps subscriptions across connections.
 - Gated send: `Client::function_gated` runs a last-moment check on the connection's I/O task and returns a `gate::Delivery` saying whether the function was never written, acknowledged, rejected, or written with its outcome unknown.
 - `SendGate::poll_prepare` lets a gated function wait at the front of the command queue while the client continues to handle pushes and connection loss.
@@ -28,5 +29,7 @@ All notable changes to this crate are documented here. The format follows
 - `State::parse_unique` rejects child elements inside text-only state fields so adjacent text cannot be joined into a different switcher value.
 - `State::parse_unique` rejects duplicate input numbers and keys, overlay, transition and mix numbers, and output type and number pairs. Input titles may repeat.
 - The simulator reads each command line once and matches its first word exactly. `FUNCTIONX` and `FUNCTIONPreviewInput` are unknown commands, a FUNCTION whose name does not follow the keyword after a single space performs nothing and is uncharacterised, a repeated `XMLTEXT` or `ACTS` keyword is no longer skipped, and every line that adds an input in real time waits for the `AddInput` delay.
+- A queued read whose caller has stopped waiting is no longer written to vMix, so abandoned `xml` calls and timed-out `wait_for_state` reads no longer run ahead of live commands. An `unsubscribe` is still always written.
+- `grafton-vmix-sim` rejects a value on a flag that takes none, so `--quiet=false` no longer turns quiet on and `--help=no` no longer prints the help.
 
 [Unreleased]: https://github.com/GrantSparks/grafton-vmix/commits/main

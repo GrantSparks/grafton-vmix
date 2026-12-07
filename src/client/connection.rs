@@ -15,7 +15,7 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
-use super::protocol::{self, Command, Reading};
+use super::protocol::{self, Command, Push, Reading};
 use super::{ConnectionId, DisconnectReason, MAX_BODY, MAX_LINE, Shared, Subscription};
 use crate::endpoint::Endpoint;
 use crate::error::{ConnectError, ConnectionError, Error};
@@ -181,7 +181,9 @@ type Reply = oneshot::Sender<Result<String, Error>>;
 
 /// One unit of work for the I/O task.
 pub(super) enum Job {
-    /// A command other than `FUNCTION` and `SUBSCRIBE`.
+    /// A command that only reads: `XML`, `XMLTEXT`, `TALLY`, `VERSION` or
+    /// `ACTS`. The I/O task drops it, unwritten, when its caller has stopped
+    /// waiting.
     Query { command: Command, reply: Reply },
     /// `SUBSCRIBE`, from a subscribe call or re-sent on a new connection with
     /// no caller waiting. A refusal forgets the subscription unless it has
@@ -190,6 +192,12 @@ pub(super) enum Job {
         subscription: Subscription,
         stamp: u64,
         reply: Option<Reply>,
+    },
+    /// `UNSUBSCRIBE`. The client has already forgotten the subscription, so it
+    /// is written whether or not its caller still waits.
+    Unsubscribe {
+        subscription: Subscription,
+        reply: Reply,
     },
     /// A gated function.
     Function {
@@ -203,6 +211,7 @@ impl Job {
     fn unsent(self) {
         match self {
             Self::Query { reply, .. }
+            | Self::Unsubscribe { reply, .. }
             | Self::Subscribe {
                 reply: Some(reply), ..
             } => {
@@ -492,11 +501,9 @@ impl Task {
         if self.socket.is_late_greeting(&line, false) {
             return Ok(());
         }
-        let pushed = protocol::push(&line)
-            .and_then(|push| push.event().map(|event| (push.subscription(), event)));
-        match pushed {
-            Some((subscription, event)) => {
-                self.shared.push(self.id, subscription, event);
+        match protocol::push(&line).and_then(Push::payload) {
+            Some(pushed) => {
+                self.shared.push(self.id, pushed);
                 Ok(())
             }
             None => Err(DisconnectReason::failed(ConnectionError::UnexpectedLine(
@@ -522,6 +529,9 @@ impl Task {
     async fn execute(&mut self, job: Job) -> ControlFlow<()> {
         match job {
             Job::Query { command, reply } => {
+                if reply.is_closed() {
+                    return ControlFlow::Continue(());
+                }
                 let (result, flow) = self.query(&command).await;
                 let _ = reply.send(result);
                 flow
@@ -538,6 +548,14 @@ impl Task {
                 if let Some(reply) = reply {
                     let _ = reply.send(result);
                 }
+                flow
+            }
+            Job::Unsubscribe {
+                subscription,
+                reply,
+            } => {
+                let (result, flow) = self.query(&Command::Unsubscribe(subscription)).await;
+                let _ = reply.send(result);
                 flow
             }
             Job::Function {
@@ -633,8 +651,8 @@ impl Task {
                     let body = within(&mut self.stop, deadline, read).await?;
                     return Ok(Answer::Reply(body));
                 }
-                Reading::Push(push) => match push.event() {
-                    Some(event) => self.shared.push(self.id, push.subscription(), event),
+                Reading::Push(push) => match push.payload() {
+                    Some(pushed) => self.shared.push(self.id, pushed),
                     None => {
                         return Err(DisconnectReason::failed(ConnectionError::UnexpectedLine(
                             line,

@@ -102,7 +102,7 @@ async fn a_tally_subscription_pushes_the_current_tally() {
         .expect("SUBSCRIBE TALLY");
     let pushed = tokio::time::timeout(Duration::from_secs(5), async {
         while let Some(event) = events.recv().await {
-            if let Event::Tally(tally) = event {
+            if let Event::Tally { tally, .. } = event {
                 return Some(tally);
             }
         }

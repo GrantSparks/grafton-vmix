@@ -33,7 +33,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // vMix acknowledges a cut before it completes; the tally push shows it.
     tokio::time::timeout(Duration::from_secs(2), async {
         while let Some(event) = events.recv().await {
-            if let Event::Tally(tally) = event
+            if let Event::Tally { tally, .. } = event
                 && tally.program().any(|input| input == 2)
             {
                 break;
