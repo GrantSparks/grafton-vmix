@@ -118,10 +118,25 @@ fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Request, String>
                 .or_else(|| arguments.next())
                 .ok_or_else(|| format!("{flag} needs a value"))
         };
+        // A flag that takes no value must not swallow one: `--quiet=false`
+        // would otherwise turn quiet on.
+        let no_value = || match &inline {
+            Some(_) => Err(format!("{flag} takes no value")),
+            None => Ok(()),
+        };
         match flag.as_str() {
-            "-h" | "--help" => return Ok(Request::Help),
-            "-V" | "--version" => return Ok(Request::Version),
-            "--quiet" => options.quiet = true,
+            "-h" | "--help" => {
+                no_value()?;
+                return Ok(Request::Help);
+            }
+            "-V" | "--version" => {
+                no_value()?;
+                return Ok(Request::Version);
+            }
+            "--quiet" => {
+                no_value()?;
+                options.quiet = true;
+            }
             "--listen" => {
                 let address = value()?;
                 options.listen = address

@@ -79,6 +79,12 @@
 //! A command is one line ending in LF or CRLF; a line without its ending is
 //! not answered (`edges-20261123`). Every reply line ends in CRLF.
 //!
+//! The keyword is the line's first word, everything before its first
+//! whitespace, matched exactly, case included: `FUNCTIONX` and `function`
+//! are unknown, and so is a line that starts with whitespace. Every capture
+//! separates the keyword from what follows with a single space, as the table
+//! does.
+//!
 //! | Command | Reply | Capture |
 //! |---|---|---|
 //! | *(connect)* | `VERSION OK 29.0.0.47` | every session |
@@ -99,9 +105,11 @@
 //!
 //! # Functions
 //!
-//! A FUNCTION's query is `&`-separated `Key=Value` pairs, decoded as vMix
-//! decodes them: `+` is a space, then `%XX` escapes. `Input` names an input
-//! by number, key or title. The reply comes first; each effect applies its
+//! A FUNCTION's name follows the keyword after a single space, and its
+//! query, if any, follows the name after another. The query is
+//! `&`-separated `Key=Value` pairs, decoded as vMix decodes them: `+` is a
+//! space, then `%XX` escapes. `Input` names an input by number, key or
+//! title. The reply comes first; each effect applies its
 //! delay after the reply, and pushes for it follow the reply. The audio
 //! functions but `SetVolumeFade` and `SoloAllOff` are the exception: as
 //! `gaps-20261206` shows, they change the switcher before the reply, and
@@ -167,6 +175,9 @@
 //!
 //! - functions no capture sent, by name, such as `PTZMoveUp` or
 //!   `StartRecording`;
+//! - a FUNCTION whose name does not follow the keyword after a single
+//!   space, such as `FUNCTION` alone or with a tab or two spaces before the
+//!   name, which no fault naming a function matches;
 //! - `Merge`, `Zoom`, `Wipe` or `Slide` without `Input`, `Fade` without
 //!   `Input` or a Preview, `StingerN`
 //!   without `Input`, and `Cut` with parameters other than `Input` or naming
@@ -447,6 +458,7 @@
 //! In a test, [`SimBuilder::bind`] chooses the address the same way.
 
 mod clock;
+mod command;
 mod connection;
 mod document;
 mod fade;

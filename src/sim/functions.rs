@@ -11,6 +11,7 @@ use std::{collections::BTreeMap, time::Duration};
 
 use super::{
     clock::Step,
+    command::Function,
     fade,
     records::{EffectOrigin, GtStingerPhase},
     switcher::{self, Action, AudioEvent, MasterLevel, State},
@@ -76,43 +77,33 @@ const GT_START_STAGED_TALLY_PUSHES: u8 = 2;
 /// Before `ACTS OK InputPlaying <source> 0` when its source stops.
 const GT_STOP_TALLY_PUSHES: u8 = 2;
 
-/// A FUNCTION command's name and its decoded query parameters.
+/// A FUNCTION's name and its decoded query parameters.
 struct Request<'a> {
     name: &'a str,
     parameters: BTreeMap<&'a str, String>,
 }
 
 impl<'a> Request<'a> {
-    /// Split `command` into the function name and its `&`-separated
-    /// `Key=Value` parameters, decoded as vMix decodes them: `+` is a space,
-    /// then `%XX` escapes. A repeated key keeps its last value.
-    fn parse(command: &'a str) -> Self {
-        let (name, query) = split(command);
-        let parameters = query
+    /// The name of `function` and its query's `&`-separated `Key=Value`
+    /// parameters, decoded as vMix decodes them: `+` is a space, then `%XX`
+    /// escapes. A repeated key keeps its last value.
+    fn parse(function: Function<'a>) -> Self {
+        let parameters = function
+            .query
             .split('&')
             .filter_map(|part| part.split_once('='))
             .map(|(key, value)| (key, percent_decode(&value.replace('+', " "))))
             .collect();
-        Self { name, parameters }
+        Self {
+            name: function.name,
+            parameters,
+        }
     }
 
     /// The decoded value of parameter `key`.
     fn get(&self, key: &str) -> Option<&str> {
         self.parameters.get(key).map(String::as_str)
     }
-}
-
-/// The function name and the raw query of FUNCTION `command`: the words
-/// after `FUNCTION`, split at the first space.
-fn split(command: &str) -> (&str, &str) {
-    let rest = command.strip_prefix("FUNCTION").unwrap_or("").trim_start();
-    rest.split_once(' ').unwrap_or((rest, ""))
-}
-
-/// The name of the function FUNCTION `command` requests, as the simulator
-/// matches it against the functions it models: exactly, case included.
-pub(super) fn name(command: &str) -> &str {
-    split(command).0
 }
 
 /// Decode `%XX` escapes, leaving a `%` without two hex digits as it is, and
@@ -259,12 +250,22 @@ impl Level {
     }
 }
 
-/// Prepare the FUNCTION `command`: apply the effects whose pushes precede
-/// its reply, queue the rest on the switcher's clock, record it when the
-/// captures do not characterise it, and return the reply vMix gives it.
-pub(super) fn prepare(state: &mut State, command: &str, origin: &EffectOrigin) -> &'static str {
-    let request = Request::parse(command);
-    match plan(state, &request) {
+/// Prepare a FUNCTION that names `function`, or no function when `None`:
+/// apply the effects whose pushes precede its reply, queue the rest on the
+/// switcher's clock, record it when the captures do not characterise it,
+/// and return the reply vMix gives it.
+pub(super) fn prepare(
+    state: &mut State,
+    function: Option<Function<'_>>,
+    origin: &EffectOrigin,
+) -> &'static str {
+    let outcome = match function {
+        Some(function) => plan(state, &Request::parse(function)),
+        // Every captured FUNCTION names its function a single space after
+        // the keyword.
+        None => Outcome::Uncharacterised("FUNCTION without a name after a single space".to_owned()),
+    };
+    match outcome {
         Outcome::Perform { now, later } => {
             for action in now {
                 state.apply(action, origin.clone(), None);
@@ -1019,13 +1020,19 @@ mod tests {
     use tokio::sync::broadcast;
 
     use super::*;
-    use crate::sim::{EffectKind, OperatorAction, StartedTransitionTallies, observation::Push};
+    use crate::sim::{
+        EffectKind, OperatorAction, StartedTransitionTallies, command::Command, observation::Push,
+    };
 
     /// Two NDI inputs with audio: Program 1, Preview 2.
     const XML: &str = "<vmix><version>29.0.0.47</version><preset>test</preset><inputs><input key=\"a\" number=\"1\" type=\"NDI\" title=\"A\" shortTitle=\"A\" muted=\"False\" volume=\"100\" /><input key=\"b\" number=\"2\" type=\"NDI\" title=\"B\" shortTitle=\"B\" muted=\"False\" volume=\"100\" /></inputs><overlays><overlay number=\"1\" /></overlays><preview>2</preview><active>1</active><fadeToBlack>False</fadeToBlack><transitions><transition number=\"1\" effect=\"Fade\" duration=\"500\" /></transitions><streaming>False</streaming><unknown preserved=\"yes\" /></vmix>\r\n";
 
+    /// Prepare the FUNCTION line `command`.
     fn prepared(state: &mut State, command: &str) -> &'static str {
-        prepare(state, command, &EffectOrigin::Console)
+        let Command::Function(function) = Command::parse(command) else {
+            panic!("not a FUNCTION line: {command}");
+        };
+        prepare(state, function, &EffectOrigin::Console)
     }
 
     #[test]
@@ -1040,13 +1047,38 @@ mod tests {
 
     #[test]
     fn parameters_decode_plus_as_space_and_keep_the_last_repeat() {
-        let request = Request::parse("FUNCTION SetText Input=1&Value=a+b%2B&Value=c+d");
+        let request = Request::parse(Function {
+            name: "SetText",
+            query: "Input=1&Value=a+b%2B&Value=c+d",
+        });
         assert_eq!(request.name, "SetText");
         assert_eq!(request.get("Input"), Some("1"));
         assert_eq!(request.get("Value"), Some("c d"));
-        assert_eq!(Request::parse("FUNCTION Cut").name, "Cut");
-        assert_eq!(name("FUNCTION  Fade Input=1&Duration=5"), "Fade");
-        assert_eq!(name("FUNCTION"), "");
+        let bare = Request::parse(Function {
+            name: "Cut",
+            query: "",
+        });
+        assert_eq!(bare.name, "Cut");
+        assert!(bare.parameters.is_empty());
+    }
+
+    #[test]
+    fn a_function_line_without_a_name_after_a_single_space_changes_nothing() {
+        let mut state = State::new(XML.to_owned());
+        for command in [
+            "FUNCTION",
+            "FUNCTION ",
+            "FUNCTION  Fade Input=2&Duration=5",
+            "FUNCTION\tPreviewInput Input=1",
+        ] {
+            assert_eq!(prepared(&mut state, command), COMPLETED, "{command:?}");
+        }
+        assert!(state.pending.is_empty(), "nothing queued");
+        state.step_to(Duration::from_secs(10));
+        assert_eq!(state.xml, XML);
+        assert!(state.applied.is_empty());
+        let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+        assert_eq!(recorded, ["FUNCTION without a name after a single space"]);
     }
 
     #[test]

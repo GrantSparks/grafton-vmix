@@ -17,6 +17,7 @@ use tokio::{
 use super::{
     BASELINE_XML,
     clock::{self, ClockMode},
+    command::Command,
     connection,
     faults::{ConnectFaults, Faults},
     observation::ObservationDelay,
@@ -468,7 +469,9 @@ impl SimServer {
         self.inner.state.lock().await.commands.clone()
     }
 
-    /// The received commands that start with `FUNCTION`.
+    /// The received commands whose first word is `FUNCTION`, in order of
+    /// receipt, including those that name no function and are
+    /// [uncharacterised](Self::uncharacterised).
     pub async fn function_commands(&self) -> Vec<String> {
         self.inner
             .state
@@ -476,7 +479,7 @@ impl SimServer {
             .await
             .commands
             .iter()
-            .filter(|command| command.starts_with("FUNCTION"))
+            .filter(|command| matches!(Command::parse(command), Command::Function(_)))
             .cloned()
             .collect()
     }
