@@ -149,6 +149,11 @@ mod support {
         }
     }
 
+    /// The input on Program, by `ACTS Input`.
+    pub(crate) async fn program(client: &Client) -> Option<u32> {
+        client.activator("Input").await.unwrap().input()
+    }
+
     /// The next `Connected` event, skipping ended connections and failed
     /// attempts.
     pub(crate) async fn next_connected(events: &mut Events) -> ConnectionInfo {
@@ -2183,9 +2188,14 @@ async fn a_pending_tally_takes_the_first_tally_line() {
     });
     sim.wait_for_command(|line| line == "TALLY").await.unwrap();
     sim.inject_event("TALLY OK 2001").await;
+    // The push cannot be told apart from the reply, and the first tally line
+    // answers the query.
     assert_eq!(pending.await.unwrap().unwrap().as_str(), "2001");
-    // The reply itself then arrives as a push.
+    // Every tally line is delivered and counted, in the order vMix sent them:
+    // the push, then the reply.
+    assert_eq!(next_tally(&mut events).await, "2001");
     assert_eq!(next_tally(&mut events).await, current);
+    assert_eq!(pushes(&client), (3, 0));
     assert_eq!(client.connection().map(|info| info.id.get()), Some(1));
 }
 
@@ -2206,7 +2216,12 @@ async fn a_pending_activator_takes_only_its_own_line() {
     sim.inject_event("ACTS OK InputPreview 3 1").await;
     let program = pending.await.unwrap().unwrap();
     assert_eq!((program.name(), program.input()), ("Input", Some(1)));
+    // Both lines were counted before the query was answered: the change of
+    // another activator, and the reply, which cannot be told apart from a
+    // push of this one.
+    assert_eq!(pushes(&client), (0, 2));
     assert_eq!(next_activator(&mut events).await, "InputPreview 3 1");
+    assert_eq!(next_activator(&mut events).await, "Input 1 1");
     assert_eq!(client.connection().map(|info| info.id.get()), Some(1));
 }
 
@@ -2254,17 +2269,226 @@ async fn pushes_are_counted_by_kind() {
 }
 
 #[tokio::test]
-async fn a_tally_reply_is_not_counted() {
-    let (_sim, client, mut events) = connected(builder()).await;
+async fn a_tally_reply_is_counted_only_while_subscribed() {
+    let (sim, client, mut events) = connected(builder()).await;
     client.tally().await.unwrap();
     assert_eq!(pushes(&client), (0, 0));
     client.subscribe(Subscription::Tally).await.unwrap();
-    next_tally(&mut events).await;
+    let current = next_tally(&mut events).await;
     assert_eq!(pushes(&client), (1, 0));
+    // The reply cannot be told apart from a push, so it is delivered and
+    // counted as one, before the query is answered.
+    assert_eq!(client.tally().await.unwrap().to_string(), current);
+    assert_eq!(pushes(&client), (2, 0));
+    assert_eq!(next_tally(&mut events).await, current);
+    // Once the unsubscribe is acknowledged, a reply is only a reply again.
+    client.unsubscribe(Subscription::Tally).await.unwrap();
     client.tally().await.unwrap();
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
-    assert_eq!(pushes(&client), (1, 0));
+    assert_eq!(pushes(&client), (2, 0));
     assert!(quiet(&mut events, ms(50)).await);
+    // Each query wrote its own line and nothing else.
+    assert_eq!(
+        sim.commands().await,
+        [
+            "TALLY",
+            "SUBSCRIBE TALLY",
+            "TALLY",
+            "UNSUBSCRIBE TALLY",
+            "TALLY",
+            "VERSION"
+        ]
+    );
+}
+
+/// The next push of either kind, as the text after its `OK`, with its
+/// ordinal.
+async fn next_push(events: &mut Events) -> (String, u64) {
+    loop {
+        match next(events).await {
+            Event::Tally { tally, ordinal, .. } => return (tally.to_string(), ordinal),
+            Event::Activator {
+                activator, ordinal, ..
+            } => return (activator.to_string(), ordinal),
+            _ => {}
+        }
+    }
+}
+
+/// The text after `OK` of every `TALLY OK` and `ACTS OK` line the simulator
+/// sent on its `n`th connection after it received `command`, in order.
+async fn sent_after(sim: &SimServer, n: u64, command: &str) -> Vec<String> {
+    let transcript = sim.transcript().await;
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    transcript
+        .iter()
+        .filter(|exchange| exchange.connection.get() == n)
+        .skip_while(|exchange| {
+            exchange.direction != Direction::Received || text(&exchange.bytes).trim_end() != command
+        })
+        .filter(|exchange| exchange.direction == Direction::Sent)
+        .flat_map(|exchange| {
+            text(&exchange.bytes)
+                .split("\r\n")
+                .filter_map(|line| {
+                    line.strip_prefix("TALLY OK ")
+                        .or_else(|| line.strip_prefix("ACTS OK "))
+                        .map(str::to_owned)
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// The next `count` pushes, checked to carry the ordinals that follow
+/// `before`.
+async fn pushes_after(events: &mut Events, before: u64, count: u64) -> Vec<String> {
+    let mut delivered = Vec::new();
+    for expected in before + 1..=before + count {
+        let (text, ordinal) = next_push(events).await;
+        assert_eq!(ordinal, expected, "{text}");
+        delivered.push(text);
+    }
+    delivered
+}
+
+// A query on a connection subscribed to its topic, while vMix changes that
+// topic. The query's answer is not asserted yet: until it can be told apart
+// from a push, the first line of its shape answers it, and here that line is
+// a tally vMix had already superseded when it replied.
+#[tokio::test]
+async fn a_tally_query_racing_two_cuts_delivers_every_tally_line() {
+    let (sim, client, mut events) = connected(builder().command_timeout(ms(2000))).await;
+    client.subscribe(Subscription::Tally).await.unwrap();
+    assert!(next_tally(&mut events).await.starts_with("1002"));
+    let before = client.pushes(Subscription::Tally);
+    let mut faults = Faults::default();
+    faults.reply_delay = ms(500);
+    sim.set_faults(faults).await;
+    let pending = tokio::spawn({
+        let client = client.clone();
+        async move { client.tally().await }
+    });
+    sim.wait_for_command(|line| line == "TALLY").await.unwrap();
+    sim.operate(OperatorAction::Cut(3)).await;
+    sim.operate(OperatorAction::Cut(4)).await;
+    pending.await.unwrap().unwrap();
+    // Input 3 cut to Program, input 4 cut to Program, then the reply: the
+    // lines the simulator sent, in order.
+    let delivered = pushes_after(&mut events, before, 3).await;
+    assert!(delivered[0].starts_with("0012"), "{delivered:?}");
+    assert!(delivered[1].starts_with("0001"), "{delivered:?}");
+    assert_eq!(delivered[2], delivered[1]);
+    assert_eq!(delivered, sent_after(&sim, 1, "TALLY").await);
+    assert_eq!(client.pushes(Subscription::Tally), before + 3);
+    // Nothing else follows: a round trip reads every line sent before it.
+    sim.set_faults(Faults::default()).await;
+    assert_eq!(client.version().await.unwrap(), "29.0.0.47");
+    assert_eq!(client.pushes(Subscription::Tally), before + 3);
+    assert!(quiet(&mut events, ms(50)).await);
+}
+
+// A query on a connection subscribed to its topic, while vMix changes that
+// topic. The query's answer is not asserted yet: until it can be told apart
+// from a push, the first line of its shape answers it, and here that line is
+// the edge of input 1 leaving Program.
+#[tokio::test]
+async fn an_activator_query_racing_a_cut_delivers_both_edges() {
+    let (sim, client, mut events) = connected(builder().command_timeout(ms(2000))).await;
+    client.subscribe(Subscription::Activators).await.unwrap();
+    let before = client.pushes(Subscription::Activators);
+    let mut faults = Faults::default();
+    faults.reply_delay = ms(500);
+    sim.set_faults(faults).await;
+    let pending = tokio::spawn({
+        let client = client.clone();
+        async move { client.activator("Input").await }
+    });
+    sim.wait_for_command(|line| line == "ACTS Input")
+        .await
+        .unwrap();
+    sim.operate(OperatorAction::Cut(3)).await;
+    pending.await.unwrap().unwrap();
+    // Input 1 left Program, input 3 on Program, then the reply: the lines
+    // the simulator sent, in order.
+    let delivered = pushes_after(&mut events, before, 3).await;
+    assert_eq!(delivered, ["Input 1 0", "Input 3 1", "Input 3 1"]);
+    assert_eq!(delivered, sent_after(&sim, 1, "ACTS Input").await);
+    assert_eq!(client.pushes(Subscription::Activators), before + 3);
+    // Nothing else follows: a round trip reads every line sent before it.
+    sim.set_faults(Faults::default()).await;
+    assert_eq!(client.version().await.unwrap(), "29.0.0.47");
+    assert_eq!(client.pushes(Subscription::Activators), before + 3);
+    assert!(quiet(&mut events, ms(50)).await);
+}
+
+#[tokio::test]
+async fn a_reply_is_a_push_from_the_written_subscribe_to_the_acknowledged_unsubscribe() {
+    let (sim, client, mut events) = connected(builder()).await;
+    assert_eq!(program(&client).await, Some(1));
+    // A subscription to tally leaves an activator reply only a reply.
+    client.subscribe(Subscription::Tally).await.unwrap();
+    next_tally(&mut events).await;
+    assert_eq!(program(&client).await, Some(1));
+    assert_eq!(pushes(&client), (1, 0));
+    client.subscribe(Subscription::Activators).await.unwrap();
+    assert_eq!(program(&client).await, Some(1));
+    assert_eq!(pushes(&client), (1, 1));
+    assert_eq!(next_activator(&mut events).await, "Input 1 1");
+    client.unsubscribe(Subscription::Activators).await.unwrap();
+    assert_eq!(program(&client).await, Some(1));
+    assert_eq!(client.version().await.unwrap(), "29.0.0.47");
+    assert_eq!(pushes(&client), (1, 1));
+    assert!(quiet(&mut events, ms(50)).await);
+    assert_eq!(
+        sim.commands().await,
+        [
+            "ACTS Input",
+            "SUBSCRIBE TALLY",
+            "ACTS Input",
+            "SUBSCRIBE ACTS",
+            "ACTS Input",
+            "UNSUBSCRIBE ACTS",
+            "ACTS Input",
+            "VERSION"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_refused_subscribe_still_counts_its_topic_as_subscribed() {
+    let (sim, client, mut events) = connected(builder()).await;
+    reply_next_with(&sim, b"SUBSCRIBE ER Nope\r\n").await;
+    assert!(matches!(
+        client.subscribe(Subscription::Tally).await,
+        Err(Error::Rejected(message)) if message == "Nope"
+    ));
+    // The refusal does not show that no tally will be pushed, so a tally
+    // line is still taken for a push.
+    let tally = client.tally().await.unwrap();
+    assert_eq!(pushes(&client), (1, 0));
+    assert_eq!(next_tally(&mut events).await, tally.to_string());
+}
+
+#[tokio::test]
+async fn a_new_connection_takes_its_topics_from_the_subscriptions_it_sends() {
+    let (sim, client, mut events) = connected(reconnecting()).await;
+    client.subscribe(Subscription::Activators).await.unwrap();
+    lose(&sim, &client, 1).await;
+    assert_eq!(next_connected(&mut events).await.id.get(), 2);
+    // The re-sent subscription is written before the query, so the reply is
+    // a push.
+    assert_eq!(program(&client).await, Some(1));
+    assert_eq!(pushes(&client), (0, 1));
+    assert_eq!(next_activator(&mut events).await, "Input 1 1");
+    assert_eq!(received(&sim, 2).await, ["SUBSCRIBE ACTS", "ACTS Input"]);
+    // A connection with no subscription to send starts with no topics.
+    client.unsubscribe(Subscription::Activators).await.unwrap();
+    client.connect(sim.local_addr()).await.unwrap();
+    assert_eq!(program(&client).await, Some(1));
+    assert_eq!(client.version().await.unwrap(), "29.0.0.47");
+    assert_eq!(pushes(&client), (0, 1));
+    assert_eq!(received(&sim, 3).await, ["ACTS Input", "VERSION"]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -30,5 +30,6 @@ All notable changes to this crate are documented here. The format follows
 - `State::parse_unique` rejects duplicate input numbers and keys, overlay, transition and mix numbers, and output type and number pairs. Input titles may repeat.
 - A queued read whose caller has stopped waiting is no longer written to vMix, so abandoned `xml` calls and timed-out `wait_for_state` reads no longer run ahead of live commands. An `unsubscribe` is still always written.
 - `grafton-vmix-sim` rejects a value on a flag that takes none, so `--quiet=false` no longer turns quiet on and `--help=no` no longer prints the help.
+- On a connection subscribed to tally or activators, every `TALLY OK` or `ACTS OK` line is delivered as an event and counted by `Client::pushes`, in wire order, including the line `Client::tally` or `Client::activator` takes for its reply. Before, a pushed change taken for a reply was never delivered, and whether a query added to the count depended on timing; the count now always equals the number of events. Such a line that cannot be read ends the connection, as any malformed push does.
 
 [Unreleased]: https://github.com/GrantSparks/grafton-vmix/commits/main

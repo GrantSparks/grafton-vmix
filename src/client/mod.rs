@@ -1037,12 +1037,17 @@ impl Client {
     ///
     /// The pushes counted are exactly those delivered as events. The
     /// `TALLY OK` that follows `SUBSCRIBE TALLY` is one: it carries the
-    /// current tally. Not counted are the reply to [`Client::tally`] or
-    /// [`Client::activator`], a malformed push, which ends the connection,
+    /// current tally. On a connection that has sent `SUBSCRIBE TALLY`, until
+    /// vMix acknowledges its `UNSUBSCRIBE TALLY`, the reply to
+    /// [`Client::tally`] is counted too, because it cannot be told apart from
+    /// a push; so, on a connection that has sent `SUBSCRIBE ACTS`, is the
+    /// reply to [`Client::activator`]. On any other connection those replies
+    /// are not counted. Nor are a malformed push, which ends the connection,
     /// and a push read on a connection the client has already ended. As
     /// those methods say, a push that arrives while one of them waits for
-    /// its reply can be taken for the reply; the reply then arrives as a
-    /// push, and is counted in its place.
+    /// its reply can be taken for the reply; it is still delivered and
+    /// counted, and so is the reply that follows it, in the order vMix sent
+    /// them.
     ///
     /// ```no_run
     /// # async fn example(client: grafton_vmix::Client) -> Result<(), grafton_vmix::Error> {
@@ -1263,8 +1268,11 @@ impl Client {
     /// The current tally.
     ///
     /// While subscribed to tally, a pushed tally has the same shape as this
-    /// reply and may be taken for it. [`State::tally`] gives a tally from
-    /// one consistent document.
+    /// reply and may be taken for it. Every tally line, the reply included,
+    /// is then delivered as an [`Event::Tally`] and counted by
+    /// [`Client::pushes`], in the order vMix sent them, so the events still
+    /// follow every change. [`State::tally`] gives a tally from one
+    /// consistent document.
     ///
     /// # Errors
     ///
@@ -1278,8 +1286,11 @@ impl Client {
     /// `InputPreview`.
     ///
     /// While subscribed to activators, a pushed change of this activator has
-    /// the same shape as this reply and may be taken for it. A change of
-    /// another activator is delivered as an event.
+    /// the same shape as this reply and may be taken for it. Every change,
+    /// of this activator or another, and the reply itself are then
+    /// delivered as [`Event::Activator`]s and counted by
+    /// [`Client::pushes`], in the order vMix sent them, so no edge is
+    /// missed.
     ///
     /// # Errors
     ///

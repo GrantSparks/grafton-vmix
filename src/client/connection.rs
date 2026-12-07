@@ -15,7 +15,7 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
-use super::protocol::{self, Command, Push, Reading};
+use super::protocol::{self, Command, Push, Reading, Topics};
 use super::{ConnectionId, DisconnectReason, MAX_BODY, MAX_LINE, Shared, Subscription};
 use crate::endpoint::Endpoint;
 use crate::error::{ConnectError, ConnectionError, Error};
@@ -37,6 +37,9 @@ pub(super) struct Socket {
     partial: Vec<u8>,
     /// The greeting did not arrive in time and may still come.
     late_greeting: bool,
+    /// The topics that may push on this connection, filled by the
+    /// subscriptions it sends.
+    topics: Topics,
 }
 
 impl Socket {
@@ -151,6 +154,7 @@ pub(super) async fn open(
         writer,
         partial: Vec::new(),
         late_greeting: false,
+        topics: Topics::default(),
     };
     let version = match tokio::time::timeout(greeting_timeout, socket.read_line()).await {
         Err(_) => {
@@ -615,6 +619,11 @@ impl Task {
 
     /// Write one command, call `written` if the whole line was written, and
     /// read its answer, routing pushes that arrive first.
+    ///
+    /// On a connection subscribed to the topic whose pushes have the shape of
+    /// the reply, every line of that shape is routed as a push, since it may
+    /// be one. The first such line also answers the command, though it may be
+    /// a push that came before the reply; the reply then follows as a push.
     async fn exchange(
         &mut self,
         command: &Command,
@@ -636,6 +645,7 @@ impl Task {
             reason = &mut self.stop => return Err(stopped(reason)),
         }
         written();
+        self.socket.topics.wrote(command);
         let deadline = Instant::now() + timeout;
         let version = matches!(command, Command::Version);
         loop {
@@ -643,8 +653,11 @@ impl Task {
             if self.socket.is_late_greeting(&line, version) {
                 continue;
             }
-            match protocol::read(command, &line) {
-                Reading::Reply(reply) => return Ok(Answer::Reply(reply.to_owned())),
+            match protocol::read(command, self.socket.topics, &line) {
+                Reading::Reply(reply) => {
+                    self.socket.topics.acknowledged(command);
+                    return Ok(Answer::Reply(reply.to_owned()));
+                }
                 Reading::Rejected(message) => return Ok(Answer::Rejected(message.to_owned())),
                 Reading::Body(length) => {
                     let read = self.socket.read_body(length);
@@ -659,6 +672,17 @@ impl Task {
                         )));
                     }
                 },
+                Reading::Ambiguous(push) => {
+                    // A push, whether or not it is also the reply: one that
+                    // cannot be read ends the connection like any other.
+                    let Some(pushed) = push.payload() else {
+                        return Err(DisconnectReason::failed(ConnectionError::UnexpectedLine(
+                            line,
+                        )));
+                    };
+                    self.shared.push(self.id, pushed);
+                    return Ok(Answer::Reply(push.text().to_owned()));
+                }
                 Reading::Unexpected => {
                     return Err(DisconnectReason::failed(ConnectionError::UnexpectedLine(
                         line,
