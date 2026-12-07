@@ -79,9 +79,10 @@ the XML before a capture goes public. `make capture` takes exactly one of the
 switching modes the Makefile lists in `DRIVE_MODES`: `--drive`,
 `--drive-events`, `--drive-catalog`, `--drive-cut-interrupt`,
 `--drive-output-edges`, `--edge-queries`, `--drive-gaps`,
-`--drive-volume-fades` and `--drive-fenced-queries`. `make capture-contracts`
-runs the contract mode below; run the script directly for the project,
-fixture and connection modes.
+`--drive-volume-fades`, `--drive-fenced-queries` and
+`--drive-output-sources`. `make capture-contracts` runs the contract mode
+below; run the script directly for the project, fixture and connection
+modes.
 
 ### Fenced query captures
 
@@ -112,6 +113,48 @@ reply's shape, naming the activator asked for, or a refusal) with the last as
 `answer`, the lines read after the fence as `afterFence`, and the transcript
 rows it spans: `transcriptStart`, `fenceEnd` just after the fence's reply,
 and `transcriptEnd`. The racing connection's reply is read after the fence.
+
+### Output source captures
+
+`--drive-output-sources` captures what `SetOutput2`, `SetOutput3`,
+`SetOutput4`, `SetOutputExternal2`, `SetOutputFullscreen` and
+`SetOutputFullscreen2` do to the `<outputs>` of the state document. The
+connection subscribes to `TALLY` and `ACTS`, so the transcript also shows
+whether a change pushes anything. The cases:
+
+- each function with `Value=Preview`, and each with `Value=Input` and one
+  input by number, which shows the output each function addresses;
+- `SetOutput2` with `MultiView`, with `Replay`, with `Mix` and `Mix=0`, `1`
+  and `2`, and with `Output` while the output already shows it;
+- `SetOutput2` with the input's key and with its title, each as the document
+  writes it and in the other case;
+- `SetOutput2` through Preview, the input, MultiView, Mix 1, Replay, the
+  input and Output, with nothing restored in between;
+- `SetOutput2` with an input number the document does not list, with
+  `Value=multiview`, with an unknown `Value` while it shows Output and while
+  it shows MultiView, with an empty `Value`, and with no parameter.
+
+The capture names one input: the first listed one that is not a virtual
+input, is on neither Program nor Preview, has a letter in its key and in its
+title, and whose title no input listed before it has as its key, title or
+short title. It reads `XML` 0, 25, 100, 250, 650 and 1150 ms after each
+function's reply.
+After each case it sets the functions the case used back to `Output`, unless
+the document already equals the baseline, and verifies the whole document
+before the next case. If the connection fails with an output changed, the
+capture sets every output back over a second connection before it reports
+the failure.
+
+In the manifest, `input` is the input the capture named and
+`baselineOutputs` the rows it started from. Each scenario lists its `steps`.
+A step has the `command`, its `reply`, the `samples` with the transcript row
+of each document read, the `changes` from the baseline in the last sample
+(each changed output's row as it `was` and is `now`), `settledBySample`, the
+first sample that shows that last state, and `outsideOutputs`, whether
+anything but `<outputs>` and the meters differs from the baseline there. A
+scenario also has `restoredBy`, the commands that restored it with their
+replies, `events`, the lines pushed during it, and the transcript rows it
+spans: `transcriptStart`, `restoreStart` and `transcriptEnd`.
 
 ### Contract captures
 
@@ -185,7 +228,11 @@ production use, whatever its state.
   every input and bus gain at a whole fader level, so that it can restore
   them exactly. `--drive-fenced-queries` needs Inputs 4 and 5, both on
   neither Program nor Preview, and empty overlays. `--drive-catalog` refuses
-  Blank inputs.
+  Blank inputs. `--drive-output-sources` needs every listed output on
+  `Output` and an input it can name, as its section above describes: one
+  that is neither a virtual input nor on Program or Preview. While it runs,
+  Outputs 2 to 4, External 2 and both fullscreen
+  outputs show other sources than the one they are set to.
   `--drive-output-edges` requires Colour inputs only, different inputs on
   Program and Preview, empty overlays and Fade to Black off.
   `--drive-fixture-config` requires the preset and inputs its configuration
