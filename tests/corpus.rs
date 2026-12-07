@@ -33,11 +33,11 @@ use quick_xml::{Reader, XmlVersion};
 const CORPUS: &str = "tests/corpus/29.0.0.47";
 
 /// Number of captured documents rooted at `<vmix>`.
-const DOCUMENTS: usize = 932;
+const DOCUMENTS: usize = 934;
 
 /// Number of documents in the capture transcripts that pair with a tally
 /// vMix sent (see [`tally_pairs`]).
-const TALLY_PAIRS: usize = 698;
+const TALLY_PAIRS: usize = 728;
 
 /// Paths the public model exposes, with the item that exposes each.
 const MODELLED: &[(&str, &str)] = &[

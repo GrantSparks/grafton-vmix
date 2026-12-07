@@ -373,6 +373,183 @@ async fn assert_events_directory(directory: &std::path::Path) {
     );
 }
 
+#[tokio::test]
+async fn captured_fenced_queries_match() {
+    assert_fenced_directory(&corpus_root().join("fenced-queries-20261207")).await;
+}
+
+/// Replay each scenario of a `--drive-fenced-queries` capture on a
+/// simulator started from its baseline, subscribed as the capture was. Each
+/// exchange's commands are written at once, and the lines read through the
+/// fence's reply, the racing cut's reply, the lines that followed the fence
+/// and the document after the last exchange must be the captured ones.
+///
+/// vMix sent a cut's first push 7.2 to 27.1 ms after acknowledging the cut,
+/// and the simulator applies a `CutDirect` 20 ms after acknowledging it.
+/// Only the order of the pushes is compared: the clock is advanced to the
+/// capture's next command before they are read.
+async fn assert_fenced_directory(directory: &std::path::Path) {
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(directory.join("manifest.json")).expect("fenced manifest"),
+    )
+    .expect("fenced JSON");
+    assert_eq!(manifest["mode"], "driveFencedQueries");
+    assert_eq!(manifest["fence"], "VERSION");
+    assert_eq!(manifest["completed"], true);
+    assert_eq!(manifest["restored"], true);
+    let transcript = captured_transcript(directory);
+    let baseline =
+        std::fs::read_to_string(directory.join("baseline.xml")).expect("fenced baseline");
+    let row = |value: &serde_json::Value| value.as_u64().expect("transcript row") as usize;
+    let at = |index: usize| transcript[index]["elapsedNs"].as_u64().expect("row time");
+    let lines = |value: &serde_json::Value| -> Vec<String> {
+        value
+            .as_array()
+            .expect("captured lines")
+            .iter()
+            .map(|line| format!("{}\r\n", line["line"].as_str().expect("captured line")))
+            .collect()
+    };
+    let subscribed_tally = transcript
+        .iter()
+        .find(|row| row["connection"] == 1 && row["kind"] == "event")
+        .map(|row| String::from_utf8(captured_bytes(row)).expect("tally UTF-8"))
+        .expect("the subscription's tally");
+    let mut mismatches = Vec::new();
+    for scenario in manifest["scenarios"].as_array().expect("fenced scenarios") {
+        let name = scenario["name"].as_str().expect("scenario name");
+        // Every case started quiet, from the restored baseline.
+        assert_eq!(scenario["beforeCase"], serde_json::json!([]), "{name}");
+        assert_eq!(scenario["restored"], true, "{name}");
+        let simulator = SimServer::builder()
+            .xml(&baseline)
+            .clock(ClockMode::Manual)
+            .start()
+            .await
+            .expect("fenced simulator");
+        let mut stream = connect(simulator.local_addr())
+            .await
+            .expect("fenced stream");
+        assert_eq!(
+            command(&mut stream, "SUBSCRIBE TALLY")
+                .await
+                .expect("subscribe tally"),
+            b"SUBSCRIBE OK TALLY Subscribed\r\n"
+        );
+        let tally = line(&mut stream).await;
+        if tally != subscribed_tally {
+            mismatches.push(format!("{name}: subscribed tally {tally:?}"));
+        }
+        assert_eq!(
+            command(&mut stream, "SUBSCRIBE ACTS")
+                .await
+                .expect("subscribe acts"),
+            b"SUBSCRIBE OK ACTS Subscribed\r\n"
+        );
+        let mut racer = if scenario["race"] == "secondConnection" {
+            Some(
+                connect(simulator.local_addr())
+                    .await
+                    .expect("racing stream"),
+            )
+        } else {
+            None
+        };
+        let exchanges = scenario["exchanges"].as_array().expect("exchanges");
+        for (index, exchange) in exchanges.iter().enumerate() {
+            let label = format!("{name} exchange {index}");
+            let race = exchange["race"].as_object();
+            if let Some(race) = race {
+                // The cut is acknowledged before the query is written.
+                let cut = format!("{}\r\n", race["command"].as_str().expect("racing cut"));
+                let racer = racer.as_mut().expect("a racing connection");
+                send_and_await_reply(&simulator, racer, cut.as_bytes()).await;
+            }
+            let commands: String = exchange["commands"]
+                .as_array()
+                .expect("commands")
+                .iter()
+                .map(|command| format!("{}\r\n", command.as_str().expect("command")))
+                .collect();
+            stream
+                .get_mut()
+                .write_all(commands.as_bytes())
+                .await
+                .expect("one write");
+            let mut fenced = Vec::new();
+            loop {
+                let read = line(&mut stream).await;
+                let fence = read.starts_with("VERSION OK ");
+                fenced.push(read);
+                if fence {
+                    break;
+                }
+            }
+            let expected = lines(&exchange["lines"]);
+            if fenced != expected {
+                mismatches.push(format!(
+                    "{label}: lines through the fence\nactual {fenced:?}\nexpected {expected:?}"
+                ));
+            }
+            if let Some(race) = race {
+                let reply = line(racer.as_mut().expect("a racing connection")).await;
+                let expected = format!("{}\r\n", race["reply"].as_str().expect("racing reply"));
+                if reply != expected {
+                    mismatches.push(format!("{label}: racing reply {reply:?}"));
+                }
+            }
+            let next = transcript[row(&exchange["transcriptEnd"])..]
+                .iter()
+                .find(|row| row["direction"] == "sent")
+                .and_then(|row| row["elapsedNs"].as_u64())
+                .expect("a later command");
+            let start = at(row(&exchange["transcriptStart"]));
+            simulator.advance(Duration::from_nanos(next - start)).await;
+            let expected = lines(&exchange["afterFence"]);
+            let mut after = Vec::new();
+            for _ in &expected {
+                after.push(line(&mut stream).await);
+            }
+            if after != expected {
+                mismatches.push(format!(
+                    "{label}: lines after the fence\nactual {after:?}\nexpected {expected:?}"
+                ));
+            }
+        }
+        // The next document, with no line before it, is the one vMix sent.
+        let last = exchanges.last().expect("an exchange");
+        let captured = transcript[row(&last["transcriptEnd"])..]
+            .iter()
+            .find(|row| row["connection"] == 1 && row["kind"] == "xmlBody")
+            .map(|row| String::from_utf8(captured_bytes(row)).expect("XML UTF-8"))
+            .expect("a document after the case");
+        stream
+            .get_mut()
+            .write_all(b"XML\r\n")
+            .await
+            .expect("closing XML");
+        let mut stray = Vec::new();
+        let actual = receive_reply(&mut stream, "XML ", &mut stray)
+            .await
+            .expect("closing document");
+        if !stray.is_empty() {
+            mismatches.push(format!("{name}: lines before the document {stray:?}"));
+        }
+        if normalise_meters(xml_body(&actual)) != normalise_meters(&captured) {
+            mismatches.push(format!("{name}: closing XML differs"));
+        }
+        let uncharacterised = simulator.uncharacterised().await;
+        if !uncharacterised.is_empty() {
+            mismatches.push(format!("{name}: uncharacterised {uncharacterised:?}"));
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "fenced query conformance failures\n{}",
+        mismatches.join("\n")
+    );
+}
+
 fn input_key_for_title(xml: &str, title: &str) -> Option<String> {
     for input in xml.split("<input ").skip(1) {
         let header = input.split('>').next()?;

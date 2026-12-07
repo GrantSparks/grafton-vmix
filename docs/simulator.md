@@ -46,6 +46,7 @@ name and keep the old one.
 | `volume-fades-20261206` | `--drive-volume-fades` | 12 `SetVolumeFade`s of Input 1 with ACTS subscribed and `TALLY` polled every 5 ms: from 100 to 50 over 50 ms to 2000 ms, from 50 to 100, to 0, and to the current level |
 | `contracts-switching-20261206` | `--drive-contracts-config`, switching | Five named transitions to a percent-escaped GUID with omitted `Duration`, and `Cut Input=24` with Input 23 on Preview. Each scenario starts on Program 22 and restores both buses. |
 | `contracts-ptz-20261206` | `--drive-contracts-config`, PTZ | Recall of Virtual Input 16 by percent-escaped GUID, independent pan/tilt/zoom readings and a verified return to the original pose. Captured before `--ptz-helper` existed: its configuration's `ptz` object and its `ptzProtocolVersion` describe the camera service that took the readings. |
+| `fenced-queries-20261207` | `--drive-fenced-queries` | Subscribed: `TALLY` and `ACTS Input` each written with a `VERSION` fence, unraced, behind a `CutDirect` in the same write and just after a `CutDirect` on a second connection, and a refused `ACTS Overlay1`. Each query's reply preceded the fence's, and every cut's pushes followed it |
 
 `readonly-20261123/state-01.xml` is the simulator's `BASELINE_XML`. The
 title fixture is the synthetic GT title
@@ -237,6 +238,14 @@ In `fade-without-duration` from `gaps-20261206`, vMix sent two TALLY pushes
 after replying to the next XML query. Both showed Input 3 fading in. The replay
 selects that Fade behavior, holds the two pushes until the recorded point,
 and compares both payloads exactly.
+
+`fenced-queries-20261207` is replayed case by case, each on a simulator
+started from the baseline and subscribed as the capture was, with each
+exchange's commands written at once. The lines read through each fence's
+reply, the racing cut's reply and the document after the case are compared
+exactly, and the pushes read after the fence in order. vMix sent a cut's
+first push 7.2 to 27.1 ms after acknowledging the cut, so the replay
+advances the clock to the capture's next command before reading them.
 
 `volume-fades-20261206` is not replayed exactly, because vMix's publish
 timer jitters: its fades, and the simulator's runs of the same fades, are
