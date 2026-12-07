@@ -33,7 +33,7 @@ const GT_STINGER_OVERLAY: u32 = 9;
 /// The fewest inputs vMix lists: removing an input from a project with two
 /// adds a Blank placeholder, as `capture-gap.json` in
 /// `disposable-catalog-20261123` records.
-const MINIMUM_INPUTS: u32 = 2;
+pub(super) const MINIMUM_INPUTS: u32 = 2;
 
 /// TALLY pushes before the ACTS events of `OverlayInputAllOff`: sixteen in
 /// `events-20261123`, as many as there are overlay channels.

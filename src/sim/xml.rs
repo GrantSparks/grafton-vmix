@@ -315,6 +315,44 @@ impl<'a> Scan<'a> {
             .map_or("", |content| &self.text[content])
     }
 
+    /// The text of `element` and its descendants without their tags or
+    /// comments, entities not decoded.
+    fn string_value(&self, element: usize) -> String {
+        let Some(content) = self.elements[element].content.clone() else {
+            return String::new();
+        };
+        let end = self.elements[element].whole.end;
+        let mut tags: Vec<Range<usize>> = Vec::new();
+        for descendant in &self.elements[element + 1..] {
+            if descendant.whole.start >= end {
+                break;
+            }
+            match &descendant.content {
+                Some(inside) => {
+                    tags.push(descendant.whole.start..inside.start);
+                    tags.push(inside.end..descendant.whole.end);
+                }
+                None => tags.push(descendant.whole.clone()),
+            }
+        }
+        tags.sort_by_key(|tag| tag.start);
+        let mut value = String::new();
+        let mut at = content.start;
+        for tag in tags {
+            value.push_str(&self.text[at..tag.start]);
+            at = tag.end;
+        }
+        value.push_str(&self.text[at..content.end]);
+        // The scanner walked every comment to its end.
+        while let Some(start) = value.find("<!--") {
+            let stop = value[start..]
+                .find("-->")
+                .map_or(value.len(), |offset| start + offset + "-->".len());
+            value.replace_range(start..stop, "");
+        }
+        value
+    }
+
     /// The end of `element`'s start tag before the whitespace and the `>`
     /// or `/>` that close it.
     fn opening_end(&self, element: usize) -> usize {
@@ -487,6 +525,24 @@ fn bus(xml: &str, name: &str) -> Option<u32> {
     element(xml, name)?.parse().ok()
 }
 
+/// The first bus or overlay of the document that names an input it does not
+/// list, described for an error message: Program, Preview, then the overlay
+/// channels in order. A bus or overlay that is missing, empty or not a
+/// number names none.
+pub(super) fn unlisted_reference(xml: &str) -> Option<String> {
+    let listed = |number: u32| input(xml, number).is_some();
+    if let Some(number) = program(xml).filter(|&number| !listed(number)) {
+        return Some(format!("<active> names input {number}"));
+    }
+    if let Some(number) = preview(xml).filter(|&number| !listed(number)) {
+        return Some(format!("<preview> names input {number}"));
+    }
+    (1..=OVERLAY_CHANNELS).find_map(|channel| {
+        let number = overlay(xml, channel).filter(|&number| !listed(number))?;
+        Some(format!("overlay {channel} names input {number}"))
+    })
+}
+
 /// Whether the root has both elements a take writes, `<active>` for
 /// Program and `<preview>` for Preview.
 pub(super) fn has_buses(xml: &str) -> bool {
@@ -534,20 +590,43 @@ pub(super) fn put_preset(xml: &mut String, path: &str) -> bool {
     })
 }
 
-/// The text an `XMLTEXT` query for `path` reads, as written in the
-/// document, entities not decoded: an input attribute, as
+/// What an `XMLTEXT` query reads from the document.
+pub(super) struct XmlText {
+    /// The text, as written in the document, entities not decoded.
+    pub(super) text: String,
+    /// Whether the element it was read from has child elements, so that the
+    /// text is that of its descendants without their markup.
+    pub(super) nested: bool,
+}
+
+/// The text an `XMLTEXT` query for `path` reads: an input attribute, as
 /// `vmix/inputs/input[1]/@title` names the title of the first input listed,
 /// or the text of an element of the root, as `vmix/version`.
-pub(super) fn xmltext(xml: &str, path: &str) -> Option<String> {
+///
+/// No capture reads an element that has child elements. Its text is that of
+/// its descendants without their markup, comments left out: the XPath
+/// string-value. That vMix answers so is an inference, not a capture. A
+/// text-only element is read as written.
+pub(super) fn xmltext(xml: &str, path: &str) -> Option<XmlText> {
     let scan = scan(xml)?;
     let path = path.strip_prefix("vmix/")?;
     if let Some(selector) = path.strip_prefix("inputs/input[") {
         let (position, attribute) = selector.split_once("]/@")?;
         let position = position.parse::<usize>().ok()?.checked_sub(1)?;
         let input = scan.inputs().nth(position)?;
-        return raw_attr(scan.attributes(input), attribute).map(str::to_owned);
+        return raw_attr(scan.attributes(input), attribute).map(|text| XmlText {
+            text: text.to_owned(),
+            nested: false,
+        });
     }
-    Some(scan.content(scan.find(&[path])?).to_owned())
+    let element = scan.find(&[path])?;
+    let nested = scan.children(element).next().is_some();
+    let text = if nested {
+        scan.string_value(element)
+    } else {
+        scan.content(element).to_owned()
+    };
+    Some(XmlText { text, nested })
 }
 
 // Inputs.
@@ -829,6 +908,11 @@ pub(super) fn put_overlay(xml: &mut String, channel: u32, input: Option<u32>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The text of [`super::xmltext`] alone.
+    fn xmltext(xml: &str, path: &str) -> Option<String> {
+        super::xmltext(xml, path).map(|read| read.text)
+    }
 
     const XML: &str = "<vmix><inputs>\
         <input key=\"a\" number=\"1\" type=\"Colour\" title=\"A\" shortTitle=\"A\" volume=\"100\">A</input>\

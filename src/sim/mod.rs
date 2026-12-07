@@ -98,7 +98,7 @@
 //! | `UNSUBSCRIBE TALLY`, `UNSUBSCRIBE ACTS` | `UNSUBSCRIBE OK TALLY Unsubscribed`, `UNSUBSCRIBE OK ACTS Unsubscribed` | `disposable-readonly-20261123` |
 //! | `FUNCTION <name> <query>` | `FUNCTION OK Completed`, or `FUNCTION ER <message>`: see [Functions](#functions) | |
 //! | `QUIT` | `QUIT OK Bye`, then the connection closes | `edges-20261123` |
-//! | anything else | `<first word> ER Unknown Command` | `edges-20261123` |
+//! | a first word that is no keyword above | `<first word> ER Unknown Command` | `edges-20261123` |
 //!
 //! Queries report the switcher as clients observe it: see
 //! [`ObservationDelay`].
@@ -197,6 +197,11 @@
 //!   document lists or with a `Value` other than a bus letter;
 //! - `PTZMoveToVirtualInputPosition` of an input that is not virtual;
 //! - a function whose `Input` names no input, other than `PreviewInput`;
+//! - an operator's preview, cut, transition, removal, overlay, volume change
+//!   or mute of an input the document does not list, or of an overlay channel
+//!   it does not list: it changes nothing, and no bus or overlay ever names an
+//!   unlisted input. [`SimBuilder::start`] and [`SimServer::replace_document`]
+//!   refuse such a document too;
 //! - `OverlayInput` requests on a channel the document lacks, with a suffix
 //!   other than `In`, `Out` or `Off`, on an empty channel (`Out`, `Off`), on
 //!   a busy channel (`In`), or toggling a channel showing another input;
@@ -226,6 +231,24 @@
 //!   captured ones;
 //! - an `XMLTEXT` value containing an XML entity, which no capture read: it
 //!   is decoded as XML defines;
+//! - an `XMLTEXT` of an element with child elements, which no capture read:
+//!   the reply is the element's text content without markup, which is an
+//!   inference of what vMix answers, never markup;
+//! - an `XMLTEXT` of a path other than `vmix/<element>` or
+//!   `vmix/inputs/input[<n>]/@<attribute>`, with `n` a plain decimal number
+//!   (digits only, no sign, no leading zero), or with no path: it is
+//!   answered as before, with the value of the first element of that name
+//!   under the root or `XMLTEXT ER XML Entry Not Found`;
+//! - an `ACTS` of an activator other than `Input`, `InputPreview` or
+//!   `Overlay<n>` with `n` a plain decimal number, or with no name: it is
+//!   answered as before;
+//! - `SUBSCRIBE` or `UNSUBSCRIBE` of a topic other than `TALLY` or `ACTS`,
+//!   or of none;
+//! - `XML`, `TALLY`, `VERSION` or `QUIT` followed by anything, a trailing
+//!   space included;
+//! - an empty line, or a line that starts with whitespace; these and the
+//!   forms above, but for the `XMLTEXT` of an element with child elements,
+//!   keep their replies and change nothing;
 //! - functions that edit an element or attribute the document lacks, which
 //!   every captured document had: `PreviewInput` without `<preview>`,
 //!   `CutDirect` without `<active>`, the named transitions, the transition

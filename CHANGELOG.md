@@ -25,10 +25,12 @@ All notable changes to this crate are documented here. The format follows
 
 ### Fixed
 
+- Simulator: no bus or overlay names an input the document does not list. `SimBuilder::xml`, `SimServer::replace_document` and `--xml` refuse such a document, an `OperatorAction` naming an unlisted input or overlay channel is recorded as uncharacterised and changes nothing, and `Document` lists two Blank placeholders when it has fewer than two inputs so its default buses resolve.
 - Continuous vMix pushes can no longer keep queued commands or gate preparation from making progress.
 - `State::parse_unique` rejects child elements inside text-only state fields so adjacent text cannot be joined into a different switcher value.
 - `State::parse_unique` rejects duplicate input numbers and keys, overlay, transition and mix numbers, and output type and number pairs. Input titles may repeat.
 - The simulator reads each command line once and matches its first word exactly. `FUNCTIONX` and `FUNCTIONPreviewInput` are unknown commands, a FUNCTION whose name does not follow the keyword after a single space performs nothing and is uncharacterised, a repeated `XMLTEXT` or `ACTS` keyword is no longer skipped, and every line that adds an input in real time waits for the `AddInput` delay.
+- The simulator records every `ACTS`, `XMLTEXT` and command form no capture shows (such as an unmodelled `ACTS` name, an `XMLTEXT` path other than `vmix/<element>` or an input attribute, or `TALLY` with arguments) as uncharacterised, as it does a FUNCTION, and `XMLTEXT` of an element with child elements answers with its text content instead of its markup.
 - A queued read whose caller has stopped waiting is no longer written to vMix, so abandoned `xml` calls and timed-out `wait_for_state` reads no longer run ahead of live commands. An `unsubscribe` is still always written.
 - `grafton-vmix-sim` rejects a value on a flag that takes none, so `--quiet=false` no longer turns quiet on and `--help=no` no longer prints the help.
 - The simulator no longer acknowledges a function whose document edit cannot apply: a change whose element or attribute the document lacks changes nothing and is listed by `uncharacterised()`. One markup scanner now finds every element and attribute it reads or edits, so a title such as `Mic volume=`, a `>` inside a value, a comment or a nested `<mix>` no longer misdirects an edit, and a document whose markup it cannot read to its end is refused with `InvalidData`.
