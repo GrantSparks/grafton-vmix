@@ -4,6 +4,7 @@ use std::future::{Future, poll_fn};
 use std::io;
 use std::net::SocketAddr;
 use std::ops::ControlFlow;
+use std::pin::pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -24,6 +25,9 @@ use crate::gate::{Delivery, SendGate, Unsent};
 /// Most memory reserved before a length-prefixed body arrives. A longer body
 /// grows as it is read, so a bad length cannot force a huge allocation.
 const BODY_RESERVATION: usize = 1 << 20;
+
+/// Give waiting work priority after this many consecutive idle lines.
+const IDLE_READ_BURST: u8 = 16;
 
 /// The socket of one connection, with the part of a line read so far.
 pub(super) struct Socket {
@@ -374,12 +378,48 @@ async fn within<T>(
     }
 }
 
+enum IdleAction<T> {
+    Read(Result<Option<String>, ConnectionError>),
+    Work(T),
+}
+
+/// Observe shutdown first. Prefer an available socket line until the idle
+/// read burst is exhausted, then poll work before reading another line.
+async fn next_idle<T>(
+    stop: &mut oneshot::Receiver<DisconnectReason>,
+    socket: &mut Socket,
+    work: impl Future<Output = T>,
+    idle_reads: u8,
+) -> Result<IdleAction<T>, DisconnectReason> {
+    let mut work = pin!(work);
+    let mut read = pin!(socket.read_line());
+    let work_first = idle_reads >= IDLE_READ_BURST;
+    tokio::select! {
+        biased;
+        reason = stop => Err(stopped(reason)),
+        action = poll_fn(|cx| {
+            if work_first && let Poll::Ready(item) = work.as_mut().poll(cx) {
+                return Poll::Ready(IdleAction::Work(item));
+            }
+            if let Poll::Ready(line) = read.as_mut().poll(cx) {
+                return Poll::Ready(IdleAction::Read(line));
+            }
+            if work_first {
+                Poll::Pending
+            } else {
+                work.as_mut().poll(cx).map(IdleAction::Work)
+            }
+        }) => Ok(action),
+    }
+}
+
 /// The task that owns one connection's socket.
 pub(super) struct Task {
     shared: Arc<Shared>,
     id: ConnectionId,
     socket: Socket,
     jobs: mpsc::UnboundedReceiver<Job>,
+    idle_reads: u8,
     /// Resolves, with the reason, when the client ends the connection.
     stop: oneshot::Receiver<DisconnectReason>,
     /// Dropped last, when the task has finished with the socket.
@@ -400,6 +440,7 @@ impl Task {
             id,
             socket,
             jobs,
+            idle_reads: 0,
             stop,
             _done: done,
         }
@@ -408,23 +449,26 @@ impl Task {
     /// Serve the connection until it ends, then answer every queued job.
     pub(super) async fn run(mut self) {
         loop {
-            tokio::select! {
-                biased;
-                _ = &mut self.stop => break,
-                // Reading comes before taking a job, so a close or a push
-                // that has already arrived is handled before a command is
-                // written.
-                read = self.socket.read_line() => {
+            match next_idle(
+                &mut self.stop,
+                &mut self.socket,
+                self.jobs.recv(),
+                self.idle_reads,
+            )
+            .await
+            {
+                Err(_) | Ok(IdleAction::Work(None)) => break,
+                Ok(IdleAction::Read(read)) => {
                     if let Err(reason) = self.idle(read) {
                         self.shared.end(self.id, reason);
                         break;
                     }
                 }
-                job = self.jobs.recv() => {
-                    let Some(job) = job else { break };
+                Ok(IdleAction::Work(Some(job))) => {
                     if self.execute(job).await.is_break() {
                         break;
                     }
+                    self.idle_reads = 0;
                 }
             }
         }
@@ -444,6 +488,7 @@ impl Task {
             Ok(None) => return Err(DisconnectReason::Closed),
             Err(error) => return Err(DisconnectReason::failed(error)),
         };
+        self.idle_reads = self.idle_reads.saturating_add(1);
         if self.socket.is_late_greeting(&line, false) {
             return Ok(());
         }
@@ -465,11 +510,10 @@ impl Task {
     async fn prepare(&mut self, admission: &mut dyn Admission) -> Result<bool, DisconnectReason> {
         let connection = self.id;
         loop {
-            tokio::select! {
-                biased;
-                reason = &mut self.stop => return Err(stopped(reason)),
-                read = self.socket.read_line() => self.idle(read)?,
-                ready = poll_fn(|cx| admission.poll_prepare(connection, cx)) => return Ok(ready),
+            let work = poll_fn(|cx| admission.poll_prepare(connection, cx));
+            match next_idle(&mut self.stop, &mut self.socket, work, self.idle_reads).await? {
+                IdleAction::Read(read) => self.idle(read)?,
+                IdleAction::Work(ready) => return Ok(ready),
             }
         }
     }

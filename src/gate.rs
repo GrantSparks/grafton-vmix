@@ -53,6 +53,7 @@ pub trait SendGate: Send + 'static {
     /// Prepare at the front of `connection`'s command queue. The default is
     /// immediately ready. A pending preparation keeps its place while the
     /// I/O task continues to process pushes and detect connection loss.
+    /// The task checks readiness even during a continuous stream of pushes.
     ///
     /// Return [Poll::Pending] only after arranging a wakeup through `cx`.
     /// Supply a preparation deadline if one is needed. The command timeout
