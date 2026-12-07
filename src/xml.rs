@@ -69,19 +69,39 @@ fn check_root(document: &str, expected: &'static str) -> Result<(), DocumentErro
     }
 }
 
-/// The first occurrence of an element the model reads once; later
-/// occurrences are dropped.
+/// The first occurrence of an element and whether another was present.
 ///
 /// quick-xml hands every occurrence of a repeated element to a sequence
 /// field, wherever they sit among their siblings, so a duplicate never
 /// reaches serde's duplicate-field check.
-pub(crate) fn first<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+#[derive(Default)]
+pub(crate) struct First<T> {
+    pub(crate) value: T,
+    pub(crate) repeated: bool,
+}
+
+impl<'de, T> Deserialize<'de> for First<T>
 where
-    D: Deserializer<'de>,
     T: Deserialize<'de> + Default,
 {
-    let values = Vec::<T>::deserialize(deserializer)?;
-    Ok(values.into_iter().next().unwrap_or_default())
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut values = Vec::<T>::deserialize(deserializer)?.into_iter();
+        Ok(Self {
+            value: values.next().unwrap_or_default(),
+            repeated: values.next().is_some(),
+        })
+    }
+}
+
+impl First<Option<String>> {
+    /// The first element's direct text, with repeat information.
+    pub(crate) fn text<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut values = Vec::<Element>::deserialize(deserializer)?.into_iter();
+        Ok(Self {
+            value: values.next().map(|element| element.text),
+            repeated: values.next().is_some(),
+        })
+    }
 }
 
 /// The direct text of the first occurrence of an element that holds one
@@ -89,8 +109,7 @@ where
 pub(crate) fn first_text<'de, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<String>, D::Error> {
-    let values = Vec::<Element>::deserialize(deserializer)?;
-    Ok(values.into_iter().next().map(|element| element.text))
+    First::text(deserializer).map(|first| first.value)
 }
 
 /// An element's direct text: its own text runs joined, with any child

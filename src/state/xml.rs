@@ -5,8 +5,8 @@
 //! read with the shared readers in [`crate::xml`]. Elements and attributes
 //! the model does not know are skipped.
 //!
-//! Elements the model reads once are collected as sequences and the first
-//! occurrence kept, so a repeated element never fails the document. An
+//! Elements the model reads once are collected as sequences. The reader keeps
+//! the first occurrence and records whether another was present. An
 //! element that holds a value is read for its direct text, so markup inside
 //! it never fails the document either.
 //!
@@ -19,48 +19,83 @@ use serde::de::{IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 
 use crate::function::AudioBus;
-use crate::xml::{direct_text, first, first_text};
+use crate::xml::{First, direct_text};
 
 #[derive(Deserialize)]
 pub(super) struct RawState {
-    #[serde(default, deserialize_with = "first_text")]
-    pub(super) version: Option<String>,
-    #[serde(default, deserialize_with = "first_text")]
-    pub(super) edition: Option<String>,
-    #[serde(default, deserialize_with = "first_text")]
-    pub(super) preset: Option<String>,
-    #[serde(default, deserialize_with = "first_text")]
-    pub(super) active: Option<String>,
-    #[serde(default, deserialize_with = "first_text")]
-    pub(super) preview: Option<String>,
-    #[serde(rename = "fadeToBlack", default, deserialize_with = "first_text")]
-    pub(super) fade_to_black: Option<String>,
-    #[serde(default, deserialize_with = "first_text")]
-    pub(super) recording: Option<String>,
-    #[serde(default, deserialize_with = "first_text")]
-    pub(super) streaming: Option<String>,
-    #[serde(default, deserialize_with = "first_text")]
-    pub(super) external: Option<String>,
-    #[serde(rename = "playList", default, deserialize_with = "first_text")]
-    pub(super) playlist: Option<String>,
-    #[serde(rename = "multiCorder", default, deserialize_with = "first_text")]
-    pub(super) multi_corder: Option<String>,
-    #[serde(default, deserialize_with = "first_text")]
-    pub(super) fullscreen: Option<String>,
-    #[serde(default, deserialize_with = "first")]
-    pub(super) inputs: RawInputs,
-    #[serde(default, deserialize_with = "first")]
-    pub(super) overlays: RawOverlays,
-    #[serde(default, deserialize_with = "first")]
-    pub(super) transitions: RawTransitions,
-    #[serde(default, deserialize_with = "first")]
-    pub(super) outputs: RawOutputs,
-    #[serde(default, deserialize_with = "first")]
-    pub(super) audio: RawAudio,
-    #[serde(default, deserialize_with = "first")]
-    pub(super) dynamic: RawDynamic,
+    #[serde(default, deserialize_with = "First::text")]
+    pub(super) version: First<Option<String>>,
+    #[serde(default, deserialize_with = "First::text")]
+    pub(super) edition: First<Option<String>>,
+    #[serde(default, deserialize_with = "First::text")]
+    pub(super) preset: First<Option<String>>,
+    #[serde(default, deserialize_with = "First::text")]
+    pub(super) active: First<Option<String>>,
+    #[serde(default, deserialize_with = "First::text")]
+    pub(super) preview: First<Option<String>>,
+    #[serde(rename = "fadeToBlack", default, deserialize_with = "First::text")]
+    pub(super) fade_to_black: First<Option<String>>,
+    #[serde(default, deserialize_with = "First::text")]
+    pub(super) recording: First<Option<String>>,
+    #[serde(default, deserialize_with = "First::text")]
+    pub(super) streaming: First<Option<String>>,
+    #[serde(default, deserialize_with = "First::text")]
+    pub(super) external: First<Option<String>>,
+    #[serde(rename = "playList", default, deserialize_with = "First::text")]
+    pub(super) playlist: First<Option<String>>,
+    #[serde(rename = "playlist", default, deserialize_with = "First::text")]
+    pub(super) playlist_alternate: First<Option<String>>,
+    #[serde(rename = "multiCorder", default, deserialize_with = "First::text")]
+    pub(super) multi_corder: First<Option<String>>,
+    #[serde(default, deserialize_with = "First::text")]
+    pub(super) fullscreen: First<Option<String>>,
+    #[serde(default)]
+    pub(super) inputs: First<RawInputs>,
+    #[serde(default)]
+    pub(super) overlays: First<RawOverlays>,
+    #[serde(default)]
+    pub(super) transitions: First<RawTransitions>,
+    #[serde(default)]
+    pub(super) outputs: First<RawOutputs>,
+    #[serde(default)]
+    pub(super) audio: First<RawAudio>,
+    #[serde(default)]
+    pub(super) dynamic: First<RawDynamic>,
     #[serde(default)]
     pub(super) mix: Vec<RawMix>,
+}
+
+impl RawState {
+    pub(super) fn duplicate_element(&self) -> Option<&str> {
+        let repeated_playlist = self.playlist.repeated
+            || self.playlist_alternate.repeated
+            || (self.playlist.value.is_some() && self.playlist_alternate.value.is_some());
+        [
+            ("version", self.version.repeated),
+            ("edition", self.edition.repeated),
+            ("preset", self.preset.repeated),
+            ("active", self.active.repeated),
+            ("preview", self.preview.repeated),
+            ("fadeToBlack", self.fade_to_black.repeated),
+            ("recording", self.recording.repeated),
+            ("streaming", self.streaming.repeated),
+            ("external", self.external.repeated),
+            ("playList", repeated_playlist),
+            ("multiCorder", self.multi_corder.repeated),
+            ("fullscreen", self.fullscreen.repeated),
+            ("inputs", self.inputs.repeated),
+            ("overlays", self.overlays.repeated),
+            ("transitions", self.transitions.repeated),
+            ("outputs", self.outputs.repeated),
+            ("audio", self.audio.repeated),
+            ("dynamic", self.dynamic.repeated),
+        ]
+        .into_iter()
+        .find_map(|(field, repeated)| repeated.then_some(field))
+        .or(self.audio.value.repeated.as_deref())
+        .or_else(|| self.dynamic.value.duplicate_element())
+        .or_else(|| self.mix.iter().find_map(RawMix::duplicate_element))
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -218,6 +253,7 @@ pub(super) struct RawOutput {
 pub(super) struct RawAudio {
     pub(super) master: Option<RawAudioBus>,
     pub(super) buses: Vec<(AudioBus, RawAudioBus)>,
+    repeated: Option<String>,
 }
 
 /// The attributes of `<master>` and of `<busA>` to `<busG>`; each element
@@ -260,10 +296,19 @@ impl<'de> Visitor<'de> for AudioVisitor {
         while let Some(name) = map.next_key::<String>()? {
             if name == "master" {
                 let master = map.next_value::<RawAudioBus>()?;
+                if audio.master.is_some() {
+                    audio
+                        .repeated
+                        .get_or_insert_with(|| "audio/master".to_owned());
+                }
                 audio.master.get_or_insert(master);
             } else if let Some(bus) = bus_element(&name) {
                 let raw = map.next_value::<RawAudioBus>()?;
-                if !audio.buses.iter().any(|(seen, _)| *seen == bus) {
+                if audio.buses.iter().any(|(seen, _)| *seen == bus) {
+                    audio
+                        .repeated
+                        .get_or_insert_with(|| format!("audio/{name}"));
+                } else {
                     audio.buses.push((bus, raw));
                 }
             } else {
@@ -284,30 +329,57 @@ fn bus_element(name: &str) -> Option<AudioBus> {
 
 #[derive(Default, Deserialize)]
 pub(super) struct RawDynamic {
-    #[serde(default, deserialize_with = "first_text")]
-    pub(super) input1: Option<String>,
-    #[serde(default, deserialize_with = "first_text")]
-    pub(super) input2: Option<String>,
-    #[serde(default, deserialize_with = "first_text")]
-    pub(super) input3: Option<String>,
-    #[serde(default, deserialize_with = "first_text")]
-    pub(super) input4: Option<String>,
-    #[serde(default, deserialize_with = "first_text")]
-    pub(super) value1: Option<String>,
-    #[serde(default, deserialize_with = "first_text")]
-    pub(super) value2: Option<String>,
-    #[serde(default, deserialize_with = "first_text")]
-    pub(super) value3: Option<String>,
-    #[serde(default, deserialize_with = "first_text")]
-    pub(super) value4: Option<String>,
+    #[serde(default, deserialize_with = "First::text")]
+    pub(super) input1: First<Option<String>>,
+    #[serde(default, deserialize_with = "First::text")]
+    pub(super) input2: First<Option<String>>,
+    #[serde(default, deserialize_with = "First::text")]
+    pub(super) input3: First<Option<String>>,
+    #[serde(default, deserialize_with = "First::text")]
+    pub(super) input4: First<Option<String>>,
+    #[serde(default, deserialize_with = "First::text")]
+    pub(super) value1: First<Option<String>>,
+    #[serde(default, deserialize_with = "First::text")]
+    pub(super) value2: First<Option<String>>,
+    #[serde(default, deserialize_with = "First::text")]
+    pub(super) value3: First<Option<String>>,
+    #[serde(default, deserialize_with = "First::text")]
+    pub(super) value4: First<Option<String>>,
+}
+
+impl RawDynamic {
+    fn duplicate_element(&self) -> Option<&'static str> {
+        [
+            ("dynamic/input1", self.input1.repeated),
+            ("dynamic/input2", self.input2.repeated),
+            ("dynamic/input3", self.input3.repeated),
+            ("dynamic/input4", self.input4.repeated),
+            ("dynamic/value1", self.value1.repeated),
+            ("dynamic/value2", self.value2.repeated),
+            ("dynamic/value3", self.value3.repeated),
+            ("dynamic/value4", self.value4.repeated),
+        ]
+        .into_iter()
+        .find_map(|(field, repeated)| repeated.then_some(field))
+    }
 }
 
 #[derive(Deserialize)]
 pub(super) struct RawMix {
     #[serde(rename = "@number")]
     pub(super) number: Option<String>,
-    #[serde(default, deserialize_with = "first_text")]
-    pub(super) active: Option<String>,
-    #[serde(default, deserialize_with = "first_text")]
-    pub(super) preview: Option<String>,
+    #[serde(default, deserialize_with = "First::text")]
+    pub(super) active: First<Option<String>>,
+    #[serde(default, deserialize_with = "First::text")]
+    pub(super) preview: First<Option<String>>,
+}
+
+impl RawMix {
+    fn duplicate_element(&self) -> Option<&'static str> {
+        if self.active.repeated {
+            Some("mix/active")
+        } else {
+            self.preview.repeated.then_some("mix/preview")
+        }
+    }
 }
