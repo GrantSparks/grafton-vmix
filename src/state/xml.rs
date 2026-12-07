@@ -13,13 +13,13 @@
 //! Attributes use quick-xml's `@name` convention; element content uses
 //! `$value`.
 
-use std::fmt;
+use std::{collections::HashSet, fmt, hash::Hash};
 
 use serde::de::{IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 
 use crate::function::AudioBus;
-use crate::xml::{DirectText, First};
+use crate::xml::{DirectText, First, identifier_text, number};
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum StructureError<'a> {
@@ -27,6 +27,15 @@ pub(super) enum StructureError<'a> {
     Duplicate(&'a str),
     #[error("vMix state element {0} contains a child element")]
     ChildElement(&'a str),
+    #[error("duplicate vMix state {collection} number {number}")]
+    DuplicateNumber {
+        collection: &'static str,
+        number: u32,
+    },
+    #[error("duplicate vMix state input key {0:?}")]
+    DuplicateInputKey(&'a str),
+    #[error("duplicate vMix state output type {output_type:?} number {number}")]
+    DuplicateOutput { output_type: &'a str, number: u32 },
 }
 
 fn first_error<'a, T>(element: &First<T>, path: &'a str) -> Option<StructureError<'a>> {
@@ -141,7 +150,63 @@ impl RawState {
                 .any(|overlay| overlay.input.has_children)
                 .then_some(StructureError::ChildElement("overlays/overlay"))
         })
+        .or_else(|| self.duplicate_collection_key())
     }
+
+    fn duplicate_collection_key(&self) -> Option<StructureError<'_>> {
+        let inputs = &self.inputs.value.input;
+        let overlays = &self.overlays.value.overlay;
+        let transitions = &self.transitions.value.transition;
+        let outputs = &self.outputs.value.output;
+        duplicate_number("input", inputs.iter().map(|input| input.number.as_deref()))
+            .or_else(|| {
+                first_duplicate(
+                    inputs
+                        .iter()
+                        .filter_map(|input| identifier_text(input.key.as_deref())),
+                )
+                .map(StructureError::DuplicateInputKey)
+            })
+            .or_else(|| {
+                duplicate_number(
+                    "overlay",
+                    overlays.iter().map(|overlay| overlay.number.as_deref()),
+                )
+            })
+            .or_else(|| {
+                duplicate_number(
+                    "transition",
+                    transitions
+                        .iter()
+                        .map(|transition| transition.number.as_deref()),
+                )
+            })
+            .or_else(|| duplicate_number("mix", self.mix.iter().map(|mix| mix.number.as_deref())))
+            .or_else(|| {
+                first_duplicate(outputs.iter().filter_map(|output| {
+                    let output_type = identifier_text(output.output_type.as_deref())?;
+                    let number = number(output.number.as_deref())?;
+                    Some((output_type, number))
+                }))
+                .map(|(output_type, number)| StructureError::DuplicateOutput {
+                    output_type,
+                    number,
+                })
+            })
+    }
+}
+
+fn duplicate_number<'a>(
+    collection: &'static str,
+    values: impl Iterator<Item = Option<&'a str>>,
+) -> Option<StructureError<'static>> {
+    first_duplicate(values.filter_map(number::<u32>))
+        .map(|number| StructureError::DuplicateNumber { collection, number })
+}
+
+fn first_duplicate<T: Eq + Hash>(mut keys: impl Iterator<Item = T>) -> Option<T> {
+    let mut seen = HashSet::new();
+    keys.find_map(|key| seen.replace(key))
 }
 
 #[derive(Default, Deserialize)]

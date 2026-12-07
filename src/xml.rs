@@ -160,10 +160,12 @@ enum Piece {
 
 /// An identifier without surrounding whitespace, `None` when blank.
 pub(crate) fn identifier(value: Option<&str>) -> Option<String> {
-    value
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
+    identifier_text(value).map(str::to_owned)
+}
+
+/// The borrowed text of an identifier, without surrounding whitespace.
+pub(crate) fn identifier_text(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|value| !value.is_empty())
 }
 
 /// An integer read through surrounding whitespace, `None` when it does not

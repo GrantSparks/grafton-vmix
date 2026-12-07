@@ -653,6 +653,99 @@ fn unique_state_keeps_collections_and_skips_unknown_elements() {
 }
 
 #[test]
+fn unique_state_rejects_adjacent_and_separated_duplicate_numbers() {
+    for (open, element, close) in [
+        ("<inputs>", "input", "</inputs>"),
+        ("<overlays>", "overlay", "</overlays>"),
+        ("<transitions>", "transition", "</transitions>"),
+        ("", "mix", ""),
+    ] {
+        let first = format!(r#"<{element} number="2"/>"#);
+        let distinct = format!(r#"<{element} number="3"/>"#);
+        let repeated = format!(r#"<{element} number=" 02 "/>"#);
+        let make_document = |entries| format!("<vmix>{open}{entries}{close}</vmix>");
+        let distinct_document = make_document(format!("{first}{distinct}"));
+        assert_eq!(
+            State::parse_unique(&distinct_document),
+            State::parse(&distinct_document)
+        );
+        for between in ["", &distinct] {
+            let document = make_document(format!("{first}{between}{repeated}"));
+            assert!(State::parse(&document).is_ok());
+            assert_eq!(
+                State::parse_unique(&document).unwrap_err().message(),
+                format!("duplicate vMix state {element} number 2")
+            );
+        }
+    }
+}
+
+#[test]
+fn unique_state_rejects_duplicate_input_keys_but_accepts_repeated_titles() {
+    let rows = [
+        r#"<input number="1" key="Cam-1" title="Camera"/>"#,
+        r#"<input number="2" key="cam-1" title="Camera"/>"#,
+    ];
+    let make_document = |entries| format!("<vmix><inputs>{entries}</inputs></vmix>");
+    let document = make_document(rows.concat());
+    let state = State::parse_unique(&document).unwrap();
+    assert_eq!(state, State::parse(&document).unwrap());
+    assert_eq!(selected(&state, InputRef::Title("Camera".into())), Some(1));
+    assert_eq!(selected(&state, InputRef::Key("Cam-1".into())), Some(1));
+    assert_eq!(selected(&state, InputRef::Key("cam-1".into())), Some(2));
+
+    let repeated = r#"<input number="3" key=" Cam-1 " title="Different camera"/>"#;
+    for between in ["", rows[1]] {
+        let document = make_document(format!("{}{between}{repeated}", rows[0]));
+        assert!(State::parse(&document).is_ok());
+        assert_eq!(
+            State::parse_unique(&document).unwrap_err().message(),
+            r#"duplicate vMix state input key "Cam-1""#
+        );
+    }
+}
+
+#[test]
+fn unique_state_checks_output_type_and_number_together() {
+    let first = r#"<output type="fullscreen" number="1"/>"#;
+    let another_type = r#"<output type="output" number="1"/>"#;
+    let another_number = r#"<output type="fullscreen" number="2"/>"#;
+    let repeated = r#"<output type=" fullscreen " number="01"/>"#;
+    let make_document = |entries| format!("<vmix><outputs>{entries}</outputs></vmix>");
+    let document = make_document(format!("{first}{another_type}{another_number}"));
+    let state = State::parse_unique(&document).unwrap();
+    assert_eq!(state, State::parse(&document).unwrap());
+    assert_eq!(state.outputs.len(), 3);
+
+    for between in ["", another_type] {
+        let document = make_document(format!("{first}{between}{repeated}"));
+        assert!(State::parse(&document).is_ok());
+        assert_eq!(
+            State::parse_unique(&document).unwrap_err().message(),
+            r#"duplicate vMix state output type "fullscreen" number 1"#
+        );
+    }
+}
+
+#[test]
+fn unique_state_does_not_compare_missing_or_unreadable_identifiers() {
+    let document = r#"<vmix>
+        <inputs><input/><input number="bad" key=" "/><input number="0"/></inputs>
+        <overlays><overlay/><overlay number="bad"/><overlay number="0"/></overlays>
+        <transitions><transition/><transition number="bad"/><transition number="0"/></transitions>
+        <mix/><mix number="bad"/><mix number="0"/>
+        <outputs>
+            <output type="output"/><output type="output" number="bad"/><output type="output" number="0"/>
+            <output number="1"/><output type=" " number="1"/>
+        </outputs>
+    </vmix>"#;
+    let state = State::parse_unique(document).unwrap();
+    assert_eq!(state, State::parse(document).unwrap());
+    assert_eq!(state.inputs.len(), 3);
+    assert_eq!(state.outputs.len(), 5);
+}
+
+#[test]
 fn markup_where_a_value_belongs_never_fails_the_document() {
     let state = State::parse(
         r#"<vmix><active><b/></active><preview a="x">2<i>9</i></preview><edition><b>Max</b></edition><inputs><input key="k" number="1" type="GT">part<text index="0" name="a">v</text>two</input></inputs></vmix>"#,

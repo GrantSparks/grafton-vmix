@@ -179,8 +179,9 @@ impl State {
     /// read.
     /// The playlist accepts both `<playList>` and `<playlist>` and
     /// prefers `<playList>` when both are present. Use
-    /// [`State::parse_unique`] to reject repeated single-value elements and
-    /// child elements inside scalar text fields.
+    /// [`State::parse_unique`] to reject repeated single-value elements,
+    /// child elements inside scalar text fields, and duplicate collection
+    /// identifiers.
     ///
     /// # Errors
     ///
@@ -190,7 +191,7 @@ impl State {
         Self::parse_document(document, false)
     }
 
-    /// Parse an `XML` state document with unambiguous single-value fields.
+    /// Parse an `XML` state document with unique fields and identifiers.
     ///
     /// Uniqueness applies to modeled children of `<vmix>` with a single
     /// value, the master and each lettered bus in `<audio>`, individual
@@ -202,15 +203,19 @@ impl State {
     /// `<preset>`, dynamic slots, the bus fields of a mix, overlay input
     /// numbers, and input title field values.
     ///
-    /// Collections retain all entries in document order. Missing values,
-    /// unreadable values and extensions inside containers follow
-    /// [`State::parse`].
+    /// Collections retain their document order. Inputs may not repeat a
+    /// number or key, and overlays, transitions and mixes may not repeat a
+    /// number. An output is identified by its type and number together.
+    /// Input titles can repeat. Identifiers use the same normalization as
+    /// [`State::parse`], and missing or unreadable identifiers are skipped
+    /// by the uniqueness check. Missing values, unreadable values and
+    /// extensions inside containers otherwise follow [`State::parse`].
     ///
     /// # Errors
     ///
     /// Fails on the same documents as [`State::parse`] and on documents
-    /// that repeat a modeled single-value element or put child elements
-    /// inside a modeled text-only field.
+    /// that repeat a modeled single-value element or collection identifier,
+    /// or put child elements inside a modeled text-only field.
     pub fn parse_unique(document: &str) -> Result<Self, ParseError> {
         Self::parse_document(document, true)
     }
