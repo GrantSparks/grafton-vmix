@@ -331,6 +331,25 @@ fn find_input_matches_one_namespace_and_takes_the_first_match() {
 }
 
 #[test]
+fn find_input_selects_by_zero_or_minus_one_only_as_a_key_or_a_title() {
+    // No capture sends `Input=0` or `Input=-1`, which vMix documents as
+    // Preview and the active input: here neither selects a bus.
+    let state = State::parse(
+        r#"<vmix><inputs><input key="k1" number="1" title="A"/><input key="k2" number="2" title="B"/></inputs><preview>2</preview><active>1</active></vmix>"#,
+    )
+    .unwrap();
+    assert_eq!(selected(&state, 0), None);
+    assert_eq!(selected(&state, InputRef::Title("-1".into())), None);
+    // Each selects the input it is the key or the title of.
+    let state = State::parse(
+        r#"<vmix><inputs><input key="k1" number="1" title="A"/><input key="-1" number="2" title="0"/></inputs><preview>1</preview><active>1</active></vmix>"#,
+    )
+    .unwrap();
+    assert_eq!(selected(&state, 0), Some(2));
+    assert_eq!(selected(&state, InputRef::Key("-1".into())), Some(2));
+}
+
+#[test]
 fn an_input_converts_to_its_key_or_else_its_number() {
     let state = State::parse(
         r#"<vmix><inputs><input key="k1" number="1" title="A"/><input number="2" title="B"/></inputs></vmix>"#,

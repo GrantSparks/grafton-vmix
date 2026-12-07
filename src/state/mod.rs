@@ -243,8 +243,7 @@ impl State {
     /// vMix resolves the parameter in one namespace, whichever
     /// [`InputRef`] variant rendered it: the first input in document order
     /// whose number, key or title is the token is selected. A key matches
-    /// in either ASCII case and a title only as written, and an empty token
-    /// selects nothing.
+    /// in either ASCII case and a title only as written.
     ///
     /// The `output-sources-20261207` capture shows each of these on one
     /// input: `SetOutput2 Value=Input&Input=<token>` showed input 1 for its
@@ -258,6 +257,11 @@ impl State {
     /// although the `edges-20261123` documents give up to four inputs one
     /// title, so for those this follows the captured rule as written: the
     /// first in document order.
+    ///
+    /// No capture sends an empty token, `0` or `-1` either. Here an empty
+    /// token selects no input, and `0` or `-1` selects one only where it is
+    /// that input's key or title, while vMix's developer documentation says
+    /// that "0 can be used for Preview and -1 for Active".
     #[must_use]
     pub fn find_input(&self, input: &InputRef) -> Option<&Input> {
         let token = input.to_string();
