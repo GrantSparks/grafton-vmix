@@ -44,7 +44,7 @@
 //! client.connect("192.0.2.10").await?;
 //!
 //! while let Some(event) = events.recv().await {
-//!     if let Event::Tally(tally) = event {
+//!     if let Event::Tally { tally, .. } = event {
 //!         println!("Program: {:?}", tally.program().collect::<Vec<_>>());
 //!     }
 //! }
@@ -74,7 +74,7 @@ use crate::state::State;
 use crate::tally::Tally;
 
 use self::connection::{Gated, Job, Opened, Task, queue};
-use self::protocol::Command;
+use self::protocol::{Command, Pushed};
 
 pub use crate::error::{ConnectError, ConnectionError};
 
@@ -259,10 +259,39 @@ pub enum Event {
         error: Arc<ConnectError>,
     },
     /// A pushed tally.
-    Tally(Tally),
+    Tally {
+        /// The connection it was read on.
+        connection: ConnectionId,
+        /// Its position among the tally pushes the client has counted, from
+        /// 1: the value [`Client::pushes`] reports for
+        /// [`Subscription::Tally`] once it is counted. Ordinals continue
+        /// across reconnects.
+        ordinal: u64,
+        /// The tally.
+        tally: Tally,
+    },
     /// A pushed activator change.
-    Activator(Activator),
+    Activator {
+        /// The connection it was read on.
+        connection: ConnectionId,
+        /// Its position among the activator pushes the client has counted,
+        /// from 1: the value [`Client::pushes`] reports for
+        /// [`Subscription::Activators`] once it is counted. Ordinals
+        /// continue across reconnects.
+        ordinal: u64,
+        /// The activator change.
+        activator: Activator,
+    },
     /// This receiver fell behind and missed this many events.
+    ///
+    /// To resynchronise, read lifecycle state again with
+    /// [`Client::connection`]: a connection change may be among the events
+    /// missed. The push position comes from the next push of each
+    /// subscription: its `connection` is the connection the stream is on,
+    /// and the gap between its `ordinal` and the last one this receiver
+    /// processed is the number of pushes of that subscription missed. The
+    /// receiver has caught up with a subscription when a push's `ordinal`
+    /// equals [`Client::pushes`] of that subscription.
     Lagged(u64),
 }
 
@@ -442,12 +471,13 @@ impl Pushes {
         }
     }
 
-    /// Count one push; call before its event is sent.
-    fn count(&self, subscription: Subscription) {
+    /// Count one push, returning its ordinal: the new count. Call before its
+    /// event is sent.
+    fn count(&self, subscription: Subscription) -> u64 {
         // Relaxed is enough: a count only rises, and the event channel orders
         // this increment before anything a receiver does once it has taken
         // the event.
-        self.counter(subscription).fetch_add(1, Ordering::Relaxed);
+        self.counter(subscription).fetch_add(1, Ordering::Relaxed) + 1
     }
 
     fn get(&self, subscription: Subscription) -> u64 {
@@ -546,14 +576,24 @@ impl Shared {
         let _ = self.events.send(event);
     }
 
-    /// Count and emit a push of `subscription` from connection `id`, unless
-    /// that connection has ended. Called by the connection's I/O task as it
-    /// reads the push.
-    fn push(&self, id: ConnectionId, subscription: Subscription, event: Event) {
+    /// Count and emit a push from connection `id`, unless that connection
+    /// has ended. Called by the connection's I/O task as it reads the push.
+    fn push(&self, id: ConnectionId, pushed: Pushed) {
         let session = self.session();
         if session.is_current(id) {
-            self.pushes.count(subscription);
-            self.emit(event);
+            let ordinal = self.pushes.count(pushed.subscription());
+            self.emit(match pushed {
+                Pushed::Tally(tally) => Event::Tally {
+                    connection: id,
+                    ordinal,
+                    tally,
+                },
+                Pushed::Activator(activator) => Event::Activator {
+                    connection: id,
+                    ordinal,
+                    activator,
+                },
+            });
         }
     }
 
@@ -979,6 +1019,11 @@ impl Client {
     /// lifetime, across all its connections: `TALLY OK` pushes for
     /// [`Subscription::Tally`], `ACTS OK` pushes for
     /// [`Subscription::Activators`]. A single atomic load.
+    ///
+    /// The reading is also the ordinal of the latest push counted: an event
+    /// carries the value this reaches when its push is counted, so a receiver
+    /// holding an event with `ordinal == client.pushes(subscription)` has
+    /// seen every push counted so far.
     ///
     /// Compare two readings to tell whether a push arrived between them. The
     /// connection's I/O task counts each push as it reads it, before sending

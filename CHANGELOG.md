@@ -8,6 +8,7 @@ All notable changes to this crate are documented here. The format follows
 
 ### Added
 
+- `Event::Tally` and `Event::Activator` carry the `ConnectionId` they were read on and their ordinal within the subscription (the value `Client::pushes` reaches when the push is counted), so a receiver that gets `Event::Lagged` can resynchronise from the next push.
 - `Client`: an async connection to the vMix TCP API, owned by a background task, with typed commands, pushed tally and activator events, and optional reconnection (`Backoff`) that keeps subscriptions across connections.
 - Gated send: `Client::function_gated` runs a last-moment check on the connection's I/O task and returns a `gate::Delivery` saying whether the function was never written, acknowledged, rejected, or written with its outcome unknown.
 - `SendGate::poll_prepare` lets a gated function wait at the front of the command queue while the client continues to handle pushes and connection loss.

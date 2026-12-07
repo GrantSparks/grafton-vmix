@@ -127,7 +127,7 @@ mod support {
     pub(crate) async fn next_change(events: &mut Events) -> Event {
         loop {
             match next(events).await {
-                Event::Tally(_) | Event::Activator(_) => {}
+                Event::Tally { .. } | Event::Activator { .. } => {}
                 event => return event,
             }
         }
@@ -135,7 +135,7 @@ mod support {
 
     pub(crate) async fn next_tally(events: &mut Events) -> String {
         loop {
-            if let Event::Tally(tally) = next(events).await {
+            if let Event::Tally { tally, .. } = next(events).await {
                 return tally.to_string();
             }
         }
@@ -143,7 +143,7 @@ mod support {
 
     pub(crate) async fn next_activator(events: &mut Events) -> String {
         loop {
-            if let Event::Activator(activator) = next(events).await {
+            if let Event::Activator { activator, .. } = next(events).await {
                 return activator.to_string();
             }
         }
@@ -891,9 +891,11 @@ async fn pushes_arrive_before_their_connection_ends() {
     client.connect(address).await.unwrap();
     peer.await.unwrap();
     assert_eq!(connection_id(next(&mut events).await), 1);
-    assert!(matches!(next(&mut events).await, Event::Tally(tally) if tally.as_str() == "0120"));
     assert!(
-        matches!(next(&mut events).await, Event::Activator(activator) if activator.to_string() == "Input 2 1")
+        matches!(next(&mut events).await, Event::Tally { tally, .. } if tally.as_str() == "0120")
+    );
+    assert!(
+        matches!(next(&mut events).await, Event::Activator { activator, .. } if activator.to_string() == "Input 2 1")
     );
     assert!(matches!(
         disconnected(next(&mut events).await),
@@ -2269,18 +2271,24 @@ async fn a_tally_reply_is_not_counted() {
 async fn a_push_is_counted_before_its_event_arrives() {
     let (sim, client, mut events) = connected(builder()).await;
     client.subscribe(Subscription::Tally).await.unwrap();
-    next_tally(&mut events).await;
+    assert_eq!(next_tally_position(&mut events).await, (1, 1));
     let before = client.pushes(Subscription::Tally);
     for digits in ["0120", "2100"].repeat(25) {
         sim.inject_event(&format!("TALLY OK {digits}")).await;
     }
+    let mut last = 1;
     for received in 1..=50 {
-        next_tally(&mut events).await;
+        let (_, ordinal) = next_tally_position(&mut events).await;
+        // Ordinals are contiguous from 1.
+        assert_eq!(ordinal, last + 1);
+        last = ordinal;
         // Later pushes may already be counted too; this one must be.
         let counted = client.pushes(Subscription::Tally) - before;
         assert!(counted >= received, "{counted} counted at event {received}");
     }
     assert_eq!(client.pushes(Subscription::Tally) - before, 50);
+    // The simulator has stopped sending: the last ordinal is the count.
+    assert_eq!(last, client.pushes(Subscription::Tally));
 }
 
 #[tokio::test]
@@ -2288,21 +2296,22 @@ async fn push_counts_survive_a_reconnect() {
     let (sim, client, mut events) = connected(reconnecting()).await;
     client.subscribe(Subscription::Activators).await.unwrap();
     client.subscribe(Subscription::Tally).await.unwrap();
-    next_tally(&mut events).await;
+    assert_eq!(next_tally_position(&mut events).await, (1, 1));
     sim.inject_event("ACTS OK Input 2 1").await;
-    next_activator(&mut events).await;
+    assert_eq!(next_activator_position(&mut events).await, (1, 1));
     assert_eq!(pushes(&client), (1, 1));
     lose(&sim, &client, 1).await;
     assert_eq!(next_connected(&mut events).await.id.get(), 2);
-    // The re-sent subscription brings the current tally.
-    next_tally(&mut events).await;
+    // The re-sent subscription brings the current tally; its ordinal
+    // continues while the connection changes.
+    assert_eq!(next_tally_position(&mut events).await, (2, 2));
     assert_eq!(pushes(&client), (2, 1));
     sim.inject_event("ACTS OK Input 3 1").await;
-    next_activator(&mut events).await;
+    assert_eq!(next_activator_position(&mut events).await, (2, 2));
     assert_eq!(pushes(&client), (2, 2));
     // A connection made by hand adds to the same counts.
     client.connect(sim.local_addr()).await.unwrap();
-    next_tally(&mut events).await;
+    assert_eq!(next_tally_position(&mut events).await, (3, 3));
     assert_eq!(pushes(&client), (3, 2));
 }
 
@@ -2434,4 +2443,68 @@ async fn dropping_the_client_stops_reconnecting() {
     })
     .await;
     assert!(end.is_ok(), "events ended");
+}
+
+/// The next tally push's connection and ordinal.
+async fn next_tally_position(events: &mut Events) -> (u64, u64) {
+    loop {
+        if let Event::Tally {
+            connection,
+            ordinal,
+            ..
+        } = next(events).await
+        {
+            return (connection.get(), ordinal);
+        }
+    }
+}
+
+/// The next activator push's connection and ordinal.
+async fn next_activator_position(events: &mut Events) -> (u64, u64) {
+    loop {
+        if let Event::Activator {
+            connection,
+            ordinal,
+            ..
+        } = next(events).await
+        {
+            return (connection.get(), ordinal);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_lagging_receiver_resynchronises_from_the_next_push() {
+    let first = sim().await;
+    let second = sim().await;
+    let client = builder().event_capacity(8).build();
+    client.subscribe(Subscription::Activators).await.unwrap();
+    client.connect(first.local_addr()).await.unwrap();
+    let mut events = client.events();
+    client.connect(second.local_addr()).await.unwrap();
+    // The subscription is re-sent first; once it is answered the simulator
+    // pushes to this connection.
+    assert_eq!(client.version().await.unwrap(), "29.0.0.47");
+    for number in 1..=12 {
+        second
+            .inject_event(&format!("ACTS OK Input {number} 1"))
+            .await;
+    }
+    // A round trip reads every line sent before it.
+    assert_eq!(client.version().await.unwrap(), "29.0.0.47");
+    assert_eq!(client.pushes(Subscription::Activators), 12);
+    // The disconnect, the connect and twelve pushes overflow eight places.
+    assert!(matches!(next(&mut events).await, Event::Lagged(6)));
+    let Event::Activator {
+        connection,
+        ordinal,
+        activator,
+    } = next(&mut events).await
+    else {
+        panic!("a push follows the lag");
+    };
+    assert_eq!(connection.get(), 2);
+    // The simulator sent one push per number, so the ordinal is the number.
+    assert_eq!(Some(ordinal), activator.input().map(u64::from));
+    assert_eq!(ordinal, 5);
 }

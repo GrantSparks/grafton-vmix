@@ -15,7 +15,7 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
-use super::protocol::{self, Command, Reading};
+use super::protocol::{self, Command, Push, Reading};
 use super::{ConnectionId, DisconnectReason, MAX_BODY, MAX_LINE, Shared, Subscription};
 use crate::endpoint::Endpoint;
 use crate::error::{ConnectError, ConnectionError, Error};
@@ -492,11 +492,9 @@ impl Task {
         if self.socket.is_late_greeting(&line, false) {
             return Ok(());
         }
-        let pushed = protocol::push(&line)
-            .and_then(|push| push.event().map(|event| (push.subscription(), event)));
-        match pushed {
-            Some((subscription, event)) => {
-                self.shared.push(self.id, subscription, event);
+        match protocol::push(&line).and_then(Push::payload) {
+            Some(pushed) => {
+                self.shared.push(self.id, pushed);
                 Ok(())
             }
             None => Err(DisconnectReason::failed(ConnectionError::UnexpectedLine(
@@ -633,8 +631,8 @@ impl Task {
                     let body = within(&mut self.stop, deadline, read).await?;
                     return Ok(Answer::Reply(body));
                 }
-                Reading::Push(push) => match push.event() {
-                    Some(event) => self.shared.push(self.id, push.subscription(), event),
+                Reading::Push(push) => match push.payload() {
+                    Some(pushed) => self.shared.push(self.id, pushed),
                     None => {
                         return Err(DisconnectReason::failed(ConnectionError::UnexpectedLine(
                             line,
