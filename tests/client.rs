@@ -1,7 +1,10 @@
 //! The client against the captured-behaviour simulator.
 
+use std::future::Future;
 use std::io;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use grafton_vmix::client::{
@@ -1510,6 +1513,190 @@ async fn a_refused_function_is_never_written() {
     assert_eq!(gate.settled(), [Disposition::Unsent]);
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
     assert!(sim.function_commands().await.is_empty());
+}
+
+type Preparation = Result<(), &'static str>;
+
+/// Exercises a preparation that has to register an I/O task waker.
+struct PreparingGate {
+    started: Option<oneshot::Sender<ConnectionId>>,
+    ready: oneshot::Receiver<Preparation>,
+    recorder: Recorder,
+}
+
+impl PreparingGate {
+    fn new(
+        recorder: Recorder,
+    ) -> (
+        Self,
+        oneshot::Receiver<ConnectionId>,
+        oneshot::Sender<Preparation>,
+    ) {
+        let (started, entered) = oneshot::channel();
+        let (complete, ready) = oneshot::channel();
+        (
+            Self {
+                started: Some(started),
+                ready,
+                recorder,
+            },
+            entered,
+            complete,
+        )
+    }
+}
+
+impl SendGate for PreparingGate {
+    type Refusal = &'static str;
+
+    fn poll_prepare(
+        &mut self,
+        connection: ConnectionId,
+        cx: &mut Context<'_>,
+    ) -> Poll<Preparation> {
+        if let Some(started) = self.started.take() {
+            let _ = started.send(connection);
+        }
+        Pin::new(&mut self.ready)
+            .poll(cx)
+            .map(|ready| ready.unwrap_or(Err("preparation canceled")))
+    }
+
+    fn admit(&mut self, connection: ConnectionId) -> Result<(), Self::Refusal> {
+        self.recorder.admit(connection)
+    }
+
+    fn written(&mut self) {
+        self.recorder.written();
+    }
+
+    fn settle(self, disposition: Disposition) {
+        self.recorder.settle(disposition);
+    }
+}
+
+#[tokio::test]
+async fn preparation_preserves_command_order_and_keeps_pushes_flowing() {
+    let (sim, client, mut events) = connected(builder().command_timeout(WAIT)).await;
+    client.subscribe(Subscription::Tally).await.unwrap();
+    let _ = next_tally(&mut events).await;
+    let hold = sim.hold_next_xml_response().await;
+    let first_xml = tokio::spawn({
+        let client = client.clone();
+        async move { client.xml().await }
+    });
+    sim.wait_for_command(|line| line == "XML").await.unwrap();
+
+    let recorder = Recorder::default();
+    let (gate, mut entered, complete) = PreparingGate::new(recorder.clone());
+    let mut gated = Box::pin(client.function_gated(Function::preview_input(2), gate));
+    let mut later_xml = Box::pin(client.xml());
+    // One poll submits each job behind the XML request already on the wire.
+    tokio::select! {
+        biased;
+        _ = &mut gated => panic!("gated send finished early"),
+        _ = &mut later_xml => panic!("later XML finished early"),
+        () = std::future::ready(()) => {}
+    }
+    assert_eq!(entered.try_recv(), Err(oneshot::error::TryRecvError::Empty));
+    hold.release();
+    first_xml.await.unwrap().unwrap();
+    let connection = tokio::time::timeout(WAIT, entered).await.unwrap().unwrap();
+    assert_eq!(connection, client.connection().unwrap().id);
+
+    sim.inject_event("TALLY OK 0120").await;
+    assert_eq!(next_tally(&mut events).await, "0120");
+    assert!(recorder.steps().is_empty());
+    assert_eq!(sim.commands().await, ["SUBSCRIBE TALLY", "XML"]);
+
+    complete.send(Ok(())).unwrap();
+    let (delivery, document) = tokio::time::timeout(WAIT, async { tokio::join!(gated, later_xml) })
+        .await
+        .unwrap();
+    assert!(matches!(delivery, Delivery::Acknowledged(_)));
+    assert_eq!(
+        grafton_vmix::State::parse(&document.unwrap())
+            .unwrap()
+            .preview,
+        Some(2)
+    );
+    assert_eq!(
+        sim.commands().await,
+        [
+            "SUBSCRIBE TALLY",
+            "XML",
+            "FUNCTION PreviewInput Input=2",
+            "XML"
+        ]
+    );
+    assert_eq!(
+        recorder.steps(),
+        [
+            Step::Admit,
+            Step::Written,
+            Step::Settle(Disposition::Acknowledged)
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_preparation_refusal_settles_without_admitting() {
+    let (sim, client, _events) = connected(builder()).await;
+    let recorder = Recorder::default();
+    let (gate, _entered, complete) = PreparingGate::new(recorder.clone());
+    complete.send(Err("precondition unavailable")).unwrap();
+
+    assert!(matches!(
+        client
+            .function_gated(Function::preview_input(2), gate)
+            .await,
+        Delivery::Unsent(Unsent::Refused("precondition unavailable"))
+    ));
+    assert_eq!(recorder.steps(), [Step::Settle(Disposition::Unsent)]);
+    assert_eq!(client.version().await.unwrap(), "29.0.0.47");
+    assert!(sim.function_commands().await.is_empty());
+}
+
+#[tokio::test]
+async fn replacing_a_connection_settles_a_preparing_send_without_writing() {
+    let (sim, client, mut events) = connected(builder()).await;
+    let recorder = Recorder::default();
+    let (gate, entered, complete) = PreparingGate::new(recorder.clone());
+    let send = tokio::spawn(client.function_gated(Function::preview_input(2), gate));
+    let original = tokio::time::timeout(WAIT, entered).await.unwrap().unwrap();
+    let replacement = client.connect(sim.local_addr()).await.unwrap();
+    assert_ne!(original, replacement.id);
+    assert!(matches!(
+        disconnected(next(&mut events).await),
+        (1, DisconnectReason::Replaced)
+    ));
+    assert!(matches!(
+        tokio::time::timeout(WAIT, send).await.unwrap().unwrap(),
+        Delivery::Unsent(Unsent::ConnectionEnded)
+    ));
+    assert!(complete.send(Ok(())).is_err());
+    assert_eq!(client.version().await.unwrap(), "29.0.0.47");
+    assert!(sim.function_commands().await.is_empty());
+    assert_eq!(recorder.steps(), [Step::Settle(Disposition::Unsent)]);
+}
+
+#[tokio::test]
+async fn a_peer_close_settles_a_preparing_send_without_admitting() {
+    let (sim, client, mut events) = connected(builder()).await;
+    let recorder = Recorder::default();
+    let (gate, entered, _complete) = PreparingGate::new(recorder.clone());
+    let send = tokio::spawn(client.function_gated(Function::preview_input(2), gate));
+    tokio::time::timeout(WAIT, entered).await.unwrap().unwrap();
+    drop(sim);
+    assert!(matches!(
+        tokio::time::timeout(WAIT, send).await.unwrap().unwrap(),
+        Delivery::Unsent(Unsent::ConnectionEnded)
+    ));
+    assert!(matches!(
+        disconnected(next(&mut events).await),
+        (1, DisconnectReason::Closed)
+    ));
+    assert_eq!(recorder.steps(), [Step::Settle(Disposition::Unsent)]);
 }
 
 #[tokio::test]
