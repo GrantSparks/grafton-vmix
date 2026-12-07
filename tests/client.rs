@@ -2508,3 +2508,121 @@ async fn a_lagging_receiver_resynchronises_from_the_next_push() {
     assert_eq!(Some(ordinal), activator.input().map(u64::from));
     assert_eq!(ordinal, 5);
 }
+
+#[tokio::test]
+async fn queued_reads_whose_callers_stopped_waiting_are_never_written() {
+    let (sim, client, _events) = connected(builder().command_timeout(WAIT)).await;
+    let hold = sim.hold_next_function().await;
+    let function = tokio::spawn({
+        let client = client.clone();
+        async move { client.function(Function::preview_input(2)).await }
+    });
+    sim.wait_for_command(|line| line.starts_with("FUNCTION"))
+        .await
+        .unwrap();
+    for _ in 0..5 {
+        assert!(
+            tokio::time::timeout(ms(40), client.xml()).await.is_err(),
+            "the read waits behind the held function"
+        );
+    }
+    let deadline = Instant::now() + ms(60);
+    assert!(matches!(
+        client.wait_for_state(deadline, ms(5), |_| false).await,
+        Err(WaitForStateError::TimedOut { last: None })
+    ));
+    hold.release();
+    function.await.unwrap().unwrap();
+    assert_eq!(client.version().await.unwrap(), "29.0.0.47");
+    assert_eq!(
+        sim.commands().await,
+        ["FUNCTION PreviewInput Input=2", "VERSION"]
+    );
+}
+
+#[tokio::test]
+async fn an_unsubscribe_is_written_after_its_caller_stopped_waiting() {
+    let (sim, client, _events) = connected(builder().command_timeout(WAIT)).await;
+    client.subscribe(Subscription::Tally).await.unwrap();
+    let hold = sim.hold_next_function().await;
+    let function = tokio::spawn({
+        let client = client.clone();
+        async move { client.function(Function::preview_input(2)).await }
+    });
+    sim.wait_for_command(|line| line.starts_with("FUNCTION"))
+        .await
+        .unwrap();
+    assert!(
+        tokio::time::timeout(ms(40), client.unsubscribe(Subscription::Tally))
+            .await
+            .is_err(),
+        "the unsubscribe waits behind the held function"
+    );
+    hold.release();
+    function.await.unwrap().unwrap();
+    assert_eq!(client.version().await.unwrap(), "29.0.0.47");
+    assert_eq!(
+        sim.commands().await,
+        [
+            "SUBSCRIBE TALLY",
+            "FUNCTION PreviewInput Input=2",
+            "UNSUBSCRIBE TALLY",
+            "VERSION"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_read_dropped_while_a_gate_prepares_in_front_of_it_is_never_written() {
+    let (sim, client, _events) = connected(builder().command_timeout(WAIT)).await;
+    let recorder = Recorder::default();
+    let (gate, entered, complete) = PreparingGate::new(recorder.clone());
+    let gated = tokio::spawn(client.function_gated(Function::preview_input(2), gate));
+    tokio::time::timeout(WAIT, entered).await.unwrap().unwrap();
+    assert!(
+        tokio::time::timeout(ms(40), client.xml()).await.is_err(),
+        "the read waits behind the preparing gate"
+    );
+    complete.send(Ok(())).unwrap();
+    assert!(matches!(gated.await.unwrap(), Delivery::Acknowledged(_)));
+    assert_eq!(client.version().await.unwrap(), "29.0.0.47");
+    assert_eq!(
+        sim.commands().await,
+        ["FUNCTION PreviewInput Input=2", "VERSION"]
+    );
+}
+
+#[tokio::test]
+async fn a_read_dropped_during_the_previous_commands_reply_is_never_written() {
+    let (sim, client, _events) = connected(builder().command_timeout(WAIT)).await;
+    let hold = sim.hold_next_xml_response().await;
+    let first = tokio::spawn({
+        let client = client.clone();
+        async move { client.xml().await }
+    });
+    sim.wait_for_command(|line| line == "XML").await.unwrap();
+    assert!(
+        tokio::time::timeout(ms(40), client.xml()).await.is_err(),
+        "the second read waits for the first reply"
+    );
+    hold.release();
+    first.await.unwrap().unwrap();
+    assert_eq!(client.version().await.unwrap(), "29.0.0.47");
+    assert_eq!(sim.commands().await, ["XML", "VERSION"]);
+}
+
+#[tokio::test]
+async fn a_read_abandoned_after_it_was_written_still_completes() {
+    let (sim, client, _events) = connected(builder().command_timeout(WAIT)).await;
+    let hold = sim.hold_next_xml_response().await;
+    let read = tokio::spawn({
+        let client = client.clone();
+        async move { client.xml().await }
+    });
+    sim.wait_for_command(|line| line == "XML").await.unwrap();
+    read.abort();
+    assert!(read.await.unwrap_err().is_cancelled());
+    hold.release();
+    assert_eq!(client.version().await.unwrap(), "29.0.0.47");
+    assert_eq!(sim.commands().await, ["XML", "VERSION"]);
+}

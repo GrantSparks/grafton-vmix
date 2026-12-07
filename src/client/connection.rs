@@ -181,7 +181,9 @@ type Reply = oneshot::Sender<Result<String, Error>>;
 
 /// One unit of work for the I/O task.
 pub(super) enum Job {
-    /// A command other than `FUNCTION` and `SUBSCRIBE`.
+    /// A command that only reads: `XML`, `XMLTEXT`, `TALLY`, `VERSION` or
+    /// `ACTS`. The I/O task drops it, unwritten, when its caller has stopped
+    /// waiting.
     Query { command: Command, reply: Reply },
     /// `SUBSCRIBE`, from a subscribe call or re-sent on a new connection with
     /// no caller waiting. A refusal forgets the subscription unless it has
@@ -190,6 +192,12 @@ pub(super) enum Job {
         subscription: Subscription,
         stamp: u64,
         reply: Option<Reply>,
+    },
+    /// `UNSUBSCRIBE`. The client has already forgotten the subscription, so it
+    /// is written whether or not its caller still waits.
+    Unsubscribe {
+        subscription: Subscription,
+        reply: Reply,
     },
     /// A gated function.
     Function {
@@ -203,6 +211,7 @@ impl Job {
     fn unsent(self) {
         match self {
             Self::Query { reply, .. }
+            | Self::Unsubscribe { reply, .. }
             | Self::Subscribe {
                 reply: Some(reply), ..
             } => {
@@ -520,6 +529,9 @@ impl Task {
     async fn execute(&mut self, job: Job) -> ControlFlow<()> {
         match job {
             Job::Query { command, reply } => {
+                if reply.is_closed() {
+                    return ControlFlow::Continue(());
+                }
                 let (result, flow) = self.query(&command).await;
                 let _ = reply.send(result);
                 flow
@@ -536,6 +548,14 @@ impl Task {
                 if let Some(reply) = reply {
                     let _ = reply.send(result);
                 }
+                flow
+            }
+            Job::Unsubscribe {
+                subscription,
+                reply,
+            } => {
+                let (result, flow) = self.query(&Command::Unsubscribe(subscription)).await;
+                let _ = reply.send(result);
                 flow
             }
             Job::Function {
