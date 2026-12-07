@@ -20,6 +20,19 @@
 //! The simulator shares no code with the rest of this crate: it is the
 //! client's independent test oracle.
 //!
+//! It keeps the switcher's state as the state document's text and edits it
+//! in place, so every byte a change does not touch is served as captured.
+//! One markup scanner finds what each read and edit names: an element by its
+//! place under its parent, from the root `<vmix>`, and an attribute by its
+//! whole name among its start tag's attributes. Comments are not elements,
+//! and a `>` or an attribute name inside a quoted value is text. The
+//! simulator therefore serves only a document that starts with `<vmix>` and
+//! that the scanner reads to its end: start, end and self-closing tags,
+//! comments, and attributes written `name="value"` or `name='value'`, with
+//! nothing but whitespace and comments around the root. Starting with any
+//! other document, or replacing the document with one, fails with
+//! [`std::io::ErrorKind::InvalidData`].
+//!
 //! # Starting a simulator
 //!
 //! [`SimServer::start`] serves [`BASELINE_XML`], a state document captured
@@ -199,7 +212,19 @@
 //! - `OpenPreset` of a project not saved in the session, or unlike the
 //!   captured ones;
 //! - an `XMLTEXT` value containing an XML entity, which no capture read: it
-//!   is decoded as XML defines.
+//!   is decoded as XML defines;
+//! - functions that edit an element or attribute the document lacks, which
+//!   every captured document had: `PreviewInput` without `<preview>`,
+//!   `CutDirect` without `<active>`, the named transitions, the transition
+//!   buttons and the stingers without both, `AddInput` to a document that
+//!   lists no inputs, and `SetInputName` of an input without a title or a
+//!   short title;
+//! - a change whose element or attribute is missing when it applies, from a
+//!   function or the operator's console, such as `RemoveInput` while another
+//!   input has no number, or `SavePreset` to a document without `<preset>`
+//!   or `<inputs>`: it changes nothing, records no effect, and is named as
+//!   `an input removal that the document cannot record`, `a saved preset
+//!   that the document cannot record`, and so on.
 //!
 //! # Pushes
 //!

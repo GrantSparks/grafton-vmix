@@ -1303,3 +1303,401 @@ async fn a_replaced_document_is_observed_at_once_while_effects_are_held() {
     }
     assert_eq!(request(&mut observer, "TALLY").await, "TALLY OK 201\r\n");
 }
+
+/// Send each of `commands`, which must be acknowledged, then let a second
+/// pass on the clock so that their effects apply. On a subscribed
+/// connection, the acknowledgment must be the next line: nothing is pushed
+/// before it.
+async fn acknowledged(sim: &SimServer, stream: &mut BufReader<TcpStream>, commands: &[&str]) {
+    for command in commands {
+        assert_eq!(request(stream, command).await, OK, "{command}");
+    }
+    sim.advance(Duration::from_secs(1)).await;
+}
+
+/// Three NDI inputs with audio, as `inputs`, the content of `<inputs>`,
+/// lists them: Program 1, Preview 2, and a master bus.
+fn three_inputs(inputs: &str) -> String {
+    format!(
+        "<vmix><inputs>{inputs}</inputs><overlays><overlay number=\"1\" /></overlays>\
+         <preview>2</preview><active>1</active>\
+         <audio><master volume=\"100\" muted=\"False\" headphonesVolume=\"100\" /></audio>\
+         </vmix>\r\n"
+    )
+}
+
+/// An NDI input with audio, numbered `number` and titled `title`, as
+/// written.
+fn ndi(number: u32, title: &str) -> String {
+    format!(
+        "<input key=\"{number}\" number=\"{number}\" type=\"NDI\" title=\"{title}\" \
+         shortTitle=\"{title}\" muted=\"False\" volume=\"100\">{title}</input>"
+    )
+}
+
+#[tokio::test]
+async fn audio_setters_of_an_input_without_audio_are_uncharacterised() {
+    // Input 6 of the baseline is a virtual input, without audio, as are the
+    // inputs a built document lists.
+    let built = Document::new()
+        .input("Colour", "A")
+        .input("Colour", "B")
+        .to_xml();
+    for (xml, input) in [(BASELINE_XML.to_owned(), 6), (built, 1)] {
+        let sim = manual(&xml).await;
+        let mut stream = connect(&sim).await;
+        subscribe(&mut stream).await;
+        let commands = [
+            format!("FUNCTION SetVolume Input={input}&Value=50"),
+            format!("FUNCTION AudioOff Input={input}"),
+            format!("FUNCTION AudioOn Input={input}"),
+            format!("FUNCTION SoloOn Input={input}"),
+            format!("FUNCTION SoloOff Input={input}"),
+        ];
+        let commands: Vec<_> = commands.iter().map(String::as_str).collect();
+        acknowledged(&sim, &mut stream, &commands).await;
+        assert_eq!(sim.xml().await, xml);
+        assert!(sim.applied_effects().await.is_empty());
+        assert_eq!(
+            sim.uncharacterised().await,
+            ["AudioOff", "AudioOn", "SetVolume", "SoloOff", "SoloOn"]
+                .map(|name| format!("{name} of an input without audio"))
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_attribute_named_inside_a_title_is_not_the_attribute() {
+    let sim = manual(BASELINE_XML).await;
+    let mut stream = connect(&sim).await;
+    acknowledged(
+        &sim,
+        &mut stream,
+        &["FUNCTION SetInputName Input=1&Value=Mic+volume%3D"],
+    )
+    .await;
+    assert_eq!(
+        request(&mut stream, "XMLTEXT vmix/inputs/input[1]/@title").await,
+        "XMLTEXT OK Mic volume=\r\n"
+    );
+    assert_eq!(
+        request(&mut stream, "XMLTEXT vmix/inputs/input[1]/@volume").await,
+        "XMLTEXT OK 100\r\n"
+    );
+    acknowledged(&sim, &mut stream, &["FUNCTION SetVolume Input=1&Value=50"]).await;
+    let expected = BASELINE_XML
+        .replacen(
+            "title=\"NDI Camera1 (Chan 1)\" shortTitle=\"NDI Camera1 (Chan 1)\"",
+            "title=\"Mic volume=\" shortTitle=\"Mic volume=\"",
+            1,
+        )
+        .replacen(">NDI Camera1 (Chan 1)</input>", ">Mic volume=</input>", 1)
+        .replacen("volume=\"100\"", "volume=\"6.25\"", 1);
+    assert_eq!(sim.xml().await, expected);
+
+    // Input 2 is muted; a title that ends in `muted=` leaves it so until
+    // it is unmuted.
+    acknowledged(
+        &sim,
+        &mut stream,
+        &["FUNCTION SetInputName Input=2&Value=Not+muted%3D"],
+    )
+    .await;
+    assert_eq!(xml::input_flag(&sim.xml().await, 2, "muted"), Some(true));
+    acknowledged(&sim, &mut stream, &["FUNCTION AudioOn Input=2"]).await;
+    let header = xml::input(&sim.xml().await, 2).expect("input 2");
+    assert_eq!(xml::attr(&header, "muted").as_deref(), Some("False"));
+    assert_eq!(xml::attr(&header, "title").as_deref(), Some("Not muted="));
+    assert!(sim.uncharacterised().await.is_empty());
+}
+
+#[tokio::test]
+async fn master_audio_reads_only_the_master_bus() {
+    let xml = "<vmix><inputs>\
+        <input key=\"a\" number=\"1\" type=\"NDI\" title=\"A\" shortTitle=\"A\">A</input>\
+        </inputs><preview>1</preview><active>1</active><audio>\
+        <master volume=\"100\" headphonesVolume=\"100\" />\
+        <busA volume=\"100\" muted=\"True\" /></audio></vmix>\r\n";
+    let sim = manual(xml).await;
+    let mut stream = connect(&sim).await;
+    acknowledged(
+        &sim,
+        &mut stream,
+        &["FUNCTION MasterAudio", "FUNCTION MasterAudioOff"],
+    )
+    .await;
+    assert_eq!(sim.xml().await, xml);
+    assert!(sim.applied_effects().await.is_empty());
+    assert_eq!(
+        sim.uncharacterised().await,
+        [
+            "MasterAudio without a master bus",
+            "MasterAudioOff without a master bus"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_title_holding_a_closing_bracket_is_one_value() {
+    let xml = three_inputs(&format!(
+        "{}{}{}",
+        ndi(1, "A > B"),
+        ndi(2, "B"),
+        ndi(3, "C")
+    ));
+    let sim = manual(&xml).await;
+    let mut stream = connect(&sim).await;
+    acknowledged(&sim, &mut stream, &["FUNCTION SetVolume Input=1&Value=50"]).await;
+    assert_eq!(
+        sim.xml().await,
+        xml.replacen("volume=\"100\"", "volume=\"6.25\"", 1)
+    );
+    assert_eq!(
+        request(&mut stream, "XMLTEXT vmix/inputs/input[1]/@title").await,
+        "XMLTEXT OK A > B\r\n"
+    );
+    assert!(sim.uncharacterised().await.is_empty());
+
+    // Self-closing, with `>` or `/>` in a title, an input ends at its own
+    // tag.
+    for title in ["A > B", "in/>out"] {
+        let input = |number, title| {
+            format!("<input key=\"{number}\" number=\"{number}\" type=\"NDI\" title=\"{title}\" />")
+        };
+        let xml = three_inputs(&format!(
+            "{}{}{}",
+            input(1, title),
+            input(2, "B"),
+            input(3, "C")
+        ));
+        let sim = manual(&xml).await;
+        let mut stream = connect(&sim).await;
+        acknowledged(&sim, &mut stream, &["FUNCTION RemoveInput Input=1"]).await;
+        let remaining = "<input key=\"2\" number=\"1\" type=\"NDI\" title=\"B\" />\
+            <input key=\"3\" number=\"2\" type=\"NDI\" title=\"C\" />";
+        assert_eq!(sim.xml().await, three_inputs(remaining), "{title}");
+        assert!(sim.uncharacterised().await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn an_attribute_is_found_by_its_whole_name() {
+    let input = "<input key=\"a\" number=\"1\" type=\"NDI\" subtitle=\"S\" title=\"A\" \
+        shortTitle=\"A\" unmuted=\"x\" muted=\"False\" gainvolume=\"7\" volume=\"100\">A</input>";
+    let xml = three_inputs(&format!("{input}{}{}", ndi(2, "B"), ndi(3, "C")));
+    let sim = manual(&xml).await;
+    let mut stream = connect(&sim).await;
+    acknowledged(
+        &sim,
+        &mut stream,
+        &[
+            "FUNCTION SetInputName Input=1&Value=New",
+            "FUNCTION AudioOff Input=1",
+            "FUNCTION SetVolume Input=1&Value=50",
+        ],
+    )
+    .await;
+    let edited = "<input key=\"a\" number=\"1\" type=\"NDI\" subtitle=\"S\" title=\"New\" \
+        shortTitle=\"New\" unmuted=\"x\" muted=\"True\" gainvolume=\"7\" volume=\"6.25\">New</input>";
+    assert_eq!(sim.xml().await, xml.replacen(input, edited, 1));
+    assert!(sim.uncharacterised().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_commented_out_input_is_not_an_input() {
+    let comment = "<!-- <input key=\"o\" number=\"4\" type=\"NDI\" title=\"Old\" /> -->";
+    let xml = three_inputs(&format!(
+        "{}{}{comment}{}",
+        ndi(1, "A"),
+        ndi(2, "B"),
+        ndi(3, "C")
+    ));
+    let sim = manual(&xml).await;
+    let mut stream = connect(&sim).await;
+    // Like `Input=99` in `missing-preview-input`: no input is numbered 4.
+    acknowledged(&sim, &mut stream, &["FUNCTION PreviewInput Input=4"]).await;
+    assert_eq!(sim.xml().await, xml);
+    assert!(sim.applied_effects().await.is_empty());
+    assert_eq!(
+        request(&mut stream, "XMLTEXT vmix/inputs/input[3]/@title").await,
+        "XMLTEXT OK C\r\n"
+    );
+    assert_eq!(
+        request(&mut stream, "XMLTEXT vmix/inputs/input[4]/@title").await,
+        "XMLTEXT ER XML Entry Not Found\r\n"
+    );
+    assert_eq!(request(&mut stream, "TALLY").await, "TALLY OK 120\r\n");
+    assert!(sim.uncharacterised().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_mix_does_not_stand_in_for_the_main_buses() {
+    let main = "<preview>2</preview><active>1</active>";
+    let xml = three_inputs(&format!("{}{}{}", ndi(1, "A"), ndi(2, "B"), ndi(3, "C"))).replace(
+        main,
+        &format!("<mix number=\"2\"><preview>3</preview><active>3</active></mix>{main}"),
+    );
+    let sim = manual(&xml).await;
+    let mut stream = connect(&sim).await;
+    assert_eq!(
+        request(&mut stream, "ACTS Input").await,
+        "ACTS OK Input 1 1\r\n"
+    );
+    assert_eq!(
+        request(&mut stream, "ACTS InputPreview").await,
+        "ACTS OK InputPreview 2 1\r\n"
+    );
+    acknowledged(&sim, &mut stream, &["FUNCTION PreviewInput Input=3"]).await;
+    assert_eq!(
+        sim.xml().await,
+        xml.replace(main, "<preview>3</preview><active>1</active>")
+    );
+    assert!(sim.uncharacterised().await.is_empty());
+}
+
+#[tokio::test]
+async fn an_overlay_channel_with_other_attributes_holds_its_input() {
+    let xml = three_inputs(&format!("{}{}{}", ndi(1, "A"), ndi(2, "B"), ndi(3, "C"))).replace(
+        "<overlay number=\"1\" />",
+        "<overlay number=\"1\" preview=\"True\">3</overlay>",
+    );
+    let sim = manual(&xml).await;
+    let mut stream = connect(&sim).await;
+    assert_eq!(
+        request(&mut stream, "ACTS Overlay1").await,
+        "ACTS OK Overlay1 3 1\r\n"
+    );
+    assert_eq!(request(&mut stream, "TALLY").await, "TALLY OK 121\r\n");
+    acknowledged(&sim, &mut stream, &["FUNCTION OverlayInput1In Input=2"]).await;
+    assert_eq!(sim.xml().await, xml);
+    assert_eq!(
+        sim.uncharacterised().await,
+        ["OverlayInputIn on a busy channel"]
+    );
+}
+
+#[tokio::test]
+async fn a_self_closing_text_field_takes_its_text() {
+    let field = "<text index=\"0\" name=\"Headline.Text\" />";
+    let gt = format!(
+        "<input key=\"g\" number=\"3\" type=\"GT\" title=\"T\" shortTitle=\"T\" \
+         state=\"Paused\">T{field}</input>"
+    );
+    let xml = three_inputs(&format!("{}{}{gt}", ndi(1, "A"), ndi(2, "B")));
+    let sim = manual(&xml).await;
+    let mut stream = connect(&sim).await;
+    acknowledged(
+        &sim,
+        &mut stream,
+        &["FUNCTION SetText Input=3&SelectedName=Headline.Text&Value=new"],
+    )
+    .await;
+    assert_eq!(
+        sim.xml().await,
+        xml.replace(field, "<text index=\"0\" name=\"Headline.Text\">new</text>")
+    );
+    assert!(sim.uncharacterised().await.is_empty());
+}
+
+#[tokio::test]
+async fn whitespace_other_than_a_space_separates_attributes() {
+    let xml = "<vmix><inputs>\
+        <input\tkey=\"a\" number=\"1\" type=\"NDI\" title=\"A\" />\
+        <input key=\"b\"\r\nnumber=\"2\" type=\"NDI\" title=\"B\" />\
+        <input key=\"c\" number=\"3\" type=\"NDI\" title=\"C\" />\
+        </inputs><preview>2</preview><active>1</active>\
+        <audio><master volume=\"100\"\nmuted=\"False\" /></audio></vmix>\r\n";
+    let sim = manual(xml).await;
+    let mut stream = connect(&sim).await;
+    assert_eq!(
+        request(&mut stream, "XMLTEXT vmix/inputs/input[2]/@title").await,
+        "XMLTEXT OK B\r\n"
+    );
+    acknowledged(
+        &sim,
+        &mut stream,
+        &["FUNCTION RemoveInput Input=1", "FUNCTION MasterAudioOff"],
+    )
+    .await;
+    let expected = "<vmix><inputs>\
+        <input key=\"b\"\r\nnumber=\"1\" type=\"NDI\" title=\"B\" />\
+        <input key=\"c\" number=\"2\" type=\"NDI\" title=\"C\" />\
+        </inputs><preview>2</preview><active>1</active>\
+        <audio><master volume=\"100\"\nmuted=\"True\" /></audio></vmix>\r\n";
+    assert_eq!(sim.xml().await, expected);
+    assert!(sim.uncharacterised().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_function_whose_element_is_missing_is_uncharacterised() {
+    let inputs = format!("{}{}{}", ndi(1, "A"), ndi(2, "B"), ndi(3, "C"));
+    let without_buses = three_inputs(&inputs)
+        .replace("<preview>2</preview><active>1</active>", "")
+        .replace(" muted=\"False\" headphonesVolume=\"100\"", "");
+    let without_inputs = three_inputs("").replace("<inputs></inputs>", "<inputs />");
+    for (xml, commands, expected) in [
+        (
+            without_buses,
+            &[
+                "FUNCTION PreviewInput Input=3",
+                "FUNCTION CutDirect Input=2",
+                "FUNCTION SetHeadphonesVolume Value=50",
+                "FUNCTION MasterAudioOff",
+            ][..],
+            &[
+                "CutDirect without an active element",
+                "MasterAudioOff without a master bus",
+                "PreviewInput without a preview element",
+                "SetHeadphonesVolume without a master bus",
+            ][..],
+        ),
+        (
+            without_inputs,
+            &["FUNCTION AddInput Value=Colour|Red"],
+            &["AddInput to a document without inputs"],
+        ),
+    ] {
+        let sim = manual(&xml).await;
+        let mut stream = connect(&sim).await;
+        subscribe(&mut stream).await;
+        acknowledged(&sim, &mut stream, commands).await;
+        assert_eq!(sim.xml().await, xml);
+        assert!(sim.applied_effects().await.is_empty());
+        assert_eq!(sim.uncharacterised().await, expected);
+        // Nothing was pushed: the next line answers a query.
+        assert_eq!(
+            request(&mut stream, "VERSION").await,
+            "VERSION OK 29.0.0.47\r\n"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_operator_change_the_document_cannot_record_is_uncharacterised() {
+    let sim = manual(BASELINE_XML).await;
+    sim.operate(OperatorAction::Volume {
+        input: 6,
+        level: 50.0,
+    })
+    .await;
+    sim.operate(OperatorAction::Mute {
+        input: 6,
+        muted: true,
+    })
+    .await;
+    sim.operate(OperatorAction::Overlay {
+        channel: 17,
+        input: Some(1),
+    })
+    .await;
+    assert_eq!(sim.xml().await, BASELINE_XML);
+    assert!(sim.applied_effects().await.is_empty());
+    assert_eq!(
+        sim.uncharacterised().await,
+        [
+            "an input mute change that the document cannot record",
+            "an input volume change that the document cannot record",
+            "an overlay change that the document cannot record",
+        ]
+    );
+}

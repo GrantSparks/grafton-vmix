@@ -2343,3 +2343,245 @@ fn built_documents_parse_with_the_state_model() {
     assert_eq!(state.overlays.len(), 16);
     assert!(state.audio.master.is_some());
 }
+
+/// Every distinct XML document in the corpus, with the path of one capture
+/// of it.
+fn distinct_corpus_documents() -> std::collections::BTreeMap<String, std::path::PathBuf> {
+    let mut documents = std::collections::BTreeMap::new();
+    for directory in std::fs::read_dir(corpus_root()).expect("version corpus") {
+        let directory = directory.expect("capture directory").path();
+        if !directory.is_dir() {
+            continue;
+        }
+        for entry in std::fs::read_dir(&directory).expect("capture entries") {
+            let path = entry.expect("capture entry").path();
+            if path.extension().and_then(|value| value.to_str()) == Some("xml") {
+                let xml = std::fs::read_to_string(&path).expect("captured XML");
+                documents.entry(xml).or_insert(path);
+            }
+        }
+    }
+    documents
+}
+
+/// The reply to `ACTS <name>` for `input`, the state model's reading.
+fn activator_reply(name: &str, input: Option<u32>) -> String {
+    input.map_or_else(
+        || "ACTS ER No Input\r\n".to_owned(),
+        |input| format!("ACTS OK {name} {input} 1\r\n"),
+    )
+}
+
+/// The queries whose replies the state model's reading `state` predicts,
+/// with those replies: the buses, the overlay channels, and the identity of
+/// every input.
+fn predicted_replies(state: &grafton_vmix::State) -> Vec<(String, String)> {
+    let mut replies = vec![
+        (
+            "ACTS Input".to_owned(),
+            activator_reply("Input", state.program),
+        ),
+        (
+            "ACTS InputPreview".to_owned(),
+            activator_reply("InputPreview", state.preview),
+        ),
+    ];
+    for channel in 1..=16 {
+        let name = format!("Overlay{channel}");
+        let input = state
+            .overlays
+            .iter()
+            .find(|overlay| overlay.number == channel)
+            .and_then(|overlay| overlay.input);
+        replies.push((format!("ACTS {name}"), activator_reply(&name, input)));
+    }
+    for (position, input) in state.inputs.iter().enumerate() {
+        let number = input.number.to_string();
+        for (attribute, expected) in [
+            ("number", number.as_str()),
+            ("key", input.key.as_str()),
+            ("type", input.input_type.as_str()),
+            ("title", input.title.as_str()),
+            ("shortTitle", input.short_title.as_str()),
+        ] {
+            replies.push((
+                format!("XMLTEXT vmix/inputs/input[{}]/@{attribute}", position + 1),
+                format!("XMLTEXT OK {expected}\r\n"),
+            ));
+        }
+    }
+    replies.push((
+        format!(
+            "XMLTEXT vmix/inputs/input[{}]/@title",
+            state.inputs.len() + 1
+        ),
+        "XMLTEXT ER XML Entry Not Found\r\n".to_owned(),
+    ));
+    replies
+}
+
+/// Serve `xml`, captured at `path`, and check that the simulator answers
+/// every query [`predicted_replies`] lists as the state model predicts.
+async fn assert_read_as_parsed(xml: String, path: std::path::PathBuf) {
+    let path = path.display();
+    let state = grafton_vmix::State::parse(&xml).expect("a captured state document");
+    let sim = SimServer::builder()
+        .xml(xml)
+        .clock(ClockMode::Manual)
+        .start()
+        .await
+        .expect("simulator");
+    let mut stream = connect(sim.local_addr()).await.unwrap();
+    let replies = predicted_replies(&state);
+    let pipelined: String = replies
+        .iter()
+        .map(|(query, _)| format!("{query}\r\n"))
+        .collect();
+    stream
+        .get_mut()
+        .write_all(pipelined.as_bytes())
+        .await
+        .unwrap();
+    for (query, expected) in &replies {
+        assert_eq!(line(&mut stream).await, *expected, "{path}: {query}");
+    }
+    assert!(sim.uncharacterised().await.is_empty(), "{path}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_captured_document_reads_as_the_state_model_reads_it() {
+    let documents = distinct_corpus_documents();
+    assert!(documents.len() > 100, "{}", documents.len());
+    let mut checks = tokio::task::JoinSet::new();
+    for (xml, path) in documents {
+        if checks.len() == 16 {
+            checks
+                .join_next()
+                .await
+                .expect("a check")
+                .expect("a check that passes");
+        }
+        checks.spawn(assert_read_as_parsed(xml, path));
+    }
+    while let Some(check) = checks.join_next().await {
+        check.expect("a check that passes");
+    }
+}
+
+/// Titles that hold markup, quotes, entities and attribute names as text,
+/// alone, between letters and in pairs, with near-empty and long ones.
+fn awkward_titles() -> Vec<String> {
+    let fragments = [
+        "\"",
+        "'",
+        ">",
+        "<",
+        "/>",
+        "/",
+        "=",
+        "&",
+        ";",
+        " ",
+        "key=\"",
+        "volume=\"",
+        "title=\"",
+        "shortTitle='",
+        "muted=\"True\"",
+        " number=\"9\"",
+        "&amp;",
+        "&lt;",
+        "&#65;",
+        "&bogus;",
+        "</input>",
+        "<input>",
+        "<!--",
+        "-->",
+        "<![CDATA[",
+        "]]>",
+        "<?",
+        "?>",
+        "Café",
+        "日本",
+        "✓",
+        "Mic volume=",
+    ];
+    let mut titles: Vec<String> = ["a", " ", "  x  ", "1", "99"].map(str::to_owned).to_vec();
+    for fragment in fragments {
+        titles.push(fragment.to_owned());
+        titles.push(format!("a{fragment}b"));
+        for other in fragments {
+            titles.push(format!("{fragment}{other}"));
+        }
+    }
+    titles.push("x".repeat(1000));
+    titles.push(fragments.concat().repeat(20));
+    titles
+}
+
+/// `text` percent-encoded for a FUNCTION query: every byte but an ASCII
+/// letter or digit escaped.
+fn percent_encoded(text: &str) -> String {
+    text.bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() {
+                char::from(byte).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
+}
+
+/// Retitle the baseline's first input each of `titles` in turn, and check
+/// after each that the state model reads that title, short title and text,
+/// and the rest of the document unchanged.
+async fn assert_titles_read_as_written(titles: Vec<String>) {
+    let sim = SimServer::builder()
+        .clock(ClockMode::Manual)
+        .start()
+        .await
+        .expect("simulator");
+    let mut stream = connect(sim.local_addr()).await.unwrap();
+    let original = grafton_vmix::State::parse(&sim.xml().await).expect("the baseline");
+    for title in titles {
+        let command = format!(
+            "FUNCTION SetInputName Input=1&Value={}",
+            percent_encoded(&title)
+        );
+        assert_eq!(
+            support::request(&mut stream, &command).await,
+            "FUNCTION OK Completed\r\n",
+            "{title}"
+        );
+        sim.advance(Duration::from_millis(1)).await;
+        let xml = sim.xml().await;
+        let state = grafton_vmix::State::parse(&xml).unwrap_or_else(|error| {
+            panic!("{title}: {error}\n{xml}");
+        });
+        let mut expected = original.clone();
+        let input = &mut expected.inputs[0];
+        input.title.clone_from(&title);
+        input.short_title.clone_from(&title);
+        // The state model reads text that is only whitespace as none.
+        input.text = if title.trim().is_empty() {
+            String::new()
+        } else {
+            title.clone()
+        };
+        assert_eq!(state.inputs[0], expected.inputs[0], "{title}");
+        assert!(state == expected, "{title}");
+    }
+    assert!(sim.uncharacterised().await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn any_title_is_written_where_the_state_model_reads_it() {
+    let titles = awkward_titles();
+    let mut checks = tokio::task::JoinSet::new();
+    for chunk in titles.chunks(titles.len().div_ceil(16)) {
+        checks.spawn(assert_titles_read_as_written(chunk.to_vec()));
+    }
+    while let Some(check) = checks.join_next().await {
+        check.expect("a check that passes");
+    }
+}

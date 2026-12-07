@@ -15,7 +15,9 @@ use super::{
 /// [`SimServer::operate`](super::SimServer::operate) performs one now and
 /// [`SimServer::schedule`](super::SimServer::schedule) at a time on the
 /// simulator's clock. The simulator performs an action as given: name inputs
-/// and overlay channels the document lists.
+/// and overlay channels the document lists. An action whose element or
+/// attribute the document lacks changes nothing, records no effect, and is
+/// listed by [`SimServer::uncharacterised`](super::SimServer::uncharacterised).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
