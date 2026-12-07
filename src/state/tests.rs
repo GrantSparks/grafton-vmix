@@ -561,12 +561,78 @@ fn unique_state_rejects_repeated_nested_single_value_elements() {
 }
 
 #[test]
+fn child_markup_cannot_join_parts_of_a_program_input_number_in_unique_state() {
+    let xml = "<vmix><active>1<x/>2</active><inputs><input number=\"1\"/><input number=\"12\"/></inputs></vmix>";
+    let state = State::parse(xml).unwrap();
+    assert!(state.input(1).is_some());
+    assert!(state.input(12).is_some());
+    assert_eq!(state.program, Some(12));
+    assert_eq!(
+        State::parse_unique(xml).unwrap_err().message(),
+        "vMix state element active contains a child element"
+    );
+}
+
+#[test]
+fn unique_state_rejects_child_elements_in_modeled_scalar_text() {
+    for (xml, path) in [
+        ("<preview><x>1</x></preview>", "preview"),
+        ("<preset>file<x/>.vmix</preset>", "preset"),
+        ("<recording>Tr<x/>ue</recording>", "recording"),
+        ("<playlist>Tr<x/>ue</playlist>", "playlist"),
+        ("<mix><active>1<x/>2</active></mix>", "mix/active"),
+        ("<mix><preview>2<x/>1</preview></mix>", "mix/preview"),
+        (
+            "<dynamic><input1>1<x/>2</input1></dynamic>",
+            "dynamic/input1",
+        ),
+        (
+            "<dynamic><value4>on<x/> air</value4></dynamic>",
+            "dynamic/value4",
+        ),
+        (
+            "<overlays><overlay>1<x/>2</overlay></overlays>",
+            "overlays/overlay",
+        ),
+        (
+            "<inputs><input><text>one<x/>two</text></input></inputs>",
+            "inputs/input/text",
+        ),
+        (
+            "<inputs><input><color>#aa<x/>0011</color></input></inputs>",
+            "inputs/input/color",
+        ),
+        (
+            "<inputs><input><image>title<x/>.png</image></input></inputs>",
+            "inputs/input/image",
+        ),
+    ] {
+        let document = format!("<vmix>{xml}</vmix>");
+        assert!(State::parse(&document).is_ok());
+        let error = State::parse_unique(&document).unwrap_err();
+        assert_eq!(
+            error.message(),
+            format!("vMix state element {path} contains a child element")
+        );
+    }
+}
+
+#[test]
+fn unique_state_joins_text_and_cdata_with_only_comments_between() {
+    let xml = "<vmix><active>1<![CDATA[2]]><!-- ignored -->3</active><dynamic><value1>in<![CDATA[put]]></value1></dynamic></vmix>";
+    let state = State::parse_unique(xml).unwrap();
+    assert_eq!(state, State::parse(xml).unwrap());
+    assert_eq!(state.program, Some(123));
+    assert_eq!(state.dynamic.values[0], "input");
+}
+
+#[test]
 fn unique_state_keeps_collections_and_skips_unknown_elements() {
     let xml = r#"<vmix>
         <active>1</active>
         <ignored><active>9</active><active>7</active></ignored>
         <ignored><preview>9</preview></ignored>
-        <inputs><input number="1"><text index="0">one</text><text index="1">two</text></input><input number="2"/></inputs>
+        <inputs><input number="1">first<ignored><text><x/></text></ignored><text index="0">one</text><text index="1">two</text>second</input><input number="2"/></inputs>
         <overlays><overlay number="1"/><overlay number="2"/></overlays>
         <transitions><transition number="1"/><transition number="2"/></transitions>
         <outputs><output number="1"/><output number="2"/></outputs>
@@ -578,6 +644,7 @@ fn unique_state_keeps_collections_and_skips_unknown_elements() {
     assert_eq!(state.program, Some(1));
     assert_eq!(state.inputs.len(), 2);
     assert_eq!(state.inputs[0].fields.len(), 2);
+    assert_eq!(state.inputs[0].text, "firstsecond");
     assert_eq!(state.overlays.len(), 2);
     assert_eq!(state.transitions.len(), 2);
     assert_eq!(state.outputs.len(), 2);

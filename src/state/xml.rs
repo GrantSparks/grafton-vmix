@@ -6,9 +6,9 @@
 //! the model does not know are skipped.
 //!
 //! Elements the model reads once are collected as sequences. The reader keeps
-//! the first occurrence and records whether another was present. An
-//! element that holds a value is read for its direct text, so markup inside
-//! it never fails the document either.
+//! the first occurrence and records whether another was present. Text fields
+//! retain their joined text runs and record the presence of child elements
+//! for strict state parsing.
 //!
 //! Attributes use quick-xml's `@name` convention; element content uses
 //! `$value`.
@@ -19,7 +19,25 @@ use serde::de::{IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 
 use crate::function::AudioBus;
-use crate::xml::{First, direct_text};
+use crate::xml::{DirectText, First};
+
+#[derive(Debug, thiserror::Error)]
+pub(super) enum StructureError<'a> {
+    #[error("duplicate vMix state element {0}")]
+    Duplicate(&'a str),
+    #[error("vMix state element {0} contains a child element")]
+    ChildElement(&'a str),
+}
+
+fn first_error<'a, T>(element: &First<T>, path: &'a str) -> Option<StructureError<'a>> {
+    if element.repeated {
+        Some(StructureError::Duplicate(path))
+    } else {
+        element
+            .has_children
+            .then_some(StructureError::ChildElement(path))
+    }
+}
 
 #[derive(Deserialize)]
 pub(super) struct RawState {
@@ -66,35 +84,63 @@ pub(super) struct RawState {
 }
 
 impl RawState {
-    pub(super) fn duplicate_element(&self) -> Option<&str> {
+    pub(super) fn structure_error(&self) -> Option<StructureError<'_>> {
         let repeated_playlist = self.playlist.repeated
             || self.playlist_alternate.repeated
             || (self.playlist.value.is_some() && self.playlist_alternate.value.is_some());
+        let playlist_error = if repeated_playlist {
+            Some(StructureError::Duplicate("playList"))
+        } else {
+            first_error(&self.playlist, "playList")
+                .or_else(|| first_error(&self.playlist_alternate, "playlist"))
+        };
         [
-            ("version", self.version.repeated),
-            ("edition", self.edition.repeated),
-            ("preset", self.preset.repeated),
-            ("active", self.active.repeated),
-            ("preview", self.preview.repeated),
-            ("fadeToBlack", self.fade_to_black.repeated),
-            ("recording", self.recording.repeated),
-            ("streaming", self.streaming.repeated),
-            ("external", self.external.repeated),
-            ("playList", repeated_playlist),
-            ("multiCorder", self.multi_corder.repeated),
-            ("fullscreen", self.fullscreen.repeated),
-            ("inputs", self.inputs.repeated),
-            ("overlays", self.overlays.repeated),
-            ("transitions", self.transitions.repeated),
-            ("outputs", self.outputs.repeated),
-            ("audio", self.audio.repeated),
-            ("dynamic", self.dynamic.repeated),
+            first_error(&self.version, "version"),
+            first_error(&self.edition, "edition"),
+            first_error(&self.preset, "preset"),
+            first_error(&self.active, "active"),
+            first_error(&self.preview, "preview"),
+            first_error(&self.fade_to_black, "fadeToBlack"),
+            first_error(&self.recording, "recording"),
+            first_error(&self.streaming, "streaming"),
+            first_error(&self.external, "external"),
+            playlist_error,
+            first_error(&self.multi_corder, "multiCorder"),
+            first_error(&self.fullscreen, "fullscreen"),
+            first_error(&self.inputs, "inputs"),
+            first_error(&self.overlays, "overlays"),
+            first_error(&self.transitions, "transitions"),
+            first_error(&self.outputs, "outputs"),
+            first_error(&self.audio, "audio"),
+            first_error(&self.dynamic, "dynamic"),
         ]
         .into_iter()
-        .find_map(|(field, repeated)| repeated.then_some(field))
-        .or(self.audio.value.repeated.as_deref())
-        .or_else(|| self.dynamic.value.duplicate_element())
-        .or_else(|| self.mix.iter().find_map(RawMix::duplicate_element))
+        .flatten()
+        .next()
+        .or_else(|| {
+            self.audio
+                .value
+                .repeated
+                .as_deref()
+                .map(StructureError::Duplicate)
+        })
+        .or_else(|| self.dynamic.value.structure_error())
+        .or_else(|| self.mix.iter().find_map(RawMix::structure_error))
+        .or_else(|| {
+            self.inputs
+                .value
+                .input
+                .iter()
+                .find_map(RawInput::structure_error)
+        })
+        .or_else(|| {
+            self.overlays
+                .value
+                .overlay
+                .iter()
+                .any(|overlay| overlay.input.has_children)
+                .then_some(StructureError::ChildElement("overlays/overlay"))
+        })
     }
 }
 
@@ -167,6 +213,21 @@ impl RawInput {
         .iter()
         .any(|attribute| attribute.is_some())
     }
+
+    fn structure_error(&self) -> Option<StructureError<'static>> {
+        self.content.iter().find_map(|content| {
+            let (path, field) = match content {
+                RawInputContent::TextField(field) => ("inputs/input/text", field),
+                RawInputContent::ColorField(field) => ("inputs/input/color", field),
+                RawInputContent::ImageField(field) => ("inputs/input/image", field),
+                RawInputContent::Text(_) | RawInputContent::Other => return None,
+            };
+            field
+                .value
+                .has_children
+                .then_some(StructureError::ChildElement(path))
+        })
+    }
 }
 
 /// One piece of an input's content.
@@ -195,8 +256,8 @@ pub(super) struct RawTitleField {
     pub(super) index: Option<String>,
     #[serde(rename = "@name")]
     pub(super) name: Option<String>,
-    #[serde(rename = "$value", default, deserialize_with = "direct_text")]
-    pub(super) value: String,
+    #[serde(rename = "$value", default)]
+    pub(super) value: DirectText,
 }
 
 #[derive(Default, Deserialize)]
@@ -209,8 +270,8 @@ pub(super) struct RawOverlays {
 pub(super) struct RawOverlay {
     #[serde(rename = "@number")]
     pub(super) number: Option<String>,
-    #[serde(rename = "$value", default, deserialize_with = "direct_text")]
-    pub(super) input: String,
+    #[serde(rename = "$value", default)]
+    pub(super) input: DirectText,
 }
 
 #[derive(Default, Deserialize)]
@@ -348,19 +409,20 @@ pub(super) struct RawDynamic {
 }
 
 impl RawDynamic {
-    fn duplicate_element(&self) -> Option<&'static str> {
+    fn structure_error(&self) -> Option<StructureError<'static>> {
         [
-            ("dynamic/input1", self.input1.repeated),
-            ("dynamic/input2", self.input2.repeated),
-            ("dynamic/input3", self.input3.repeated),
-            ("dynamic/input4", self.input4.repeated),
-            ("dynamic/value1", self.value1.repeated),
-            ("dynamic/value2", self.value2.repeated),
-            ("dynamic/value3", self.value3.repeated),
-            ("dynamic/value4", self.value4.repeated),
+            first_error(&self.input1, "dynamic/input1"),
+            first_error(&self.input2, "dynamic/input2"),
+            first_error(&self.input3, "dynamic/input3"),
+            first_error(&self.input4, "dynamic/input4"),
+            first_error(&self.value1, "dynamic/value1"),
+            first_error(&self.value2, "dynamic/value2"),
+            first_error(&self.value3, "dynamic/value3"),
+            first_error(&self.value4, "dynamic/value4"),
         ]
         .into_iter()
-        .find_map(|(field, repeated)| repeated.then_some(field))
+        .flatten()
+        .next()
     }
 }
 
@@ -375,11 +437,8 @@ pub(super) struct RawMix {
 }
 
 impl RawMix {
-    fn duplicate_element(&self) -> Option<&'static str> {
-        if self.active.repeated {
-            Some("mix/active")
-        } else {
-            self.preview.repeated.then_some("mix/preview")
-        }
+    fn structure_error(&self) -> Option<StructureError<'static>> {
+        first_error(&self.active, "mix/active")
+            .or_else(|| first_error(&self.preview, "mix/preview"))
     }
 }

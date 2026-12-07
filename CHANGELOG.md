@@ -25,5 +25,6 @@ All notable changes to this crate are documented here. The format follows
 ### Fixed
 
 - Continuous vMix pushes can no longer keep queued commands or gate preparation from making progress.
+- `State::parse_unique` rejects child elements inside text-only state fields so adjacent text cannot be joined into a different switcher value.
 
 [Unreleased]: https://github.com/GrantSparks/grafton-vmix/commits/main

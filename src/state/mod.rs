@@ -179,7 +179,8 @@ impl State {
     /// read.
     /// The playlist accepts both `<playList>` and `<playlist>` and
     /// prefers `<playList>` when both are present. Use
-    /// [`State::parse_unique`] to reject repeated single-value elements.
+    /// [`State::parse_unique`] to reject repeated single-value elements and
+    /// child elements inside scalar text fields.
     ///
     /// # Errors
     ///
@@ -196,13 +197,20 @@ impl State {
     /// `<dynamic>` slots, and the two buses within each `<mix>`. The two
     /// playlist spellings count as one field.
     ///
+    /// Text-only fields accept text and CDATA and reject child elements.
+    /// This applies to top-level scalar fields such as `<active>` and
+    /// `<preset>`, dynamic slots, the bus fields of a mix, overlay input
+    /// numbers, and input title field values.
+    ///
     /// Collections retain all entries in document order. Missing values,
-    /// unreadable values and unmodeled elements follow [`State::parse`].
+    /// unreadable values and extensions inside containers follow
+    /// [`State::parse`].
     ///
     /// # Errors
     ///
     /// Fails on the same documents as [`State::parse`] and on documents
-    /// that repeat a modeled single-value element in its parent.
+    /// that repeat a modeled single-value element or put child elements
+    /// inside a modeled text-only field.
     pub fn parse_unique(document: &str) -> Result<Self, ParseError> {
         Self::parse_document(document, true)
     }
@@ -210,10 +218,8 @@ impl State {
     fn parse_document(document: &str, unique: bool) -> Result<Self, ParseError> {
         let raw: xml::RawState =
             crate::xml::parse(document, "vmix").map_err(|error| ParseError(error.to_string()))?;
-        if unique && let Some(element) = raw.duplicate_element() {
-            return Err(ParseError(format!(
-                "duplicate vMix state element {element}"
-            )));
+        if unique && let Some(error) = raw.structure_error() {
+            return Err(ParseError(error.to_string()));
         }
         Ok(Self::from(raw))
     }
@@ -396,7 +402,7 @@ impl From<xml::RawState> for State {
                 .into_iter()
                 .map(|overlay| Overlay {
                     number: number(overlay.number.as_deref()).unwrap_or(0),
-                    input: bus(Some(&overlay.input)),
+                    input: bus(Some(&overlay.input.value)),
                 })
                 .collect(),
             transitions: raw
@@ -567,7 +573,7 @@ impl From<xml::RawInput> for Input {
                 kind,
                 index: number(field.index.as_deref()).unwrap_or(0),
                 name: identifier(field.name.as_deref()).unwrap_or_default(),
-                value: field.value,
+                value: field.value.value,
             });
         }
         Self {
