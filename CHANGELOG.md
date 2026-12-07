@@ -27,5 +27,6 @@ All notable changes to this crate are documented here. The format follows
 - Continuous vMix pushes can no longer keep queued commands or gate preparation from making progress.
 - `State::parse_unique` rejects child elements inside text-only state fields so adjacent text cannot be joined into a different switcher value.
 - `State::parse_unique` rejects duplicate input numbers and keys, overlay, transition and mix numbers, and output type and number pairs. Input titles may repeat.
+- The simulator no longer acknowledges a function whose document edit cannot apply: a change whose element or attribute the document lacks changes nothing and is listed by `uncharacterised()`. One markup scanner now finds every element and attribute it reads or edits, so a title such as `Mic volume=`, a `>` inside a value, a comment or a nested `<mix>` no longer misdirects an edit, and a document whose markup it cannot read to its end is refused with `InvalidData`.
 
 [Unreleased]: https://github.com/GrantSparks/grafton-vmix/commits/main

@@ -2435,3 +2435,43 @@ async fn dropping_the_client_stops_reconnecting() {
     .await;
     assert!(end.is_ok(), "events ended");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_title_that_names_an_attribute_leaves_the_attribute_to_its_setter() {
+    let (sim, client, _events) = connected(builder()).await;
+    client
+        .function(Function::set_input_name(1, "Mic volume="))
+        .await
+        .unwrap();
+    sim.wait_for_effect(|effect| {
+        matches!(
+            &effect.kind,
+            sim::EffectKind::Rename { input: 1, title } if title == "Mic volume="
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        client
+            .xml_text("vmix/inputs/input[1]/@volume")
+            .await
+            .unwrap(),
+        "100"
+    );
+    client.function(Function::set_volume(1, 50)).await.unwrap();
+    let state = client.state().await.unwrap();
+    let input = &state.inputs[0];
+    assert_eq!(
+        (
+            input.title.as_str(),
+            input.short_title.as_str(),
+            input.text.as_str()
+        ),
+        ("Mic volume=", "Mic volume=", "Mic volume=")
+    );
+    assert_eq!(
+        input.audio.as_ref().and_then(|audio| audio.volume),
+        Some(6.25)
+    );
+    assert!(sim.uncharacterised().await.is_empty());
+}
