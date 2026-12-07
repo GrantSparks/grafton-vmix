@@ -306,6 +306,33 @@ mod support {
         lose(sim, client, 1).await;
     }
 
+    /// A peer that sends `greeting` on accepting a connection, then, for each
+    /// step in turn, reads exactly the bytes the client must write and
+    /// writes the step's reply. It then reads until the client closes the
+    /// connection, and the task fails if the client wrote anything more.
+    pub(crate) async fn scripted(
+        greeting: &'static str,
+        steps: Vec<(&'static str, &'static str)>,
+    ) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let peer = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            stream.set_nodelay(true).unwrap();
+            stream.write_all(greeting.as_bytes()).await.unwrap();
+            for (expected, reply) in steps {
+                let mut written = vec![0; expected.len()];
+                stream.read_exact(&mut written).await.unwrap();
+                assert_eq!(String::from_utf8_lossy(&written), expected);
+                stream.write_all(reply.as_bytes()).await.unwrap();
+            }
+            let mut rest = Vec::new();
+            stream.read_to_end(&mut rest).await.unwrap();
+            assert_eq!(String::from_utf8_lossy(&rest), "");
+        });
+        (address, peer)
+    }
+
     /// Whether the peer of `stream` has closed it.
     pub(crate) async fn closed_by_peer(stream: &mut tokio::net::TcpStream) -> bool {
         let mut buffer = [0; 64];
@@ -2175,7 +2202,7 @@ async fn tally_pushes_arrive_as_events() {
 }
 
 #[tokio::test]
-async fn a_pending_tally_takes_the_first_tally_line() {
+async fn a_pending_tally_is_answered_by_its_reply_after_an_earlier_push() {
     let (sim, client, mut events) = connected(builder().command_timeout(ms(2000))).await;
     client.subscribe(Subscription::Tally).await.unwrap();
     let current = next_tally(&mut events).await;
@@ -2188,15 +2215,19 @@ async fn a_pending_tally_takes_the_first_tally_line() {
     });
     sim.wait_for_command(|line| line == "TALLY").await.unwrap();
     sim.inject_event("TALLY OK 2001").await;
-    // The push cannot be told apart from the reply, and the first tally line
-    // answers the query.
-    assert_eq!(pending.await.unwrap().unwrap().as_str(), "2001");
-    // Every tally line is delivered and counted, in the order vMix sent them:
-    // the push, then the reply.
+    // The push came before the reply, and the reply is the last tally line
+    // before the fence.
+    assert_eq!(pending.await.unwrap().unwrap().to_string(), current);
+    // Both were counted before the query was answered, and both are
+    // delivered, in the order vMix sent them.
+    assert_eq!(pushes(&client), (3, 0));
     assert_eq!(next_tally(&mut events).await, "2001");
     assert_eq!(next_tally(&mut events).await, current);
-    assert_eq!(pushes(&client), (3, 0));
     assert_eq!(client.connection().map(|info| info.id.get()), Some(1));
+    assert_eq!(
+        sim.commands().await,
+        ["SUBSCRIBE TALLY", "TALLY", "VERSION"]
+    );
 }
 
 #[tokio::test]
@@ -2223,6 +2254,10 @@ async fn a_pending_activator_takes_only_its_own_line() {
     assert_eq!(next_activator(&mut events).await, "InputPreview 3 1");
     assert_eq!(next_activator(&mut events).await, "Input 1 1");
     assert_eq!(client.connection().map(|info| info.id.get()), Some(1));
+    assert_eq!(
+        sim.commands().await,
+        ["SUBSCRIBE ACTS", "ACTS Input", "VERSION"]
+    );
 }
 
 #[tokio::test]
@@ -2277,7 +2312,7 @@ async fn a_tally_reply_is_counted_only_while_subscribed() {
     let current = next_tally(&mut events).await;
     assert_eq!(pushes(&client), (1, 0));
     // The reply cannot be told apart from a push, so it is delivered and
-    // counted as one, before the query is answered.
+    // counted as one, before the query is answered: one event, one count.
     assert_eq!(client.tally().await.unwrap().to_string(), current);
     assert_eq!(pushes(&client), (2, 0));
     assert_eq!(next_tally(&mut events).await, current);
@@ -2287,16 +2322,138 @@ async fn a_tally_reply_is_counted_only_while_subscribed() {
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
     assert_eq!(pushes(&client), (2, 0));
     assert!(quiet(&mut events, ms(50)).await);
-    // Each query wrote its own line and nothing else.
+    // Only the subscribed query wrote a fence.
     assert_eq!(
         sim.commands().await,
         [
             "TALLY",
             "SUBSCRIBE TALLY",
             "TALLY",
+            "VERSION",
             "UNSUBSCRIBE TALLY",
             "TALLY",
             "VERSION"
+        ]
+    );
+}
+
+/// Every byte the simulator received on its `n`th connection.
+async fn written(sim: &SimServer, n: u64) -> String {
+    sim.transcript()
+        .await
+        .iter()
+        .filter(|exchange| {
+            exchange.connection.get() == n && exchange.direction == Direction::Received
+        })
+        .map(|exchange| String::from_utf8_lossy(&exchange.bytes))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_query_is_fenced_only_while_its_topic_is_subscribed() {
+    let (sim, client, mut events) = connected(builder()).await;
+    // Subscribed to nothing, each query is written alone, and its reply is
+    // no event.
+    let tally = client.tally().await.unwrap();
+    assert_eq!(program(&client).await, Some(1));
+    assert_eq!(pushes(&client), (0, 0));
+    assert_eq!(sim.commands().await, ["TALLY", "ACTS Input"]);
+    assert_eq!(written(&sim, 1).await, "TALLY\r\nACTS Input\r\n");
+    // A subscription fences only the query whose reply has its pushes'
+    // shape.
+    client.subscribe(Subscription::Activators).await.unwrap();
+    assert_eq!(client.tally().await.unwrap(), tally);
+    assert_eq!(pushes(&client), (0, 0));
+    assert_eq!(program(&client).await, Some(1));
+    assert_eq!(pushes(&client), (0, 1));
+    assert_eq!(next_activator(&mut events).await, "Input 1 1");
+    assert!(quiet(&mut events, ms(50)).await);
+    assert_eq!(
+        written(&sim, 1).await,
+        "TALLY\r\nACTS Input\r\nSUBSCRIBE ACTS\r\nTALLY\r\nACTS Input\r\nVERSION\r\n"
+    );
+}
+
+#[tokio::test]
+async fn a_refused_fenced_query_is_rejected_and_its_fence_consumed() {
+    let (sim, client, mut events) = connected(builder()).await;
+    client.subscribe(Subscription::Activators).await.unwrap();
+    assert!(matches!(
+        client.activator("Overlay1").await,
+        Err(Error::Rejected(message)) if message == "No Input"
+    ));
+    // The fence's reply was read with the query: the next command reads its
+    // own, on the same connection.
+    assert_eq!(client.version().await.unwrap(), "29.0.0.47");
+    assert_eq!(client.connection().map(|info| info.id.get()), Some(1));
+    assert_eq!(pushes(&client), (0, 0));
+    assert!(quiet(&mut events, ms(50)).await);
+    assert_eq!(
+        sim.commands().await,
+        ["SUBSCRIBE ACTS", "ACTS Overlay1", "VERSION", "VERSION"]
+    );
+}
+
+#[tokio::test]
+async fn a_query_issued_right_after_subscribe_is_fenced() {
+    let (sim, client, mut events) = connected(builder()).await;
+    // The subscription is queued first, so its SUBSCRIBE is written first.
+    let (subscribed, tally) = tokio::join!(client.subscribe(Subscription::Tally), client.tally());
+    subscribed.unwrap();
+    let tally = tally.unwrap().to_string();
+    // The tally that follows SUBSCRIBE TALLY and the reply are both tally
+    // lines before the fence; the reply, the later, answers.
+    assert_eq!(pushes(&client), (2, 0));
+    assert_eq!(next_tally(&mut events).await, tally);
+    assert_eq!(next_tally(&mut events).await, tally);
+    assert_eq!(
+        sim.commands().await,
+        ["SUBSCRIBE TALLY", "TALLY", "VERSION"]
+    );
+}
+
+#[tokio::test]
+async fn a_query_racing_unsubscribe_follows_its_connections_subscription() {
+    let (sim, client, mut events) = connected(builder().command_timeout(ms(2000))).await;
+    client.subscribe(Subscription::Tally).await.unwrap();
+    let current = next_tally(&mut events).await;
+    // Unsubscribing while a fenced query waits for its reply: the query was
+    // written subscribed, so it is answered through its fence, and its
+    // reply is an event.
+    let mut faults = Faults::default();
+    faults.reply_delay = ms(300);
+    sim.set_faults(faults).await;
+    let pending = tokio::spawn({
+        let client = client.clone();
+        async move { client.tally().await }
+    });
+    sim.wait_for_command(|line| line == "TALLY").await.unwrap();
+    client.unsubscribe(Subscription::Tally).await.unwrap();
+    assert_eq!(pending.await.unwrap().unwrap().to_string(), current);
+    assert_eq!(next_tally(&mut events).await, current);
+    assert_eq!(pushes(&client), (2, 0));
+    sim.set_faults(Faults::default()).await;
+    // A query issued after an unsubscribe is written once vMix has
+    // acknowledged it, so it is no longer fenced, though the client forgot
+    // the subscription before either was written.
+    client.subscribe(Subscription::Tally).await.unwrap();
+    assert_eq!(next_tally(&mut events).await, current);
+    let (unsubscribed, tally) =
+        tokio::join!(client.unsubscribe(Subscription::Tally), client.tally());
+    unsubscribed.unwrap();
+    assert_eq!(tally.unwrap().to_string(), current);
+    assert_eq!(pushes(&client), (3, 0));
+    assert!(quiet(&mut events, ms(50)).await);
+    assert_eq!(
+        sim.commands().await,
+        [
+            "SUBSCRIBE TALLY",
+            "TALLY",
+            "VERSION",
+            "UNSUBSCRIBE TALLY",
+            "SUBSCRIBE TALLY",
+            "UNSUBSCRIBE TALLY",
+            "TALLY"
         ]
     );
 }
@@ -2353,11 +2510,9 @@ async fn pushes_after(events: &mut Events, before: u64, count: u64) -> Vec<Strin
 }
 
 // A query on a connection subscribed to its topic, while vMix changes that
-// topic. The query's answer is not asserted yet: until it can be told apart
-// from a push, the first line of its shape answers it, and here that line is
-// a tally vMix had already superseded when it replied.
+// topic: the tally pushed for each cut comes before the reply.
 #[tokio::test]
-async fn a_tally_query_racing_two_cuts_delivers_every_tally_line() {
+async fn a_tally_query_racing_two_cuts_delivers_every_line_and_answers_the_latest() {
     let (sim, client, mut events) = connected(builder().command_timeout(ms(2000))).await;
     client.subscribe(Subscription::Tally).await.unwrap();
     assert!(next_tally(&mut events).await.starts_with("1002"));
@@ -2372,7 +2527,7 @@ async fn a_tally_query_racing_two_cuts_delivers_every_tally_line() {
     sim.wait_for_command(|line| line == "TALLY").await.unwrap();
     sim.operate(OperatorAction::Cut(3)).await;
     sim.operate(OperatorAction::Cut(4)).await;
-    pending.await.unwrap().unwrap();
+    let answer = pending.await.unwrap().unwrap().to_string();
     // Input 3 cut to Program, input 4 cut to Program, then the reply: the
     // lines the simulator sent, in order.
     let delivered = pushes_after(&mut events, before, 3).await;
@@ -2381,6 +2536,8 @@ async fn a_tally_query_racing_two_cuts_delivers_every_tally_line() {
     assert_eq!(delivered[2], delivered[1]);
     assert_eq!(delivered, sent_after(&sim, 1, "TALLY").await);
     assert_eq!(client.pushes(Subscription::Tally), before + 3);
+    // The reply answers: the tally with input 4 on Program.
+    assert_eq!(answer, delivered[2]);
     // Nothing else follows: a round trip reads every line sent before it.
     sim.set_faults(Faults::default()).await;
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
@@ -2389,11 +2546,9 @@ async fn a_tally_query_racing_two_cuts_delivers_every_tally_line() {
 }
 
 // A query on a connection subscribed to its topic, while vMix changes that
-// topic. The query's answer is not asserted yet: until it can be told apart
-// from a push, the first line of its shape answers it, and here that line is
-// the edge of input 1 leaving Program.
+// topic: both edges of the cut come before the reply.
 #[tokio::test]
-async fn an_activator_query_racing_a_cut_delivers_both_edges() {
+async fn an_activator_query_racing_a_cut_delivers_both_edges_and_answers_the_activation() {
     let (sim, client, mut events) = connected(builder().command_timeout(ms(2000))).await;
     client.subscribe(Subscription::Activators).await.unwrap();
     let before = client.pushes(Subscription::Activators);
@@ -2408,13 +2563,19 @@ async fn an_activator_query_racing_a_cut_delivers_both_edges() {
         .await
         .unwrap();
     sim.operate(OperatorAction::Cut(3)).await;
-    pending.await.unwrap().unwrap();
+    let program = pending.await.unwrap().unwrap();
     // Input 1 left Program, input 3 on Program, then the reply: the lines
     // the simulator sent, in order.
     let delivered = pushes_after(&mut events, before, 3).await;
     assert_eq!(delivered, ["Input 1 0", "Input 3 1", "Input 3 1"]);
     assert_eq!(delivered, sent_after(&sim, 1, "ACTS Input").await);
     assert_eq!(client.pushes(Subscription::Activators), before + 3);
+    // The reply answers: input 3 on Program.
+    assert_eq!(program.to_string(), "Input 3 1");
+    assert_eq!(
+        (program.name(), program.input(), program.value()),
+        ("Input", Some(3), "1")
+    );
     // Nothing else follows: a round trip reads every line sent before it.
     sim.set_faults(Faults::default()).await;
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
@@ -2448,6 +2609,7 @@ async fn a_reply_is_a_push_from_the_written_subscribe_to_the_acknowledged_unsubs
             "ACTS Input",
             "SUBSCRIBE ACTS",
             "ACTS Input",
+            "VERSION",
             "UNSUBSCRIBE ACTS",
             "ACTS Input",
             "VERSION"
@@ -2472,23 +2634,390 @@ async fn a_refused_subscribe_still_counts_its_topic_as_subscribed() {
 
 #[tokio::test]
 async fn a_new_connection_takes_its_topics_from_the_subscriptions_it_sends() {
-    let (sim, client, mut events) = connected(reconnecting()).await;
+    let (sim, client, mut events) = connected(reconnecting().command_timeout(ms(2000))).await;
     client.subscribe(Subscription::Activators).await.unwrap();
+    // A query issued while vMix holds its acknowledgement of the re-sent
+    // subscription is written after it, so it is fenced.
+    let mut faults = Faults::default();
+    faults.reply_delay = ms(300);
+    sim.set_next_connection_faults(faults).await;
     lose(&sim, &client, 1).await;
     assert_eq!(next_connected(&mut events).await.id.get(), 2);
-    // The re-sent subscription is written before the query, so the reply is
-    // a push.
+    sim.wait_for_exchange(|exchange| {
+        exchange.connection.get() == 2
+            && exchange.direction == Direction::Received
+            && exchange.bytes == b"SUBSCRIBE ACTS\r\n"
+    })
+    .await
+    .unwrap();
     assert_eq!(program(&client).await, Some(1));
     assert_eq!(pushes(&client), (0, 1));
     assert_eq!(next_activator(&mut events).await, "Input 1 1");
-    assert_eq!(received(&sim, 2).await, ["SUBSCRIBE ACTS", "ACTS Input"]);
+    assert_eq!(
+        received(&sim, 2).await,
+        ["SUBSCRIBE ACTS", "ACTS Input", "VERSION"]
+    );
+    // So is one issued once it is acknowledged: the tally that follows
+    // SUBSCRIBE TALLY shows the acknowledgement was read.
+    client.subscribe(Subscription::Tally).await.unwrap();
+    assert_eq!(next_tally_position(&mut events).await, (2, 1));
+    lose(&sim, &client, 2).await;
+    assert_eq!(next_connected(&mut events).await.id.get(), 3);
+    assert_eq!(next_tally_position(&mut events).await, (3, 2));
+    let tally = client.tally().await.unwrap();
+    assert_eq!(next_tally(&mut events).await, tally.to_string());
+    assert_eq!(program(&client).await, Some(1));
+    assert_eq!(next_activator(&mut events).await, "Input 1 1");
+    assert_eq!(pushes(&client), (3, 2));
+    assert_eq!(
+        received(&sim, 3).await,
+        [
+            "SUBSCRIBE ACTS",
+            "SUBSCRIBE TALLY",
+            "TALLY",
+            "VERSION",
+            "ACTS Input",
+            "VERSION"
+        ]
+    );
     // A connection with no subscription to send starts with no topics.
     client.unsubscribe(Subscription::Activators).await.unwrap();
+    client.unsubscribe(Subscription::Tally).await.unwrap();
     client.connect(sim.local_addr()).await.unwrap();
     assert_eq!(program(&client).await, Some(1));
+    client.tally().await.unwrap();
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
-    assert_eq!(pushes(&client), (0, 1));
-    assert_eq!(received(&sim, 3).await, ["ACTS Input", "VERSION"]);
+    assert_eq!(pushes(&client), (3, 2));
+    assert_eq!(received(&sim, 4).await, ["ACTS Input", "TALLY", "VERSION"]);
+}
+
+/// The steps of a scripted peer up to a client's `SUBSCRIBE TALLY`, answered
+/// with the tally `10`.
+const SUBSCRIBED_TO_TALLY: (&str, &str) = (
+    "SUBSCRIBE TALLY\r\n",
+    "SUBSCRIBE OK TALLY Subscribed\r\nTALLY OK 10\r\n",
+);
+
+/// A client connected to `address`, which never greets in time, and
+/// subscribed to tally, with the tally that follows `SUBSCRIBE TALLY`
+/// taken.
+async fn subscribed_without_greeting(address: std::net::SocketAddr) -> (Client, Events) {
+    let client = builder().greeting_timeout(ms(50)).build();
+    let mut events = client.events();
+    let connected = client.connect(address).await;
+    assert!(matches!(
+        connected,
+        Ok(ConnectionInfo { version: None, .. })
+    ));
+    assert!(client.subscribe(Subscription::Tally).await.is_ok());
+    assert_eq!(next_tally(&mut events).await, "10");
+    (client, events)
+}
+
+#[tokio::test]
+async fn a_late_greeting_before_a_fenced_querys_answer_is_dropped() {
+    let (address, peer) = scripted(
+        "",
+        vec![
+            SUBSCRIBED_TO_TALLY,
+            // The fence's reply follows the query's, so a VERSION OK before
+            // it is the greeting.
+            (
+                "TALLY\r\nVERSION\r\n",
+                "VERSION OK 29.0.0.47\r\nTALLY OK 01\r\nVERSION OK 29.0.0.47\r\n",
+            ),
+            // No second fence: the next bytes are the next command's.
+            ("XMLTEXT vmix/version\r\n", "XMLTEXT OK 29.0.0.47\r\n"),
+        ],
+    )
+    .await;
+    let (client, mut events) = subscribed_without_greeting(address).await;
+    assert_eq!(client.tally().await.unwrap().as_str(), "01");
+    assert_eq!(next_tally(&mut events).await, "01");
+    assert_eq!(client.xml_text("vmix/version").await.unwrap(), "29.0.0.47");
+    assert_eq!(pushes(&client), (2, 0));
+    assert_eq!(client.connection().map(|info| info.id.get()), Some(1));
+    client.disconnect().await;
+    peer.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_late_greeting_after_a_fenced_querys_answer_takes_a_second_fence() {
+    // The VERSION OK after the reply was the greeting: the first fence's
+    // reply and the second's follow, with a push before them.
+    let (address, peer) = scripted(
+        "",
+        vec![
+            SUBSCRIBED_TO_TALLY,
+            (
+                "TALLY\r\nVERSION\r\n",
+                "TALLY OK 01\r\nVERSION OK 29.0.0.47\r\n",
+            ),
+            (
+                "VERSION\r\n",
+                "TALLY OK 02\r\nVERSION OK 29.0.0.47\r\nVERSION OK 29.0.0.47\r\n",
+            ),
+            ("XMLTEXT vmix/version\r\n", "XMLTEXT OK 29.0.0.47\r\n"),
+        ],
+    )
+    .await;
+    let (client, mut events) = subscribed_without_greeting(address).await;
+    // The exchange ends at the first fence's reply. The push before it is
+    // the last tally line, and answers.
+    assert_eq!(client.tally().await.unwrap().as_str(), "02");
+    assert_eq!(next_tally(&mut events).await, "01");
+    assert_eq!(next_tally(&mut events).await, "02");
+    // The second fence's reply is dropped in the greeting's place.
+    assert_eq!(client.xml_text("vmix/version").await.unwrap(), "29.0.0.47");
+    assert_eq!(pushes(&client), (3, 0));
+    assert_eq!(client.connection().map(|info| info.id.get()), Some(1));
+    client.disconnect().await;
+    peer.await.unwrap();
+
+    // The VERSION OK after the reply was the first fence's: the exchange
+    // ends at the second fence's reply, and the greeting may still come.
+    let (address, peer) = scripted(
+        "",
+        vec![
+            SUBSCRIBED_TO_TALLY,
+            (
+                "TALLY\r\nVERSION\r\n",
+                "TALLY OK 01\r\nVERSION OK 29.0.0.47\r\n",
+            ),
+            ("VERSION\r\n", "VERSION OK 29.0.0.47\r\n"),
+            // The greeting arrives during the next command.
+            (
+                "XMLTEXT vmix/version\r\n",
+                "VERSION OK 29.0.0.47\r\nXMLTEXT OK 29.0.0.47\r\n",
+            ),
+        ],
+    )
+    .await;
+    let (client, mut events) = subscribed_without_greeting(address).await;
+    assert_eq!(client.tally().await.unwrap().as_str(), "01");
+    assert_eq!(next_tally(&mut events).await, "01");
+    assert_eq!(client.xml_text("vmix/version").await.unwrap(), "29.0.0.47");
+    assert_eq!(pushes(&client), (2, 0));
+    assert_eq!(client.connection().map(|info| info.id.get()), Some(1));
+    client.disconnect().await;
+    peer.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_fenced_query_whose_fence_is_never_answered_times_out() {
+    let (address, peer) = scripted(
+        "VERSION OK 29.0.0.47\r\n",
+        vec![
+            SUBSCRIBED_TO_TALLY,
+            ("TALLY\r\nVERSION\r\n", "TALLY OK 01\r\n"),
+        ],
+    )
+    .await;
+    let client = builder().command_timeout(ms(150)).build();
+    let mut events = client.events();
+    client.connect(address).await.unwrap();
+    client.subscribe(Subscription::Tally).await.unwrap();
+    assert_eq!(next_tally(&mut events).await, "10");
+    // The reply alone does not answer: the fence's reply must follow.
+    let error = failure(lost(client.tally().await));
+    assert!(
+        matches!(*error, ConnectionError::ReplyTimedOut),
+        "{error:?}"
+    );
+    assert_eq!(next_tally(&mut events).await, "01");
+    let (id, reason) = disconnected(next_change(&mut events).await);
+    assert_eq!(id, 1);
+    assert!(matches!(*failure(reason), ConnectionError::ReplyTimedOut));
+    assert!(client.connection().is_none());
+    assert_eq!(pushes(&client), (2, 0));
+    peer.await.unwrap();
+}
+
+#[tokio::test]
+async fn disconnecting_during_a_fenced_query_answers_it() {
+    let (sim, client, mut events) = connected(builder().command_timeout(ms(2000))).await;
+    client.subscribe(Subscription::Tally).await.unwrap();
+    next_tally(&mut events).await;
+    let mut faults = Faults::default();
+    faults.reply_delay = ms(500);
+    sim.set_faults(faults).await;
+    let pending = tokio::spawn({
+        let client = client.clone();
+        async move { client.tally().await }
+    });
+    sim.wait_for_command(|line| line == "TALLY").await.unwrap();
+    client.disconnect().await;
+    assert!(matches!(
+        lost(pending.await.unwrap()),
+        DisconnectReason::Requested
+    ));
+    assert!(matches!(
+        disconnected(next_change(&mut events).await),
+        (1, DisconnectReason::Requested)
+    ));
+    assert_eq!(pushes(&client), (1, 0));
+}
+
+#[tokio::test]
+async fn a_fence_reply_between_the_edges_of_a_cut_answers_the_deactivation() {
+    let (sim, client, mut events) = connected(builder()).await;
+    client.subscribe(Subscription::Activators).await.unwrap();
+    let before = client.pushes(Subscription::Activators);
+    // vMix replies, sends the first edge of a cut, answers the fence, and
+    // only then sends the second edge.
+    let mut faults = Faults::default();
+    faults
+        .raw_replies
+        .push_back(b"ACTS OK Input 1 1\r\nACTS OK Input 1 0\r\n".to_vec());
+    faults
+        .raw_replies
+        .push_back(b"VERSION OK 29.0.0.47\r\nACTS OK Input 3 1\r\n".to_vec());
+    sim.set_faults(faults).await;
+    let program = client.activator("Input").await.unwrap();
+    // The last line of the reply's shape before the fence answers: input 1
+    // leaving Program, which the event stream reports too.
+    assert_eq!(
+        (program.name(), program.input(), program.value()),
+        ("Input", Some(1), "0")
+    );
+    let delivered = pushes_after(&mut events, before, 3).await;
+    assert_eq!(delivered, ["Input 1 1", "Input 1 0", "Input 3 1"]);
+    assert_eq!(client.pushes(Subscription::Activators), before + 3);
+    assert_eq!(
+        sim.commands().await,
+        ["SUBSCRIBE ACTS", "ACTS Input", "VERSION"]
+    );
+}
+
+/// Pushes the simulator sends around a fenced query's reply, as the text
+/// after `OK`.
+#[derive(Clone, Copy)]
+struct Around {
+    /// Sent before the reply.
+    before: &'static [&'static str],
+    /// Sent after the reply and before the fence's reply.
+    between: &'static [&'static str],
+    /// Sent after the fence's reply.
+    after: &'static [&'static str],
+}
+
+#[tokio::test]
+async fn pushes_around_a_fenced_reply_are_events_and_the_last_before_the_fence_answers() {
+    const TALLY: [Around; 4] = [
+        Around {
+            before: &[],
+            between: &[],
+            after: &[],
+        },
+        Around {
+            before: &["0120"],
+            between: &[],
+            after: &["2100"],
+        },
+        Around {
+            before: &[],
+            between: &["0120"],
+            after: &[],
+        },
+        Around {
+            before: &["0120", "2100"],
+            between: &["0012", "0001"],
+            after: &["1000"],
+        },
+    ];
+    const ACTIVATORS: [Around; 3] = [
+        Around {
+            before: &["Input 1 0", "Input 3 1"],
+            between: &[],
+            after: &[],
+        },
+        Around {
+            before: &[],
+            between: &["Input 1 0", "InputPreview 1 1"],
+            after: &["Input 3 1"],
+        },
+        Around {
+            before: &["InputPreview 3 1"],
+            between: &["Overlay1 2 1"],
+            after: &["Input 2 1"],
+        },
+    ];
+    let run = |subscription: Subscription, around: Around| async move {
+        let (sim, client, mut events) = connected(builder().command_timeout(ms(2000))).await;
+        client.subscribe(subscription).await.unwrap();
+        let tally = subscription == Subscription::Tally;
+        let (query, prefix, reply) = if tally {
+            ("TALLY", "TALLY OK", next_tally(&mut events).await)
+        } else {
+            ("ACTS Input", "ACTS OK", "Input 1 1".to_owned())
+        };
+        let before = client.pushes(subscription);
+        let mut faults = Faults::default();
+        faults.reply_delay = ms(150);
+        sim.set_faults(faults).await;
+        let pending = tokio::spawn({
+            let client = client.clone();
+            async move {
+                if tally {
+                    client.tally().await.map(|tally| tally.to_string())
+                } else {
+                    client
+                        .activator("Input")
+                        .await
+                        .map(|program| program.to_string())
+                }
+            }
+        });
+        // The simulator holds each reply, and reads the fence only once it
+        // has sent the query's reply.
+        sim.wait_for_command(|line| line == query).await.unwrap();
+        for push in around.before {
+            sim.inject_event(&format!("{prefix} {push}")).await;
+        }
+        sim.wait_for_command(|line| line == "VERSION")
+            .await
+            .unwrap();
+        for push in around.between {
+            sim.inject_event(&format!("{prefix} {push}")).await;
+        }
+        let answer = pending.await.unwrap().unwrap();
+        for push in around.after {
+            sim.inject_event(&format!("{prefix} {push}")).await;
+        }
+        let answered: Vec<String> = around
+            .before
+            .iter()
+            .map(|&push| push.to_owned())
+            .chain([reply])
+            .chain(around.between.iter().map(|&push| push.to_owned()))
+            .collect();
+        let sent: Vec<String> = answered
+            .iter()
+            .cloned()
+            .chain(around.after.iter().map(|&push| push.to_owned()))
+            .collect();
+        let count = sent.len() as u64;
+        // Every line sent is delivered, in order, and counted.
+        assert_eq!(pushes_after(&mut events, before, count).await, sent);
+        assert_eq!(sent_after(&sim, 1, query).await, sent);
+        assert_eq!(client.pushes(subscription), before + count);
+        // The last line of the reply's shape before the fence answers.
+        let shaped = answered
+            .iter()
+            .rfind(|line| tally || line.split(' ').next() == Some("Input"));
+        assert_eq!(Some(&answer), shaped, "{sent:?}");
+        assert!(quiet(&mut events, ms(50)).await);
+    };
+    let mut runs = tokio::task::JoinSet::new();
+    for around in TALLY {
+        runs.spawn(run(Subscription::Tally, around));
+    }
+    for around in ACTIVATORS {
+        runs.spawn(run(Subscription::Activators, around));
+    }
+    while let Some(run) = runs.join_next().await {
+        run.unwrap();
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

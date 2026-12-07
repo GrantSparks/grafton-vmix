@@ -15,7 +15,7 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
-use super::protocol::{self, Command, Push, Reading, Topics};
+use super::protocol::{self, Answer, Command, Fence, Push, Reading, Step, Topics};
 use super::{ConnectionId, DisconnectReason, MAX_BODY, MAX_LINE, Shared, Subscription};
 use crate::endpoint::Endpoint;
 use crate::error::{ConnectError, ConnectionError, Error};
@@ -35,7 +35,9 @@ pub(super) struct Socket {
     writer: OwnedWriteHalf,
     /// Bytes of a line whose end has not arrived yet.
     partial: Vec<u8>,
-    /// The greeting did not arrive in time and may still come.
+    /// A `VERSION OK` that answers no command may still come: the greeting,
+    /// which did not arrive in time, or the reply to a second fence written
+    /// in case the greeting was taken for a fence's reply (see [`Fence`]).
     late_greeting: bool,
     /// The topics that may push on this connection, filled by the
     /// subscriptions it sends.
@@ -351,10 +353,9 @@ impl<G: SendGate> Admission for Gated<G> {
     }
 }
 
-/// A command's answer from vMix.
-pub(super) enum Answer {
-    Reply(String),
-    Rejected(String),
+/// The connection ends because `line` was not a line it could take.
+fn unexpected(line: String) -> DisconnectReason {
+    DisconnectReason::failed(ConnectionError::UnexpectedLine(line))
 }
 
 /// Why the client ended the connection, received on the task's `stop`. The
@@ -510,9 +511,7 @@ impl Task {
                 self.shared.push(self.id, pushed);
                 Ok(())
             }
-            None => Err(DisconnectReason::failed(ConnectionError::UnexpectedLine(
-                line,
-            ))),
+            None => Err(unexpected(line)),
         }
     }
 
@@ -617,36 +616,55 @@ impl Task {
         result
     }
 
-    /// Write one command, call `written` if the whole line was written, and
+    /// Write one command, call `written` if the whole of it was written, and
     /// read its answer, routing pushes that arrive first.
     ///
     /// On a connection subscribed to the topic whose pushes have the shape of
-    /// the reply, every line of that shape is routed as a push, since it may
-    /// be one. The first such line also answers the command, though it may be
-    /// a push that came before the reply; the reply then follows as a push.
+    /// the reply, the command is a query: it is written in one write with a
+    /// fence, and answered by [`Task::fenced`].
     async fn exchange(
         &mut self,
         command: &Command,
         written: impl FnOnce(),
     ) -> Result<Answer, DisconnectReason> {
-        let timeout = self.shared.command_timeout;
-        let line = command.line();
-        tokio::select! {
-            biased;
-            wrote = tokio::time::timeout(timeout, self.socket.writer.write_all(line.as_bytes())) => {
-                match wrote {
-                    Ok(Ok(())) => {}
-                    Ok(Err(error)) => {
-                        return Err(DisconnectReason::failed(ConnectionError::WriteFailed(error)));
-                    }
-                    Err(_) => return Err(DisconnectReason::failed(ConnectionError::WriteTimedOut)),
-                }
-            }
-            reason = &mut self.stop => return Err(stopped(reason)),
-        }
+        let fence = Fence::new(command, self.socket.topics);
+        let line = fence.as_ref().map_or_else(|| command.line(), Fence::line);
+        self.write(&line).await?;
         written();
         self.socket.topics.wrote(command);
-        let deadline = Instant::now() + timeout;
+        let deadline = Instant::now() + self.shared.command_timeout;
+        match fence {
+            Some(fence) => self.fenced(fence, deadline).await,
+            None => self.answer(command, deadline).await,
+        }
+    }
+
+    /// Write `bytes` in full within the command timeout, unless the client
+    /// ends the connection first.
+    async fn write(&mut self, bytes: &str) -> Result<(), DisconnectReason> {
+        let timeout = self.shared.command_timeout;
+        tokio::select! {
+            biased;
+            wrote = tokio::time::timeout(timeout, self.socket.writer.write_all(bytes.as_bytes())) => {
+                match wrote {
+                    Ok(Ok(())) => Ok(()),
+                    Ok(Err(error)) => {
+                        Err(DisconnectReason::failed(ConnectionError::WriteFailed(error)))
+                    }
+                    Err(_) => Err(DisconnectReason::failed(ConnectionError::WriteTimedOut)),
+                }
+            }
+            reason = &mut self.stop => Err(stopped(reason)),
+        }
+    }
+
+    /// Read the answer to `command`, written alone, by `deadline`. Pushes
+    /// that arrive first are delivered.
+    async fn answer(
+        &mut self,
+        command: &Command,
+        deadline: Instant,
+    ) -> Result<Answer, DisconnectReason> {
         let version = matches!(command, Command::Version);
         loop {
             let line = within(&mut self.stop, deadline, self.socket.read_line()).await?;
@@ -664,30 +682,42 @@ impl Task {
                     let body = within(&mut self.stop, deadline, read).await?;
                     return Ok(Answer::Reply(body));
                 }
-                Reading::Push(push) => match push.payload() {
+                // A line that may be a push is delivered as one. Only a
+                // fenced query reads a line that may also be its reply.
+                Reading::Push(push) | Reading::Ambiguous(push) => match push.payload() {
                     Some(pushed) => self.shared.push(self.id, pushed),
-                    None => {
-                        return Err(DisconnectReason::failed(ConnectionError::UnexpectedLine(
-                            line,
-                        )));
-                    }
+                    None => return Err(unexpected(line)),
                 },
-                Reading::Ambiguous(push) => {
-                    // A push, whether or not it is also the reply: one that
-                    // cannot be read ends the connection like any other.
-                    let Some(pushed) = push.payload() else {
-                        return Err(DisconnectReason::failed(ConnectionError::UnexpectedLine(
-                            line,
-                        )));
-                    };
-                    self.shared.push(self.id, pushed);
-                    return Ok(Answer::Reply(push.text().to_owned()));
+                Reading::Unexpected => return Err(unexpected(line)),
+            }
+        }
+    }
+
+    /// Read the answer to the query `fence` fences, written with its fence,
+    /// by `deadline`: every line through the fence's reply, delivering each
+    /// push, the query's reply among them. A second fence, written when a
+    /// late greeting may be taken for the first one's reply, has a deadline
+    /// of its own.
+    async fn fenced(
+        &mut self,
+        mut fence: Fence<'_>,
+        mut deadline: Instant,
+    ) -> Result<Answer, DisconnectReason> {
+        loop {
+            let line = within(&mut self.stop, deadline, self.socket.read_line()).await?;
+            match fence.read(self.socket.late_greeting, &line) {
+                Step::Push(push) => match push.payload() {
+                    Some(pushed) => self.shared.push(self.id, pushed),
+                    None => return Err(unexpected(line)),
+                },
+                Step::Refused => {}
+                Step::Greeting => self.socket.late_greeting = false,
+                Step::Refence => {
+                    self.write(&Fence::fence_line()).await?;
+                    deadline = Instant::now() + self.shared.command_timeout;
                 }
-                Reading::Unexpected => {
-                    return Err(DisconnectReason::failed(ConnectionError::UnexpectedLine(
-                        line,
-                    )));
-                }
+                Step::Answered(answer) => return Ok(answer),
+                Step::Unexpected => return Err(unexpected(line)),
             }
         }
     }
