@@ -338,3 +338,15 @@ fn a_flag_that_takes_a_value_accepts_it_inline_or_separately() {
         assert!(server.address.ip().is_loopback(), "{arguments:?}");
     }
 }
+
+#[test]
+fn an_uncaptured_acts_name_is_reported_on_standard_error() {
+    let server = Server::start(&["--listen", "127.0.0.1:0"]);
+    let mut stream = server.connect();
+    assert_eq!(read_line(&mut stream), "VERSION OK 29.0.0.47\r\n");
+    assert_eq!(request(&mut stream, "ACTS Bogus"), "ACTS ER No Input\r\n");
+    assert_eq!(
+        server.stderr.recv_timeout(DEADLINE).expect("a report"),
+        "uncharacterised: ACTS of an activator other than Input, InputPreview or Overlay<n>"
+    );
+}

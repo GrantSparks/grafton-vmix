@@ -784,6 +784,279 @@ async fn a_line_is_answered_by_its_exact_first_word() {
     assert_eq!(sim.xml().await, XML);
     assert!(sim.applied_effects().await.is_empty());
     assert!(sim.function_commands().await.is_empty());
+    // The unknown first words are captured. The rest are forms no capture
+    // shows, recorded once each by description.
+    assert_eq!(
+        sim.uncharacterised().await,
+        [
+            "ACTS of an activator other than Input, InputPreview or Overlay<n>",
+            "TALLY with arguments",
+            "XML with arguments",
+            "XMLTEXT of a path other than vmix/<element> or vmix/inputs/input[<n>]/@<attribute>",
+            "a line that starts with whitespace",
+        ]
+    );
+}
+
+const ACTS_FORM: &str = "ACTS of an activator other than Input, InputPreview or Overlay<n>";
+const XMLTEXT_FORM: &str =
+    "XMLTEXT of a path other than vmix/<element> or vmix/inputs/input[<n>]/@<attribute>";
+const SUBSCRIBE_FORM: &str = "SUBSCRIBE of a topic other than TALLY or ACTS";
+const NO_INPUT: &str = "ACTS ER No Input\r\n";
+const NOT_FOUND: &str = "XMLTEXT ER XML Entry Not Found\r\n";
+
+/// A line, the FUNCTIONs sent first, its expected reply and the form it is
+/// recorded as.
+type Row = (&'static [&'static str], &'static str, String, &'static str);
+
+fn unknown(word: &str) -> String {
+    format!("{word} ER Unknown Command\r\n")
+}
+
+/// The lines of the tables of issue 18, measured on the baseline document.
+fn uncaptured_rows() -> Vec<Row> {
+    let overlay: &[&str] = &["FUNCTION OverlayInput1In Input=5"];
+    let rows: [Row; 36] = [
+        (
+            &["FUNCTION AudioOff Input=1"],
+            "ACTS InputAudio",
+            NO_INPUT.into(),
+            ACTS_FORM,
+        ),
+        (
+            &["FUNCTION MasterAudioOff"],
+            "ACTS MasterAudio",
+            NO_INPUT.into(),
+            ACTS_FORM,
+        ),
+        (&[], "ACTS Streaming", NO_INPUT.into(), ACTS_FORM),
+        (&[], "ACTS InputPlaying", NO_INPUT.into(), ACTS_FORM),
+        (&[], "ACTS Bogus", NO_INPUT.into(), ACTS_FORM),
+        (&[], "ACTS input", NO_INPUT.into(), ACTS_FORM),
+        (&[], "ACTS", unknown("ACTS"), ACTS_FORM),
+        (&[], "ACTS ACTS Input", NO_INPUT.into(), ACTS_FORM),
+        (
+            overlay,
+            "ACTS Overlay+1",
+            "ACTS OK Overlay+1 5 1\r\n".into(),
+            ACTS_FORM,
+        ),
+        (
+            overlay,
+            "ACTS Overlay01",
+            "ACTS OK Overlay01 5 1\r\n".into(),
+            ACTS_FORM,
+        ),
+        (
+            &[],
+            "XMLTEXT vmix/audio/master/@volume",
+            NOT_FOUND.into(),
+            XMLTEXT_FORM,
+        ),
+        (
+            &[],
+            "XMLTEXT vmix/transitions/transition[1]/@effect",
+            NOT_FOUND.into(),
+            XMLTEXT_FORM,
+        ),
+        (
+            &[],
+            "XMLTEXT vmix/overlays/overlay[1]/@number",
+            NOT_FOUND.into(),
+            XMLTEXT_FORM,
+        ),
+        (
+            &[],
+            "XMLTEXT vmix/inputs/input[1]",
+            NOT_FOUND.into(),
+            XMLTEXT_FORM,
+        ),
+        (
+            &[],
+            "XMLTEXT vmix/inputs/input[@number='1']/@title",
+            NOT_FOUND.into(),
+            XMLTEXT_FORM,
+        ),
+        (&[], "XMLTEXT /vmix/version", NOT_FOUND.into(), XMLTEXT_FORM),
+        (
+            &[],
+            "XMLTEXT vmix/version/text()",
+            NOT_FOUND.into(),
+            XMLTEXT_FORM,
+        ),
+        (&[], "XMLTEXT vmix", NOT_FOUND.into(), XMLTEXT_FORM),
+        (&[], "XMLTEXT version", NOT_FOUND.into(), XMLTEXT_FORM),
+        (&[], "XMLTEXT active", NOT_FOUND.into(), XMLTEXT_FORM),
+        (
+            &[],
+            "XMLTEXT vmix/inputs/input[+1]/@title",
+            "XMLTEXT OK NDI Camera1 (Chan 1)\r\n".into(),
+            XMLTEXT_FORM,
+        ),
+        (
+            &[],
+            "XMLTEXT vmix/inputs/input[01]/@title",
+            "XMLTEXT OK NDI Camera1 (Chan 1)\r\n".into(),
+            XMLTEXT_FORM,
+        ),
+        (&[], "XMLTEXT", unknown("XMLTEXT"), XMLTEXT_FORM),
+        (
+            &[],
+            "XMLTEXT XMLTEXT vmix/version",
+            NOT_FOUND.into(),
+            XMLTEXT_FORM,
+        ),
+        (&[], "TALLY x", unknown("TALLY"), "TALLY with arguments"),
+        (&[], "TALLY ", unknown("TALLY"), "TALLY with arguments"),
+        (&[], "TALLY\t", unknown("TALLY"), "TALLY with arguments"),
+        (
+            &[],
+            " TALLY",
+            unknown("TALLY"),
+            "a line that starts with whitespace",
+        ),
+        (&[], "XML extra", unknown("XML"), "XML with arguments"),
+        (
+            &[],
+            "VERSION 1",
+            unknown("VERSION"),
+            "VERSION with arguments",
+        ),
+        (&[], "QUIT now", unknown("QUIT"), "QUIT with arguments"),
+        (&[], "SUBSCRIBE", unknown("SUBSCRIBE"), SUBSCRIBE_FORM),
+        (&[], "SUBSCRIBE FOO", unknown("SUBSCRIBE"), SUBSCRIBE_FORM),
+        (&[], "SUBSCRIBE tally", unknown("SUBSCRIBE"), SUBSCRIBE_FORM),
+        (
+            &[],
+            "UNSUBSCRIBE FOO",
+            unknown("UNSUBSCRIBE"),
+            "UNSUBSCRIBE of a topic other than TALLY or ACTS",
+        ),
+        (&[], "", " ER Unknown Command\r\n".into(), "an empty line"),
+    ];
+    rows.into()
+}
+
+/// Where no capture shows a command's form, the reply is a guess: it is kept
+/// as it was, the document is not changed, and the form is recorded once.
+#[tokio::test]
+async fn an_uncaptured_form_keeps_its_reply_and_is_recorded_once() {
+    for (setup, command, reply, description) in uncaptured_rows() {
+        let sim = SimServer::builder()
+            .clock(ClockMode::Manual)
+            .start()
+            .await
+            .expect("simulator");
+        let mut stream = connect(&sim).await;
+        for function in setup {
+            assert_eq!(request(&mut stream, function).await, OK, "{function:?}");
+        }
+        sim.advance(Duration::from_secs(1)).await;
+        let before = sim.uncharacterised().await;
+        let document = sim.xml().await;
+        assert_eq!(request(&mut stream, command).await, reply, "{command:?}");
+        sim.advance(Duration::from_secs(1)).await;
+        let mut expected = before;
+        expected.push(description.to_owned());
+        expected.sort();
+        expected.dedup();
+        assert_eq!(sim.uncharacterised().await, expected, "{command:?}");
+        assert_eq!(sim.xml().await, document, "{command:?}");
+    }
+}
+
+/// An `XMLTEXT` never answers with markup: an element with child elements is
+/// answered with its text content, as vMix is inferred to answer.
+#[tokio::test]
+async fn xmltext_of_an_element_with_child_elements_answers_its_text_without_markup() {
+    let document = "<vmix><version>29.0.0.47</version><audio><master volume=\"100\">a&amp;b<!-- c --></master>x<bus>y</bus><empty /></audio><inputs><input number=\"1\" title=\"T\" /></inputs><active>1</active><preview>2</preview></vmix>\r\n";
+    let sim = manual(document).await;
+    let mut stream = connect(&sim).await;
+    assert_eq!(
+        request(&mut stream, "XMLTEXT vmix/audio").await,
+        "XMLTEXT OK a&bxy\r\n"
+    );
+    assert_eq!(
+        sim.uncharacterised().await,
+        [
+            "XMLTEXT of a value with an XML entity",
+            "XMLTEXT of an element with child elements"
+        ]
+    );
+    assert_eq!(
+        request(&mut stream, "XMLTEXT vmix/inputs").await,
+        "XMLTEXT OK \r\n"
+    );
+    assert_eq!(
+        request(&mut stream, "XMLTEXT vmix").await,
+        NOT_FOUND,
+        "the root is no element of the root"
+    );
+    assert_eq!(
+        request(&mut stream, "XMLTEXT vmix/audio/master").await,
+        NOT_FOUND,
+        "a path below an element is no element of the root"
+    );
+    assert_eq!(sim.xml().await, document);
+}
+
+/// The same on the baseline document, which the issue measured.
+#[tokio::test]
+async fn xmltext_of_a_baseline_container_carries_no_markup() {
+    for path in ["vmix/audio", "vmix/inputs"] {
+        let sim = SimServer::builder()
+            .clock(ClockMode::Manual)
+            .start()
+            .await
+            .expect("simulator");
+        let mut stream = connect(&sim).await;
+        let reply = request(&mut stream, &format!("XMLTEXT {path}")).await;
+        assert!(reply.starts_with("XMLTEXT OK "), "{path}: {reply:?}");
+        assert!(!reply.contains(['<', '>']), "{path}: {reply:?}");
+        assert_eq!(
+            sim.uncharacterised().await,
+            ["XMLTEXT of an element with child elements"],
+            "{path}"
+        );
+    }
+}
+
+/// Every form the corpus captures is answered without a record.
+#[tokio::test]
+async fn captured_forms_of_every_command_record_nothing() {
+    let sim = manual(XML).await;
+    let mut stream = connect(&sim).await;
+    for (command, reply) in [
+        ("VERSION", "VERSION OK 29.0.0.47\r\n"),
+        ("TALLY", "TALLY OK 12\r\n"),
+        ("ACTS Input", "ACTS OK Input 1 1\r\n"),
+        ("ACTS InputPreview", "ACTS OK InputPreview 2 1\r\n"),
+        ("ACTS Overlay1", NO_INPUT),
+        ("ACTS Overlay12", NO_INPUT),
+        ("XMLTEXT vmix/version", "XMLTEXT OK 29.0.0.47\r\n"),
+        ("XMLTEXT vmix/preset", "XMLTEXT OK test\r\n"),
+        ("XMLTEXT vmix/noSuchEntry", NOT_FOUND),
+        ("XMLTEXT vmix/inputs/input[1]/@title", "XMLTEXT OK A\r\n"),
+        ("NOTACOMMAND", "NOTACOMMAND ER Unknown Command\r\n"),
+        (
+            "NOTACOMMAND with arguments",
+            "NOTACOMMAND ER Unknown Command\r\n",
+        ),
+        ("UNSUBSCRIBE TALLY", "UNSUBSCRIBE OK TALLY Unsubscribed\r\n"),
+        ("UNSUBSCRIBE ACTS", "UNSUBSCRIBE OK ACTS Unsubscribed\r\n"),
+    ] {
+        assert_eq!(request(&mut stream, command).await, reply, "{command:?}");
+    }
+    assert_eq!(subscribe(&mut stream).await, "TALLY OK 12\r\n");
+    send(&mut stream, "XML").await;
+    let header = line(&mut stream).await;
+    let length: usize = header
+        .strip_prefix("XML ")
+        .and_then(|length| length.trim().parse().ok())
+        .expect("XML header");
+    let mut body = vec![0; length];
+    stream.read_exact(&mut body).await.expect("XML body");
+    assert_eq!(request(&mut stream, "QUIT").await, "QUIT OK Bye\r\n");
     assert!(sim.uncharacterised().await.is_empty());
 }
 
