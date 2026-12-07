@@ -13,7 +13,11 @@
 //! Attributes use quick-xml's `@name` convention; element content uses
 //! `$value`.
 
-use std::{collections::HashSet, fmt, hash::Hash};
+use std::{
+    collections::HashSet,
+    fmt,
+    hash::{Hash, Hasher},
+};
 
 use serde::de::{IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
@@ -163,9 +167,10 @@ impl RawState {
                 first_duplicate(
                     inputs
                         .iter()
-                        .filter_map(|input| identifier_text(input.key.as_deref())),
+                        .filter_map(|input| identifier_text(input.key.as_deref()))
+                        .map(InputKey),
                 )
-                .map(StructureError::DuplicateInputKey)
+                .map(|key| StructureError::DuplicateInputKey(key.0))
             })
             .or_else(|| {
                 duplicate_number(
@@ -204,9 +209,30 @@ fn duplicate_number<'a>(
         .map(|number| StructureError::DuplicateNumber { collection, number })
 }
 
+/// The first key that repeats an earlier one, as the earlier one is written.
 fn first_duplicate<T: Eq + Hash>(mut keys: impl Iterator<Item = T>) -> Option<T> {
     let mut seen = HashSet::new();
     keys.find_map(|key| seen.replace(key))
+}
+
+/// An input key as [`super::State::find_input`] matches it: two keys that
+/// differ only in ASCII case are one key.
+struct InputKey<'a>(&'a str);
+
+impl PartialEq for InputKey<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.eq_ignore_ascii_case(other.0)
+    }
+}
+
+impl Eq for InputKey<'_> {}
+
+impl Hash for InputKey<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        for byte in self.0.bytes() {
+            state.write_u8(byte.to_ascii_lowercase());
+        }
+    }
 }
 
 #[derive(Default, Deserialize)]

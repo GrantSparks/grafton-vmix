@@ -762,27 +762,50 @@ fn unique_state_rejects_adjacent_and_separated_duplicate_numbers() {
 fn unique_state_rejects_duplicate_input_keys_but_accepts_repeated_titles() {
     let rows = [
         r#"<input number="1" key="Cam-1" title="Camera"/>"#,
-        r#"<input number="2" key="cam-1" title="Camera"/>"#,
+        r#"<input number="2" key="Cam-2" title="Camera"/>"#,
     ];
     let make_document = |entries| format!("<vmix><inputs>{entries}</inputs></vmix>");
     let document = make_document(rows.concat());
     let state = State::parse_unique(&document).unwrap();
     assert_eq!(state, State::parse(&document).unwrap());
     assert_eq!(selected(&state, InputRef::Title("Camera".into())), Some(1));
-    // Keys that differ only in ASCII case are two keys to the parser, and
-    // either selects the first of them in document order.
     assert_eq!(selected(&state, InputRef::Key("Cam-1".into())), Some(1));
-    assert_eq!(selected(&state, InputRef::Key("cam-1".into())), Some(1));
+    assert_eq!(selected(&state, InputRef::Key("cam-2".into())), Some(2));
 
-    let repeated = r#"<input number="3" key=" Cam-1 " title="Different camera"/>"#;
-    for between in ["", rows[1]] {
-        let document = make_document(format!("{}{between}{repeated}", rows[0]));
-        assert!(State::parse(&document).is_ok());
-        assert_eq!(
-            State::parse_unique(&document).unwrap_err().message(),
-            r#"duplicate vMix state input key "Cam-1""#
-        );
+    // A key repeats when `find_input` could not tell the two inputs apart
+    // by it: as written, through surrounding whitespace, or in another
+    // ASCII case. The error names the key as its first input spells it.
+    for key in ["Cam-1", " Cam-1 ", "cam-1", "CAM-1"] {
+        let repeated = format!(r#"<input number="3" key="{key}" title="Different camera"/>"#);
+        for between in ["", rows[1]] {
+            let document = make_document(format!("{}{between}{repeated}", rows[0]));
+            let lenient = State::parse(&document).unwrap();
+            assert_eq!(
+                selected(&lenient, InputRef::Key(key.trim().into())),
+                Some(1),
+                "{key:?}"
+            );
+            assert_eq!(
+                State::parse_unique(&document).unwrap_err().message(),
+                r#"duplicate vMix state input key "Cam-1""#,
+                "{key:?}"
+            );
+        }
     }
+    let lower_first = make_document(format!(
+        r#"<input number="1" key="cam-1"/>{}"#,
+        rows[0].replace(r#"number="1""#, r#"number="2""#)
+    ));
+    assert_eq!(
+        State::parse_unique(&lower_first).unwrap_err().message(),
+        r#"duplicate vMix state input key "cam-1""#
+    );
+
+    // Only ASCII letters match in either case, as in `find_input`.
+    let accented =
+        make_document(r#"<input number="1" key="É"/><input number="2" key="é"/>"#.to_owned());
+    let state = State::parse_unique(&accented).unwrap();
+    assert_eq!(selected(&state, InputRef::Key("é".into())), Some(2));
 }
 
 #[test]

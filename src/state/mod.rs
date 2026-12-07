@@ -205,7 +205,10 @@ impl State {
     ///
     /// Collections retain their document order. Inputs may not repeat a
     /// number or key, and overlays, transitions and mixes may not repeat a
-    /// number. An output is identified by its type and number together.
+    /// number. Two keys that differ only in ASCII case repeat a key:
+    /// [`State::find_input`] matches a key in either case, so it could never
+    /// select the second of them by its key. An output is identified by its
+    /// type and number together.
     /// Input titles can repeat. Identifiers use the same normalization as
     /// [`State::parse`], and missing or unreadable identifiers are skipped
     /// by the uniqueness check. Missing values, unreadable values and
