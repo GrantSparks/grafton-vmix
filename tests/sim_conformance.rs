@@ -137,6 +137,73 @@ async fn every_captured_xml_document_roundtrips_byte_for_byte() {
 }
 
 #[tokio::test]
+async fn every_captured_document_names_listed_inputs_and_the_gate_accepts_it() {
+    let simulator = SimServer::builder()
+        .clock(ClockMode::Manual)
+        .start()
+        .await
+        .expect("baseline simulator");
+    let mut accepted = 0;
+    for directory in std::fs::read_dir(corpus_root()).expect("version corpus") {
+        let directory = directory.expect("capture directory").path();
+        if !directory.is_dir() {
+            continue;
+        }
+        for entry in std::fs::read_dir(&directory).expect("capture entries") {
+            let path = entry.expect("capture entry").path();
+            if path.extension().and_then(|value| value.to_str()) != Some("xml") {
+                continue;
+            }
+            let xml = std::fs::read_to_string(&path).expect("captured XML");
+            simulator
+                .replace_document(xml)
+                .await
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            accepted += 1;
+        }
+    }
+    assert!(accepted > 0, "no captured document found");
+    simulator
+        .replace_document(grafton_vmix::sim::Document::new().to_xml())
+        .await
+        .expect("the default built document");
+}
+
+#[tokio::test]
+async fn a_document_with_a_bus_or_overlay_on_an_unlisted_input_is_refused() {
+    let two = grafton_vmix::sim::Document::new()
+        .input("Colour", "A")
+        .input("Colour", "B");
+    let simulator = SimServer::builder()
+        .xml(two.to_xml())
+        .clock(ClockMode::Manual)
+        .start()
+        .await
+        .expect("two inputs");
+    let served = simulator.xml().await;
+    let bus = two.program(5).preview(0).to_xml();
+    let overlay = served.replace(
+        "<overlay number=\"3\" />",
+        "<overlay number=\"3\">9</overlay>",
+    );
+    assert_ne!(overlay, served);
+    for rejected in [bus, overlay] {
+        let error = SimServer::builder()
+            .xml(rejected.as_str())
+            .start()
+            .await
+            .expect_err("start refuses");
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        let error = simulator
+            .replace_document(rejected)
+            .await
+            .expect_err("replace refuses");
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(simulator.xml().await, served);
+    }
+}
+
+#[tokio::test]
 async fn captured_driving_replies_and_settled_xml_match() {
     assert_driving_directory(&corpus_root().join("drive-20261123-corrected")).await;
 }

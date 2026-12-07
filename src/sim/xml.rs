@@ -524,6 +524,24 @@ fn bus(xml: &str, name: &str) -> Option<u32> {
     element(xml, name)?.parse().ok()
 }
 
+/// The first bus or overlay of the document that names an input it does not
+/// list, described for an error message: Program, Preview, then the overlay
+/// channels in order. A bus or overlay that is missing, empty or not a
+/// number names none.
+pub(super) fn unlisted_reference(xml: &str) -> Option<String> {
+    let listed = |number: u32| input(xml, number).is_some();
+    if let Some(number) = program(xml).filter(|&number| !listed(number)) {
+        return Some(format!("<active> names input {number}"));
+    }
+    if let Some(number) = preview(xml).filter(|&number| !listed(number)) {
+        return Some(format!("<preview> names input {number}"));
+    }
+    (1..=OVERLAY_CHANNELS).find_map(|channel| {
+        let number = overlay(xml, channel).filter(|&number| !listed(number))?;
+        Some(format!("overlay {channel} names input {number}"))
+    })
+}
+
 /// Whether the root has both elements a take writes, `<active>` for
 /// Program and `<preview>` for Preview.
 pub(super) fn has_buses(xml: &str) -> bool {

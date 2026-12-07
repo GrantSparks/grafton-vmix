@@ -197,6 +197,11 @@
 //!   document lists or with a `Value` other than a bus letter;
 //! - `PTZMoveToVirtualInputPosition` of an input that is not virtual;
 //! - a function whose `Input` names no input, other than `PreviewInput`;
+//! - an operator's preview, cut, transition, removal, overlay, volume change
+//!   or mute of an input the document does not list, or of an overlay channel
+//!   it does not list: it changes nothing, and no bus or overlay ever names an
+//!   unlisted input. [`SimBuilder::start`] and [`SimServer::replace_document`]
+//!   refuse such a document too;
 //! - `OverlayInput` requests on a channel the document lacks, with a suffix
 //!   other than `In`, `Out` or `Off`, on an empty channel (`Out`, `Off`), on
 //!   a busy channel (`In`), or toggling a channel showing another input;

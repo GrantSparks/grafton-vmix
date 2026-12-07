@@ -25,6 +25,7 @@ All notable changes to this crate are documented here. The format follows
 
 ### Fixed
 
+- Simulator: no bus or overlay names an input the document does not list. `SimBuilder::xml`, `SimServer::replace_document` and `--xml` refuse such a document, an `OperatorAction` naming an unlisted input or overlay channel is recorded as uncharacterised and changes nothing, and `Document` lists two Blank placeholders when it has fewer than two inputs so its default buses resolve.
 - Continuous vMix pushes can no longer keep queued commands or gate preparation from making progress.
 - `State::parse_unique` rejects child elements inside text-only state fields so adjacent text cannot be joined into a different switcher value.
 - `State::parse_unique` rejects duplicate input numbers and keys, overlay, transition and mix numbers, and output type and number pairs. Input titles may repeat.
