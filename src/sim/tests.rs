@@ -100,7 +100,7 @@ async fn program(sim: &SimServer) -> Option<u32> {
 }
 
 /// The identity of the connection accepted last.
-async fn newest(sim: &SimServer) -> ConnectionId {
+async fn newest(sim: &SimServer) -> SimConnectionId {
     *sim.connections().await.last().expect("an open connection")
 }
 

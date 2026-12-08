@@ -22,7 +22,7 @@ use super::{
     faults::{ConnectFaults, Faults},
     observation::ObservationDelay,
     operator::{OperatorAction, ScheduleId, ScheduledOperatorAction},
-    records::{AppliedEffect, ConnectionId, Exchange},
+    records::{AppliedEffect, Exchange, SimConnectionId},
     switcher::{ExchangeHook, Signals, State},
     timing::Variants,
 };
@@ -408,12 +408,12 @@ impl Inner {
 /// Accept connections until the server stops this task, serving each on its
 /// own task.
 async fn accept(listener: TcpListener, inner: Arc<Inner>) {
-    let mut next = ConnectionId::FIRST;
+    let mut next = SimConnectionId::FIRST;
     let mut connections = JoinSet::new();
     loop {
         tokio::select! {
             accepted = listener.accept() => {
-                let Ok((stream, _)) = accepted else {
+                let Ok((stream, peer)) = accepted else {
                     // A failed accept, such as when the process is out of
                     // file descriptors, passes: try again shortly rather than
                     // stop serving.
@@ -425,6 +425,7 @@ async fn accept(listener: TcpListener, inner: Arc<Inner>) {
                 {
                     let mut state = inner.state.lock().await;
                     state.connections.insert(id);
+                    state.peers.insert(peer, id);
                     state.faults.accepted(id);
                 }
                 let inner = Arc::clone(&inner);
@@ -514,6 +515,12 @@ impl SimServer {
         self.address
     }
 
+    /// The latest connection accepted from `peer`, even if it has closed.
+    /// This works with or without transcript recording.
+    pub async fn connection_from(&self, peer: SocketAddr) -> Option<SimConnectionId> {
+        self.inner.state.lock().await.peers.get(&peer).copied()
+    }
+
     /// Zero of every time the simulator records.
     #[must_use]
     pub fn epoch(&self) -> Instant {
@@ -561,7 +568,7 @@ impl SimServer {
     }
 
     /// The open connections, in the order they were accepted.
-    pub async fn connections(&self) -> Vec<ConnectionId> {
+    pub async fn connections(&self) -> Vec<SimConnectionId> {
         let state = self.inner.state.lock().await;
         state.connections.iter().copied().collect()
     }
@@ -658,7 +665,7 @@ impl SimServer {
     /// [`WaitError`] when it is still open in time.
     pub async fn wait_for_connection_closed(
         &self,
-        connection: ConnectionId,
+        connection: SimConnectionId,
     ) -> Result<(), WaitError> {
         self.inner
             .wait_until(|state| (!state.connections.contains(&connection)).then_some(()))
@@ -754,7 +761,7 @@ impl SimServer {
     /// whether the connection was open: faults for one that is not are
     /// discarded. [`SimServer::set_next_connection_faults`] gives the next
     /// connection accepted its own.
-    pub async fn set_connection_faults(&self, connection: ConnectionId, faults: Faults) -> bool {
+    pub async fn set_connection_faults(&self, connection: SimConnectionId, faults: Faults) -> bool {
         let mut state = self.inner.state.lock().await;
         let open = state.connections.contains(&connection);
         if open {

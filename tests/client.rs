@@ -189,14 +189,14 @@ mod support {
 
     pub(crate) fn disconnected(event: Event) -> (u64, DisconnectReason) {
         match event {
-            Event::Disconnected { id, reason } => (id.get(), reason),
+            Event::Disconnected { connection, reason } => (connection.get(), reason),
             other => panic!("expected Disconnected, got {other:?}"),
         }
     }
 
     pub(crate) fn connection_id(event: Event) -> u64 {
         match event {
-            Event::Connected(info) => info.id.get(),
+            Event::Connected(info) => info.connection.get(),
             other => panic!("expected Connected, got {other:?}"),
         }
     }
@@ -235,17 +235,6 @@ mod support {
         }
     }
 
-    /// The simulator's id for the `n`th connection it accepted, which must
-    /// have exchanged bytes.
-    pub(crate) async fn sim_connection(sim: &SimServer, n: u64) -> sim::ConnectionId {
-        sim.transcript()
-            .await
-            .into_iter()
-            .map(|exchange| exchange.connection)
-            .find(|connection| connection.get() == n)
-            .expect("the connection exchanged bytes")
-    }
-
     /// The command lines the simulator received on its `n`th connection.
     pub(crate) async fn received(sim: &SimServer, n: u64) -> Vec<String> {
         sim.transcript()
@@ -262,24 +251,28 @@ mod support {
             .collect()
     }
 
-    /// Make the simulator's `n`th connection close at its next command, and
+    /// Make the current connection close at its next command, and
     /// send one.
-    pub(crate) async fn lose(sim: &SimServer, client: &Client, n: u64) {
-        close_at_next_command(sim, n).await;
+    pub(crate) async fn lose(sim: &SimServer, client: &Client) {
+        close_at_next_command(sim, client).await;
         assert!(matches!(
             client.version().await,
             Err(Error::OutcomeUnknown(DisconnectReason::Closed))
         ));
     }
 
-    /// Make the simulator's `n`th connection, which is open, close at its
-    /// next command.
-    pub(crate) async fn close_at_next_command(sim: &SimServer, n: u64) {
+    /// Make the current connection close at its next command.
+    pub(crate) async fn close_at_next_command(sim: &SimServer, client: &Client) {
         let mut faults = Faults::default();
         faults.close_after_commands = Some(0);
         assert!(
-            sim.set_connection_faults(sim_connection(sim, n).await, faults)
-                .await
+            sim.set_connection_faults(
+                sim.connection_from(client.connection().unwrap().local)
+                    .await
+                    .unwrap(),
+                faults
+            )
+            .await
         );
     }
 
@@ -302,7 +295,7 @@ mod support {
     /// accepts.
     pub(crate) async fn lose_to_refusing(sim: &SimServer, client: &Client) {
         close_on_accept(sim).await;
-        lose(sim, client, 1).await;
+        lose(sim, client).await;
     }
 
     /// A peer that sends `greeting` on accepting a connection, then, for each
@@ -478,7 +471,7 @@ async fn connect_reports_the_greeting_peer_and_endpoint() {
     let client = builder().build();
     let mut events = client.events();
     let info = client.connect(sim.local_addr()).await.unwrap();
-    assert_eq!(info.id.get(), 1);
+    assert_eq!(info.connection.get(), 1);
     assert_eq!(info.version.as_deref(), Some("29.0.0.47"));
     assert_eq!(info.endpoint, endpoint(&sim));
     assert_eq!(info.peer, sim.local_addr());
@@ -575,7 +568,10 @@ async fn version_is_answered_on_a_connection_without_a_greeting() {
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
     assert!(client.xml().await.is_ok());
-    assert_eq!(client.connection().map(|info| info.id.get()), Some(1));
+    assert_eq!(
+        client.connection().map(|info| info.connection.get()),
+        Some(1)
+    );
 }
 
 #[tokio::test]
@@ -597,7 +593,10 @@ async fn a_late_greeting_is_dropped() {
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
     tokio::time::sleep(ms(100)).await;
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
-    assert_eq!(client.connection().map(|info| info.id.get()), Some(1));
+    assert_eq!(
+        client.connection().map(|info| info.connection.get()),
+        Some(1)
+    );
     // Arriving while another command is pending.
     client.connect(sim.local_addr()).await.unwrap();
     assert!(client.xml().await.unwrap().starts_with("<vmix>"));
@@ -625,14 +624,15 @@ async fn a_close_during_the_greeting_fails_the_connect() {
 #[tokio::test]
 async fn connecting_again_replaces_the_connection() {
     let (sim, client, mut events) = connected(builder()).await;
+    let local = client.connection().unwrap().local;
     let second = client.connect(sim.local_addr()).await.unwrap();
-    assert_eq!(second.id.get(), 2);
+    assert_eq!(second.connection.get(), 2);
     assert!(matches!(
         disconnected(next(&mut events).await),
         (1, DisconnectReason::Replaced)
     ));
     assert!(matches!(next(&mut events).await, Event::Connected(info) if info == second));
-    sim.wait_for_connection_closed(sim_connection(&sim, 1).await)
+    sim.wait_for_connection_closed(sim.connection_from(local).await.unwrap())
         .await
         .unwrap();
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
@@ -667,7 +667,7 @@ async fn a_cancelled_connect_keeps_the_connection_and_the_reconnect_endpoint() {
     pending.abort();
     assert!(pending.await.unwrap_err().is_cancelled());
     assert_eq!(client.connection(), current);
-    lose(&sim, &client, 1).await;
+    lose(&sim, &client).await;
     // Failures of the cancelled attempt may still be queued; every attempt
     // after the loss goes to the endpoint of the connection lost.
     let seen = within(&mut events, ms(300)).await;
@@ -685,7 +685,7 @@ async fn a_cancelled_connect_keeps_the_connection_and_the_reconnect_endpoint() {
     });
     let reconnected = reconnected.expect("a reconnect");
     assert_eq!(
-        (reconnected.id.get(), reconnected.endpoint),
+        (reconnected.connection.get(), reconnected.endpoint),
         (2, endpoint(&sim))
     );
 }
@@ -755,14 +755,14 @@ async fn a_later_connect_supersedes_a_slower_one() {
     assert_eq!(client.connection(), Some(fast.clone()));
     assert!(matches!(next(&mut events).await, Event::Connected(info) if info == fast));
     // Reconnects go to the endpoint of the call that won.
-    lose(&sim, &client, 1).await;
+    lose(&sim, &client).await;
     assert!(matches!(
         disconnected(next(&mut events).await),
         (1, DisconnectReason::Closed)
     ));
     let reconnected = next_connected(&mut events).await;
     assert_eq!(
-        (reconnected.id.get(), reconnected.endpoint),
+        (reconnected.connection.get(), reconnected.endpoint),
         (2, endpoint(&sim))
     );
 }
@@ -807,7 +807,7 @@ async fn connect_with_reconnect_retries_until_vmix_listens() {
         .unwrap();
     assert_eq!(
         (
-            info.id.get(),
+            info.connection.get(),
             info.endpoint.clone(),
             info.version.as_deref()
         ),
@@ -843,7 +843,7 @@ async fn a_loss_during_a_connect_waits_for_it_and_dropping_it_resumes_reconnecti
         async move { client.connect(dead).await }
     });
     assert_eq!(attempted(&retrying(&next(&mut events).await)), dead);
-    lose(&sim, &client, 1).await;
+    lose(&sim, &client).await;
     // The connect in flight is establishing the next connection: nothing
     // goes back to the old endpoint.
     let seen = within(&mut events, ms(200)).await;
@@ -864,7 +864,7 @@ async fn a_loss_during_a_connect_waits_for_it_and_dropping_it_resumes_reconnecti
     assert!(pending.await.unwrap_err().is_cancelled());
     let reconnected = next_connected(&mut events).await;
     assert_eq!(
-        (reconnected.id.get(), reconnected.endpoint),
+        (reconnected.connection.get(), reconnected.endpoint),
         (2, endpoint(&sim))
     );
 }
@@ -891,7 +891,7 @@ async fn a_dropped_retrying_connect_resumes_reconnecting_to_the_previous_endpoin
     sim.set_connect_faults(ConnectFaults::default()).await;
     let reconnected = next_connected(&mut events).await;
     assert_eq!(
-        (reconnected.id.get(), reconnected.endpoint),
+        (reconnected.connection.get(), reconnected.endpoint),
         (2, endpoint(&sim))
     );
 }
@@ -1014,7 +1014,7 @@ async fn wait_for_state_skips_rejected_and_ambiguous_replies() {
 #[tokio::test]
 async fn wait_for_state_rejects_replacement_during_a_read() {
     let (original, client, _events) = connected(builder().command_timeout(WAIT)).await;
-    let connection = client.connection().unwrap().id;
+    let connection = client.connection().unwrap().connection;
     let _hold = original.hold_next_xml_response().await;
     let replacement = sim().await;
     replacement.operate(OperatorAction::Cut(3)).await;
@@ -1034,7 +1034,7 @@ async fn wait_for_state_rejects_replacement_during_a_read() {
         result,
         Err(Error::OutcomeUnknown(DisconnectReason::Replaced))
     ));
-    assert_ne!(connected.id, connection);
+    assert_ne!(connected.connection, connection);
     assert!(replacement.commands().await.is_empty());
 }
 
@@ -1100,7 +1100,10 @@ async fn commands_return_their_replies() {
     ));
     // Rejections leave the connection open.
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
-    assert_eq!(client.connection().map(|info| info.id.get()), Some(1));
+    assert_eq!(
+        client.connection().map(|info| info.connection.get()),
+        Some(1)
+    );
 }
 
 #[tokio::test]
@@ -1283,7 +1286,10 @@ async fn function_replies() {
         client.function(Function::preview_input(3)).await.unwrap(),
         ""
     );
-    assert_eq!(client.connection().map(|info| info.id.get()), Some(1));
+    assert_eq!(
+        client.connection().map(|info| info.connection.get()),
+        Some(1)
+    );
     assert_eq!(sim.functions().await.len(), 4);
 }
 
@@ -1559,7 +1565,7 @@ async fn a_reply_timeout_ends_the_connection() {
 #[tokio::test]
 async fn a_peer_close_before_the_reply_ends_the_connection() {
     let (sim, client, mut events) = connected(builder()).await;
-    close_at_next_command(&sim, 1).await;
+    close_at_next_command(&sim, &client).await;
     assert!(matches!(
         lost(client.function(Function::preview_input(2)).await),
         DisconnectReason::Closed
@@ -1573,6 +1579,7 @@ async fn a_peer_close_before_the_reply_ends_the_connection() {
 #[tokio::test]
 async fn an_unexpected_reply_ends_the_connection() {
     let (sim, client, mut events) = connected(builder()).await;
+    let local = client.connection().unwrap().local;
     reply_next_with(&sim, b"VERSION OK 29.0.0.47\r\n").await;
     let error = failure(lost(client.xml().await));
     assert!(
@@ -1584,7 +1591,7 @@ async fn an_unexpected_reply_ends_the_connection() {
         *failure(reason),
         ConnectionError::UnexpectedLine(_)
     ));
-    sim.wait_for_connection_closed(sim_connection(&sim, 1).await)
+    sim.wait_for_connection_closed(sim.connection_from(local).await.unwrap())
         .await
         .unwrap();
 }
@@ -1654,6 +1661,7 @@ async fn a_write_that_cannot_finish_times_out() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn disconnecting_answers_the_pending_and_queued_sends() {
     let (sim, client, mut events) = connected(builder().command_timeout(ms(2000))).await;
+    let local = client.connection().unwrap().local;
     let hold = sim.hold_next_function().await;
     let held_gate = Recorder::default();
     let held = tokio::spawn(client.function_gated(Function::preview_input(2), held_gate.clone()));
@@ -1688,7 +1696,7 @@ async fn disconnecting_answers_the_pending_and_queued_sends() {
         (1, DisconnectReason::Requested)
     ));
     drop(hold);
-    sim.wait_for_connection_closed(sim_connection(&sim, 1).await)
+    sim.wait_for_connection_closed(sim.connection_from(local).await.unwrap())
         .await
         .unwrap();
     assert_eq!(
@@ -1715,7 +1723,10 @@ async fn reconnecting_by_hand_answers_the_pending_command() {
         disconnected(next(&mut events).await),
         (1, DisconnectReason::Replaced)
     ));
-    assert_eq!(connection_id(next(&mut events).await), second.id.get());
+    assert_eq!(
+        connection_id(next(&mut events).await),
+        second.connection.get()
+    );
     drop(hold);
     assert!(client.xml().await.is_ok());
 }
@@ -1805,7 +1816,7 @@ async fn a_gated_send_is_queued_when_first_polled() {
     let send = client.function_gated(Function::preview_input(2), gate.clone());
     let info = client.connect(sim.local_addr()).await.unwrap();
     assert!(matches!(send.await, Delivery::Acknowledged(text) if text == "Completed"));
-    assert_eq!(gate.admitted(), [info.id.get()]);
+    assert_eq!(gate.admitted(), [info.connection.get()]);
     assert_eq!(gate.settled(), [Disposition::Acknowledged]);
 }
 
@@ -1912,7 +1923,7 @@ async fn preparation_preserves_command_order_and_keeps_pushes_flowing() {
     hold.release();
     first_xml.await.unwrap().unwrap();
     let connection = tokio::time::timeout(WAIT, entered).await.unwrap().unwrap();
-    assert_eq!(connection, client.connection().unwrap().id);
+    assert_eq!(connection, client.connection().unwrap().connection);
 
     sim.inject_event("TALLY OK 0120").await;
     assert_eq!(next_tally(&mut events).await, "0120");
@@ -2084,7 +2095,7 @@ async fn replacing_a_connection_settles_a_preparing_send_without_writing() {
     let send = tokio::spawn(client.function_gated(Function::preview_input(2), gate));
     let original = tokio::time::timeout(WAIT, entered).await.unwrap().unwrap();
     let replacement = client.connect(sim.local_addr()).await.unwrap();
-    assert_ne!(original, replacement.id);
+    assert_ne!(original, replacement.connection);
     assert!(matches!(
         disconnected(next(&mut events).await),
         (1, DisconnectReason::Replaced)
@@ -2355,8 +2366,13 @@ async fn a_lost_connection_is_reestablished_with_its_subscriptions() {
     let mut faults = Faults::default();
     faults.close_after_commands = Some(2);
     assert!(
-        sim.set_connection_faults(sim_connection(&sim, 1).await, faults)
-            .await
+        sim.set_connection_faults(
+            sim.connection_from(client.connection().unwrap().local)
+                .await
+                .unwrap(),
+            faults
+        )
+        .await
     );
     assert!(matches!(
         lost(client.version().await),
@@ -2379,7 +2395,7 @@ async fn a_lost_connection_is_reestablished_with_its_subscriptions() {
 #[tokio::test]
 async fn admit_is_given_the_reconnected_connection() {
     let (sim, client, mut events) = connected(reconnecting()).await;
-    lose(&sim, &client, 1).await;
+    lose(&sim, &client).await;
     let reconnected = next_connected(&mut events).await;
     let gate = Recorder::default();
     assert!(matches!(
@@ -2388,8 +2404,8 @@ async fn admit_is_given_the_reconnected_connection() {
             .await,
         Delivery::Acknowledged(_)
     ));
-    assert_eq!(gate.admitted(), [reconnected.id.get()]);
-    assert_eq!(reconnected.id.get(), 2);
+    assert_eq!(gate.admitted(), [reconnected.connection.get()]);
+    assert_eq!(reconnected.connection.get(), 2);
 }
 
 #[tokio::test]
@@ -2423,7 +2439,7 @@ async fn failed_attempts_are_reported_with_their_backoff() {
         }
     }
     sim.set_connect_faults(ConnectFaults::default()).await;
-    assert_eq!(next_connected(&mut events).await.id.get(), 2);
+    assert_eq!(next_connected(&mut events).await.connection.get(), 2);
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
 }
 
@@ -2499,7 +2515,10 @@ async fn a_pending_tally_is_answered_by_its_reply_after_an_earlier_push() {
     assert_eq!(pushes(&client), (3, 0));
     assert_eq!(next_tally(&mut events).await, "2001");
     assert_eq!(next_tally(&mut events).await, current);
-    assert_eq!(client.connection().map(|info| info.id.get()), Some(1));
+    assert_eq!(
+        client.connection().map(|info| info.connection.get()),
+        Some(1)
+    );
     assert_eq!(
         sim.commands().await,
         ["SUBSCRIBE TALLY", "TALLY", "VERSION"]
@@ -2529,7 +2548,10 @@ async fn a_pending_activator_takes_only_its_own_line() {
     assert_eq!(pushes(&client), (0, 2));
     assert_eq!(next_activator(&mut events).await, "InputPreview 3 1");
     assert_eq!(next_activator(&mut events).await, "Input 1 1");
-    assert_eq!(client.connection().map(|info| info.id.get()), Some(1));
+    assert_eq!(
+        client.connection().map(|info| info.connection.get()),
+        Some(1)
+    );
     assert_eq!(
         sim.commands().await,
         ["SUBSCRIBE ACTS", "ACTS Input", "VERSION"]
@@ -2661,7 +2683,10 @@ async fn a_refused_fenced_query_is_rejected_and_its_fence_consumed() {
     // The fence's reply was read with the query: the next command reads its
     // own, on the same connection.
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
-    assert_eq!(client.connection().map(|info| info.id.get()), Some(1));
+    assert_eq!(
+        client.connection().map(|info| info.connection.get()),
+        Some(1)
+    );
     assert_eq!(pushes(&client), (0, 0));
     assert!(quiet(&mut events, ms(50)).await);
     assert_eq!(
@@ -2917,8 +2942,8 @@ async fn a_new_connection_takes_its_topics_from_the_subscriptions_it_sends() {
     let mut faults = Faults::default();
     faults.reply_delay = ms(300);
     sim.set_next_connection_faults(faults).await;
-    lose(&sim, &client, 1).await;
-    assert_eq!(next_connected(&mut events).await.id.get(), 2);
+    lose(&sim, &client).await;
+    assert_eq!(next_connected(&mut events).await.connection.get(), 2);
     sim.wait_for_exchange(|exchange| {
         exchange.connection.get() == 2
             && exchange.direction == Direction::Received
@@ -2937,8 +2962,8 @@ async fn a_new_connection_takes_its_topics_from_the_subscriptions_it_sends() {
     // SUBSCRIBE TALLY shows the acknowledgement was read.
     client.subscribe(Subscription::Tally).await.unwrap();
     assert_eq!(next_tally_position(&mut events).await, (2, 1));
-    lose(&sim, &client, 2).await;
-    assert_eq!(next_connected(&mut events).await.id.get(), 3);
+    lose(&sim, &client).await;
+    assert_eq!(next_connected(&mut events).await.connection.get(), 3);
     assert_eq!(next_tally_position(&mut events).await, (3, 2));
     let tally = client.tally().await.unwrap();
     assert_eq!(next_tally(&mut events).await, tally.to_string());
@@ -3012,7 +3037,10 @@ async fn a_late_greeting_before_a_fenced_querys_answer_is_dropped() {
     assert_eq!(next_tally(&mut events).await, "01");
     assert_eq!(client.xml_text("vmix/version").await.unwrap(), "29.0.0.47");
     assert_eq!(pushes(&client), (2, 0));
-    assert_eq!(client.connection().map(|info| info.id.get()), Some(1));
+    assert_eq!(
+        client.connection().map(|info| info.connection.get()),
+        Some(1)
+    );
     client.disconnect().await;
     peer.await.unwrap();
 }
@@ -3046,7 +3074,10 @@ async fn a_late_greeting_after_a_fenced_querys_answer_takes_a_second_fence() {
     // The second fence's reply is dropped in the greeting's place.
     assert_eq!(client.xml_text("vmix/version").await.unwrap(), "29.0.0.47");
     assert_eq!(pushes(&client), (3, 0));
-    assert_eq!(client.connection().map(|info| info.id.get()), Some(1));
+    assert_eq!(
+        client.connection().map(|info| info.connection.get()),
+        Some(1)
+    );
     client.disconnect().await;
     peer.await.unwrap();
 
@@ -3074,7 +3105,10 @@ async fn a_late_greeting_after_a_fenced_querys_answer_takes_a_second_fence() {
     assert_eq!(next_tally(&mut events).await, "01");
     assert_eq!(client.xml_text("vmix/version").await.unwrap(), "29.0.0.47");
     assert_eq!(pushes(&client), (2, 0));
-    assert_eq!(client.connection().map(|info| info.id.get()), Some(1));
+    assert_eq!(
+        client.connection().map(|info| info.connection.get()),
+        Some(1)
+    );
     client.disconnect().await;
     peer.await.unwrap();
 }
@@ -3329,8 +3363,8 @@ async fn push_counts_survive_a_reconnect() {
     sim.inject_event("ACTS OK Input 2 1").await;
     assert_eq!(next_activator_position(&mut events).await, (1, 1));
     assert_eq!(pushes(&client), (1, 1));
-    lose(&sim, &client, 1).await;
-    assert_eq!(next_connected(&mut events).await.id.get(), 2);
+    lose(&sim, &client).await;
+    assert_eq!(next_connected(&mut events).await.connection.get(), 2);
     // The re-sent subscription brings the current tally; its ordinal
     // continues while the connection changes.
     assert_eq!(next_tally_position(&mut events).await, (2, 2));
@@ -3397,7 +3431,7 @@ async fn a_refused_subscription_is_forgotten() {
 #[tokio::test]
 async fn a_lost_subscribe_stays_remembered() {
     let (sim, client, mut events) = connected(builder()).await;
-    close_at_next_command(&sim, 1).await;
+    close_at_next_command(&sim, &client).await;
     assert!(matches!(
         lost(client.subscribe(Subscription::Tally).await),
         DisconnectReason::Closed
@@ -3418,8 +3452,8 @@ async fn an_unsubscribe_during_a_reconnect_is_not_undone() {
     let mut faults = Faults::default();
     faults.reply_delay = ms(100);
     sim.set_faults(faults).await;
-    lose(&sim, &client, 1).await;
-    assert_eq!(next_connected(&mut events).await.id.get(), 2);
+    lose(&sim, &client).await;
+    assert_eq!(next_connected(&mut events).await.connection.get(), 2);
     client.unsubscribe(Subscription::Tally).await.unwrap();
     assert_eq!(
         received(&sim, 2).await,
@@ -3430,8 +3464,8 @@ async fn an_unsubscribe_during_a_reconnect_is_not_undone() {
     next_tally(&mut events).await;
     sim.inject_event("TALLY OK 0120").await;
     assert!(quiet(&mut events, ms(200)).await);
-    lose(&sim, &client, 2).await;
-    assert_eq!(next_connected(&mut events).await.id.get(), 3);
+    lose(&sim, &client).await;
+    assert_eq!(next_connected(&mut events).await.connection.get(), 3);
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
     assert_eq!(received(&sim, 3).await, ["SUBSCRIBE ACTS", "VERSION"]);
 }
@@ -3439,6 +3473,7 @@ async fn an_unsubscribe_during_a_reconnect_is_not_undone() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn dropping_the_last_client_closes_the_connection() {
     let (sim, client, mut events) = connected(builder()).await;
+    let local = client.connection().unwrap().local;
     let clone = client.clone();
     drop(client);
     assert_eq!(clone.version().await.unwrap(), "29.0.0.47");
@@ -3450,7 +3485,7 @@ async fn dropping_the_last_client_closes_the_connection() {
     ));
     let end = tokio::time::timeout(WAIT, events.recv()).await.unwrap();
     assert!(end.is_none(), "{end:?}");
-    sim.wait_for_connection_closed(sim_connection(&sim, 1).await)
+    sim.wait_for_connection_closed(sim.connection_from(local).await.unwrap())
         .await
         .unwrap();
 }
@@ -3863,4 +3898,35 @@ async fn simulator_functions_parse_to_the_functions_the_client_sent() {
     let recorded = sim.functions().await;
     assert_eq!(recorded, [function.to_string()]);
     assert_eq!(recorded[0].parse(), Ok(function));
+}
+
+#[tokio::test]
+async fn local_addresses_identify_simulator_connections_and_their_exchanges() {
+    let (sim, first, _) = connected(builder()).await;
+    let second = builder().build();
+    let first_info = first.connection().unwrap();
+    let second_info = second.connect(sim.local_addr()).await.unwrap();
+    let first_sim = sim.connection_from(first_info.local).await.unwrap();
+    let second_sim = sim.connection_from(second_info.local).await.unwrap();
+    assert_ne!(first_sim, second_sim);
+    assert_eq!(
+        sim.connection_from("127.0.0.1:0".parse().unwrap()).await,
+        None
+    );
+
+    first.version().await.unwrap();
+    second.xml().await.unwrap();
+    for (connection, command) in [(first_sim, "VERSION\r\n"), (second_sim, "XML\r\n")] {
+        let exchange = sim
+            .wait_for_exchange(|exchange| {
+                exchange.direction == Direction::Received && exchange.bytes == command.as_bytes()
+            })
+            .await
+            .unwrap();
+        assert_eq!(exchange.connection, connection);
+    }
+
+    first.disconnect().await;
+    sim.wait_for_connection_closed(first_sim).await.unwrap();
+    assert_eq!(sim.connection_from(first_info.local).await, Some(first_sim));
 }

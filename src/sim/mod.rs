@@ -648,7 +648,7 @@
 //!
 //! [`SimServer::transcript`] holds every byte exchanged as [`Exchange`]
 //! rows: one per command line received and one per write sent, each with
-//! its [`ConnectionId`] and time. [`SimServer::applied_effects`] lists every
+//! its [`SimConnectionId`] and time. [`SimServer::applied_effects`] lists every
 //! change to the switcher as an [`AppliedEffect`]: its [`EffectKind`], the
 //! buses before and after it, and its [`EffectOrigin`], the console or a TCP
 //! command. Rows and effects share one [`Sequence`], and a TCP effect names
@@ -758,8 +758,8 @@ pub use self::{
     observation::ObservationDelay,
     operator::{OperatorAction, Schedule, ScheduleId, ScheduledOperatorAction},
     records::{
-        AppliedEffect, ConnectionId, Direction, EffectKind, EffectOrigin, Exchange, GtStingerPhase,
-        Sequence,
+        AppliedEffect, Direction, EffectKind, EffectOrigin, Exchange, GtStingerPhase, Sequence,
+        SimConnectionId,
     },
     server::{
         DEFAULT_WAIT_TIMEOUT, DocumentError, Hold, SimBuilder, SimServer, StartError, WaitError,

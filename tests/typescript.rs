@@ -95,11 +95,11 @@ fn durations_are_numbers_under_any_large_integer_setting() {
 #[cfg(feature = "sim")]
 #[test]
 fn simulator_identifiers_follow_the_large_integer_setting() {
-    use grafton_vmix::sim::{ConnectionId, ScheduleId, Sequence};
+    use grafton_vmix::sim::{ScheduleId, Sequence, SimConnectionId};
 
     for large_int in ["bigint", "number"] {
         let cfg = Config::new().with_large_int(large_int);
-        assert_eq!(ConnectionId::inline(&cfg), large_int);
+        assert_eq!(SimConnectionId::inline(&cfg), large_int);
         assert_eq!(ScheduleId::inline(&cfg), large_int);
         assert_eq!(Sequence::inline(&cfg), large_int);
     }
@@ -210,7 +210,7 @@ fn every_type_exports_and_no_u64_escapes_the_setting() {
     for expected in [
         "AppliedEffect.ts",
         "EffectKind.ts",
-        "ConnectionId.ts",
+        "SimConnectionId.ts",
         "Schedule.ts",
         "StartedTransitionTallies.ts",
     ] {

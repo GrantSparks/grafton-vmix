@@ -117,6 +117,10 @@ pub const MAX_BODY: usize = 64 << 20;
 /// Identifies one established connection of one [`Client`]. Ids start at 1
 /// and rise with every connection the client opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "serde", serde(transparent))]
 pub struct ConnectionId(NonZeroU64);
 
 impl ConnectionId {
@@ -138,11 +142,13 @@ impl fmt::Display for ConnectionId {
 #[non_exhaustive]
 pub struct ConnectionInfo {
     /// Which connection this is.
-    pub id: ConnectionId,
+    pub connection: ConnectionId,
     /// The endpoint it was opened to.
     pub endpoint: Endpoint,
     /// The peer's socket address.
     pub peer: SocketAddr,
+    /// The client's local socket address.
+    pub local: SocketAddr,
     /// The version from vMix's greeting, if one arrived within the greeting
     /// timeout ([`ClientBuilder::greeting_timeout`]).
     pub version: Option<String>,
@@ -228,7 +234,7 @@ pub enum Event {
     /// before this one.
     Disconnected {
         /// The connection that ended.
-        id: ConnectionId,
+        connection: ConnectionId,
         /// Why it ended.
         reason: DisconnectReason,
     },
@@ -529,7 +535,7 @@ impl Session {
     fn is_current(&self, id: ConnectionId) -> bool {
         self.current
             .as_ref()
-            .is_some_and(|current| current.info.id == id)
+            .is_some_and(|current| current.info.connection == id)
     }
 
     /// Remember `subscription` for a new subscribe call, and give the call's
@@ -638,9 +644,10 @@ impl Shared {
             let id = ConnectionId(NonZeroU64::MIN.saturating_add(session.connections));
             session.connections = session.connections.saturating_add(1);
             let info = ConnectionInfo {
-                id,
+                connection: id,
                 endpoint: endpoint.clone(),
                 peer: opened.peer,
+                local: opened.local,
                 version: opened.version,
             };
             session.endpoint = Some(endpoint);
@@ -688,7 +695,7 @@ impl Shared {
             info, stop, done, ..
         } = session.current.take()?;
         self.emit(Event::Disconnected {
-            id: info.id,
+            connection: info.connection,
             reason: reason.clone(),
         });
         let _ = stop.send(reason);
@@ -1185,7 +1192,7 @@ impl Client {
             .session()
             .current
             .as_ref()
-            .map(|current| (current.info.id, current.jobs.clone()))
+            .map(|current| (current.info.connection, current.jobs.clone()))
             .ok_or(Error::NotConnected)?;
         let ensure_current = || {
             shared

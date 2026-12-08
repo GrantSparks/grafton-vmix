@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use super::records::ConnectionId;
+use super::records::SimConnectionId;
 
 /// Faults for connections as they are accepted. The default injects none.
 ///
@@ -130,7 +130,7 @@ pub(super) struct FaultTable {
     /// Faults for every connection without its own.
     pub(super) server: Faults,
     /// Faults for single open connections.
-    pub(super) connections: BTreeMap<ConnectionId, Faults>,
+    pub(super) connections: BTreeMap<SimConnectionId, Faults>,
     /// Faults for the next connection accepted, as its own.
     pub(super) next_connection: Option<Faults>,
 }
@@ -138,19 +138,19 @@ pub(super) struct FaultTable {
 impl FaultTable {
     /// Give connection `id`, just accepted, the faults set for the next
     /// connection, if any, as its own.
-    pub(super) fn accepted(&mut self, id: ConnectionId) {
+    pub(super) fn accepted(&mut self, id: SimConnectionId) {
         if let Some(faults) = self.next_connection.take() {
             self.connections.insert(id, faults);
         }
     }
 
     /// The faults connection `id` uses: its own, or the server-wide ones.
-    pub(super) fn of(&self, id: ConnectionId) -> &Faults {
+    pub(super) fn of(&self, id: SimConnectionId) -> &Faults {
         self.connections.get(&id).unwrap_or(&self.server)
     }
 
     /// The faults connection `id` uses, to take a one-shot fault from.
-    pub(super) fn of_mut(&mut self, id: ConnectionId) -> &mut Faults {
+    pub(super) fn of_mut(&mut self, id: SimConnectionId) -> &mut Faults {
         match self.connections.get_mut(&id) {
             Some(faults) => faults,
             None => &mut self.server,
@@ -164,7 +164,7 @@ mod tests {
 
     #[test]
     fn a_connection_uses_its_own_faults_or_the_servers() {
-        let first = ConnectionId::FIRST;
+        let first = SimConnectionId::FIRST;
         let second = first.next();
         let mut table = FaultTable::default();
         table.server.reply_delay = Duration::from_millis(5);
@@ -187,7 +187,7 @@ mod tests {
 
     #[test]
     fn next_connection_faults_go_to_one_accepted_connection() {
-        let first = ConnectionId::FIRST;
+        let first = SimConnectionId::FIRST;
         let second = first.next();
         let mut table = FaultTable::default();
         table.server.reply_delay = Duration::from_millis(5);

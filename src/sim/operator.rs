@@ -1,7 +1,7 @@
 //! The person at the console: operator actions, performed at once or at a
 //! scheduled time.
 
-use std::time::Duration;
+use std::{fmt, time::Duration};
 
 use super::{
     records::EffectOrigin,
@@ -101,6 +101,20 @@ pub enum OperatorAction {
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct ScheduleId(u64);
+
+impl ScheduleId {
+    /// The identity as a number.
+    #[must_use]
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
+impl fmt::Display for ScheduleId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
 
 /// An operator action waiting for the simulator's clock.
 #[derive(Clone, Copy, Debug, PartialEq)]

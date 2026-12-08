@@ -159,6 +159,7 @@ enum Framed {
 pub(super) struct Opened {
     pub(super) socket: Socket,
     pub(super) peer: SocketAddr,
+    pub(super) local: SocketAddr,
     pub(super) version: Option<String>,
 }
 
@@ -185,6 +186,7 @@ pub(super) async fn open(
         }
     };
     let peer = stream.peer_addr().map_err(failed)?;
+    let local = stream.local_addr().map_err(failed)?;
     stream.set_nodelay(true).map_err(failed)?;
     let (reader, writer) = stream.into_split();
     let mut socket = Socket {
@@ -214,6 +216,7 @@ pub(super) async fn open(
     Ok(Opened {
         socket,
         peer,
+        local,
         version,
     })
 }

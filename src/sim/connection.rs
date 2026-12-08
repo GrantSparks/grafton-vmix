@@ -14,7 +14,7 @@ use super::{
     command::{Argument, Command, Function},
     functions,
     observation::Push,
-    records::{ConnectionId, Direction, EffectOrigin, Sequence},
+    records::{Direction, EffectOrigin, Sequence, SimConnectionId},
     server::Inner,
     switcher::State,
     timing::ADD_INPUT_REPLY_DELAY,
@@ -37,7 +37,7 @@ enum Next {
 /// The writing side of a connection, and what it is subscribed to.
 struct Connection {
     inner: Arc<Inner>,
-    id: ConnectionId,
+    id: SimConnectionId,
     write: OwnedWriteHalf,
     /// Subscribed to `TALLY` pushes.
     tally: bool,
@@ -49,7 +49,7 @@ struct Connection {
 pub(super) async fn serve(
     stream: TcpStream,
     inner: Arc<Inner>,
-    id: ConnectionId,
+    id: SimConnectionId,
 ) -> io::Result<()> {
     let (read, write) = stream.into_split();
     let mut reader = BufReader::new(read);

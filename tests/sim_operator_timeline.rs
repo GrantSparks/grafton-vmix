@@ -10,9 +10,9 @@ mod support;
 use std::time::{Duration, Instant};
 
 use grafton_vmix::sim::{
-    AppliedEffect, ClockMode, ConnectFaults, ConnectionId, DEFAULT_WAIT_TIMEOUT, Direction,
-    EffectKind, EffectOrigin, Exchange, Faults, ObservationDelay, OperatorAction, Schedule,
-    ScheduleId, ScheduledOperatorAction, SimServer,
+    AppliedEffect, ClockMode, ConnectFaults, DEFAULT_WAIT_TIMEOUT, Direction, EffectKind,
+    EffectOrigin, Exchange, Faults, ObservationDelay, OperatorAction, Schedule, ScheduleId,
+    ScheduledOperatorAction, SimConnectionId, SimServer,
 };
 use support::{OK, connect, line, ms, request, send, subscribe_tally, within, xml_query};
 use tokio::{io::AsyncBufReadExt, net::TcpStream};
@@ -782,7 +782,7 @@ async fn connections_are_identified_in_accept_order_and_carry_their_own_faults()
         // them all.
         let transcript = sim.transcript().await;
         let commands = received(&transcript);
-        let connections: Vec<ConnectionId> = commands.iter().map(|row| row.connection).collect();
+        let connections: Vec<SimConnectionId> = commands.iter().map(|row| row.connection).collect();
         assert_eq!(connections, [ids[0], ids[1], ids[1]]);
         assert!(
             transcript

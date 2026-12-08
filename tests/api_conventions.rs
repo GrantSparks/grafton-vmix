@@ -212,3 +212,21 @@ fn function_parameters_preserve_order_and_compare_decoded_text() {
     }
     assert_eq!(Function::parse("Test V"), Err(CommandError::MissingEquals));
 }
+
+#[cfg(any(feature = "client", feature = "sim"))]
+#[test]
+fn identifiers_share_number_display_and_ordering_conventions() {
+    fn identifier<T: Copy + Ord + std::hash::Hash + std::fmt::Display>(get: fn(T) -> u64) {
+        let _ = get;
+    }
+
+    #[cfg(feature = "client")]
+    identifier(grafton_vmix::ConnectionId::get);
+    #[cfg(feature = "sim")]
+    {
+        use grafton_vmix::sim::{ScheduleId, Sequence, SimConnectionId};
+        identifier(SimConnectionId::get);
+        identifier(Sequence::get);
+        identifier(ScheduleId::get);
+    }
+}
