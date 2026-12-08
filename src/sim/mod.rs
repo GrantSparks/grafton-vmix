@@ -473,8 +473,8 @@
 //! the document in 5 of the 10 trials that sent it, while the TALLY push of
 //! 200 `PreviewInput` requests arrived before that line 194 times and after
 //! the document 6 times. The simulator writes each reply whole, so its pushes
-//! fall before or after one; [`Faults::raw_replies`] can script the other
-//! order for a client test.
+//! fall before or after one; [`Faults::next_raw_replies`] can script the
+//! other order for a client test.
 //!
 //! # Delays
 //!
@@ -611,30 +611,54 @@
 //! outside the evidence rule of [Fidelity](#fidelity): each does what its
 //! documentation says, not what a capture shows vMix doing.
 //!
-//! [`AcceptFaults`], set with [`SimServer::set_connect_faults`], replace,
-//! delay or suppress the banner of connections accepted afterwards, or close
-//! them at once. [`Faults`] act on commands: delayed replies, exact
+//! [`AcceptFaults`], changed with [`SimServer::update_accept_faults`],
+//! replace, delay or omit the [`Banner`] of connections accepted afterwards,
+//! or close them at once. [`Faults`] act on commands: delayed replies, exact
 //! replacement replies, a failing FUNCTION, a disconnect after a number of
 //! commands, a slow or truncated `XML` reply and writes split in two.
-//! [`SimServer::set_faults`] sets them for every connection,
-//! [`SimServer::set_connection_faults`] for one open connection and
-//! [`SimServer::set_next_connection_faults`] for the next connection
-//! accepted. Fault delays run on the wall clock, even with a manual clock. A
-//! replacement reply stands in for the command: the command is not
-//! performed.
+//! [`SimServer::update_faults`] changes them for every connection without
+//! its own, [`SimServer::update_connection_faults`] for one open connection
+//! and [`SimServer::update_next_connection_faults`] for the next connection
+//! accepted. Each update edits the set in place, so a test can arm a
+//! one-shot fault without restating the standing ones; one-shot faults are
+//! named for the `next` command they apply to. Fault delays run on the wall
+//! clock, even with a manual clock. A replacement reply stands in for the
+//! command: the command is not performed.
+//!
+//! ```
+//! use std::time::Duration;
+//!
+//! use grafton_vmix::sim::{Banner, Faults, SimServer};
+//!
+//! # #[tokio::main(flavor = "current_thread")]
+//! # async fn main() -> Result<(), grafton_vmix::sim::StartError> {
+//! let sim = SimServer::start().await?;
+//! sim.update_accept_faults(|faults| faults.banner = Banner::Omitted)
+//!     .await;
+//! sim.update_faults(|faults| faults.reply_delay = Duration::from_millis(50))
+//!     .await;
+//! // The reply delay stands while the one-shot error is armed.
+//! sim.update_faults(|faults| faults.next_function_error = Some("Busy".into()))
+//!     .await;
+//! // Clear every server-wide fault.
+//! sim.update_faults(|faults| *faults = Faults::default()).await;
+//! # Ok(())
+//! # }
+//! ```
 //!
 //! These faults make a reply disagree with the switcher:
 //!
 //! - [`Faults::drop_next_function_reply`] performs the next FUNCTION, then
 //!   closes the connection instead of replying: a connection lost after vMix
 //!   ran the function.
-//! - [`Faults::drop_function_reply_named`] drops the reply and closes the
-//!   connection only for the next FUNCTION matching the configured name.
-//! - [`Faults::ignore_function_named`] acknowledges the next FUNCTION of a
-//!   name with `FUNCTION OK Completed` and performs nothing.
+//! - [`Faults::drop_next_function_reply_named`] drops the reply and closes
+//!   the connection only for the next FUNCTION matching the configured name.
+//! - [`Faults::ignore_next_function_named`] acknowledges the next FUNCTION
+//!   of a name with `FUNCTION OK Completed` and performs nothing.
 //! - [`Faults::tally_reply`] answers every `TALLY` with a fixed value,
 //!   written verbatim.
 //!
+//! Faults change replies; a hold pauses one until it is released.
 //! [`SimServer::hold_next_function`] delays the next FUNCTION, its effects
 //! and its reply, and [`SimServer::hold_next_function_reply`] performs it at
 //! once but withholds its reply, each until the returned [`Hold`] is

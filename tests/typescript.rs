@@ -309,7 +309,7 @@ fn fault_declarations_describe_wire_bytes_and_delays() {
     );
     let faults = Faults::decl(&cfg);
     for field in [
-        "rawReplies: Array<Array<number>>",
+        "nextRawReplies: Array<Array<number>>",
         "replyDelay: number",
         "xmlDelay: number",
     ] {

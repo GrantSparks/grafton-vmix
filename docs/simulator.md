@@ -626,7 +626,7 @@ the 20 `overlay` trials it shows the overlay as the function left it: the
 change is in a document asked for in the same write. The simulator writes
 each reply whole, so no line it pushes falls between an XML header and its
 document. A test that needs a line there scripts the reply with
-`sim::Faults::raw_replies`.
+`sim::Faults::next_raw_replies`.
 
 `volume-fades-20261206` is not replayed exactly, because vMix's publish
 timer jitters: its fades, and the simulator's runs of the same fades, are

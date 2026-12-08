@@ -764,38 +764,104 @@ impl SimServer {
 /// document. None of them is vMix behaviour; each acts on the wire or the
 /// records as its documentation says.
 impl SimServer {
-    /// Replace the faults of connections accepted from now on.
-    pub async fn set_connect_faults(&self, faults: AcceptFaults) {
-        self.inner.state.lock().await.faults.accept = faults;
+    /// Change the [`AcceptFaults`] of connections accepted from now on, in
+    /// place: `update` runs once, before this returns, on the current set
+    /// under the server's lock. Connections already accepted are unaffected.
+    ///
+    /// Replacing every accept fault is
+    /// `update_accept_faults(|faults| *faults = AcceptFaults::default())`.
+    ///
+    /// ```
+    /// # use grafton_vmix::sim::{Banner, SimServer};
+    /// # async fn example(sim: &SimServer) {
+    /// sim.update_accept_faults(|faults| faults.banner = Banner::Omitted).await;
+    /// # }
+    /// ```
+    pub async fn update_accept_faults(&self, update: impl FnOnce(&mut AcceptFaults) + Send) {
+        update(&mut self.inner.state.lock().await.faults.accept);
     }
 
-    /// Replace the command faults of every connection without its own.
-    /// [`SimServer::set_next_connection_faults`] gives a connection not yet
-    /// accepted its own.
-    pub async fn set_faults(&self, faults: Faults) {
-        self.inner.state.lock().await.faults.server = faults;
+    /// Change the server-wide [`Faults`], the set every connection without
+    /// its own uses, in place: `update` runs once, before this returns, on
+    /// the current set under the server's lock, so a test can arm a one-shot
+    /// fault without restating the standing ones.
+    ///
+    /// A connection given its own set by
+    /// [`update_connection_faults`](Self::update_connection_faults) or
+    /// [`update_next_connection_faults`](Self::update_next_connection_faults)
+    /// does not use this one. Replacing every fault is
+    /// `update_faults(|faults| *faults = Faults::default())`.
+    ///
+    /// ```
+    /// # use std::time::Duration;
+    /// # use grafton_vmix::sim::SimServer;
+    /// # async fn example(sim: &SimServer) {
+    /// sim.update_faults(|faults| faults.reply_delay = Duration::from_millis(200)).await;
+    /// # }
+    /// ```
+    pub async fn update_faults(&self, update: impl FnOnce(&mut Faults) + Send) {
+        update(&mut self.inner.state.lock().await.faults.server);
     }
 
-    /// Give the open connection `connection` its own command faults, which
-    /// it uses instead of the server-wide ones until it closes. Returns
-    /// whether the connection was open: faults for one that is not are
-    /// discarded. [`SimServer::set_next_connection_faults`] gives the next
-    /// connection accepted its own.
-    pub async fn set_connection_faults(&self, connection: SimConnectionId, faults: Faults) -> bool {
+    /// Change, in place, the [`Faults`] of its own that the open connection
+    /// `connection` uses, and return whether it was open: `update` runs
+    /// once, before this returns, under the server's lock, and only for an
+    /// open connection.
+    ///
+    /// A connection without its own set first gets `Faults::default()` as
+    /// its own, which it then uses instead of the server-wide set until it
+    /// closes: `update_connection_faults(connection, |_| {})` gives it a set
+    /// with no faults, whatever the server-wide set holds. For a connection
+    /// that is not open, `update` does not run and nothing is kept.
+    ///
+    /// ```
+    /// # use grafton_vmix::sim::{SimConnectionId, SimServer};
+    /// # async fn example(sim: &SimServer, connection: SimConnectionId) {
+    /// // Close the connection when its next command arrives.
+    /// sim.update_connection_faults(connection, |faults| faults.close_after_commands = Some(0))
+    ///     .await;
+    /// # }
+    /// ```
+    pub async fn update_connection_faults(
+        &self,
+        connection: SimConnectionId,
+        update: impl FnOnce(&mut Faults) + Send,
+    ) -> bool {
         let mut state = self.inner.state.lock().await;
-        let open = state.connections.contains(&connection);
-        if open {
-            state.faults.connections.insert(connection, faults);
+        if !state.connections.contains(&connection) {
+            return false;
         }
-        open
+        update(state.faults.connections.entry(connection).or_default());
+        true
     }
 
-    /// Give the next connection accepted its own command faults, exactly as
-    /// if [`SimServer::set_connection_faults`] were called for it as it is
-    /// accepted, before its banner. That accept consumes them; a second call
-    /// before it replaces them. Open connections are unaffected.
-    pub async fn set_next_connection_faults(&self, faults: Faults) {
-        self.inner.state.lock().await.faults.next_connection = Some(faults);
+    /// Change, in place, the [`Faults`] the next connection accepted takes
+    /// as its own: `update` runs once, before this returns, under the
+    /// server's lock, on the pending set, which starts from
+    /// `Faults::default()` when none is pending.
+    ///
+    /// The next accept takes the pending set, before its banner, exactly as
+    /// if [`update_connection_faults`](Self::update_connection_faults) had
+    /// given it to that connection; a later update before that accept edits
+    /// the same set. Open connections are unaffected.
+    ///
+    /// ```
+    /// # use std::time::Duration;
+    /// # use grafton_vmix::sim::SimServer;
+    /// # async fn example(sim: &SimServer) {
+    /// sim.update_next_connection_faults(|faults| faults.xml_delay = Duration::from_secs(1)).await;
+    /// # }
+    /// ```
+    pub async fn update_next_connection_faults(&self, update: impl FnOnce(&mut Faults) + Send) {
+        update(
+            self.inner
+                .state
+                .lock()
+                .await
+                .faults
+                .next_connection
+                .get_or_insert_default(),
+        );
     }
 
     /// Delay the next FUNCTION, its effects and its reply, until the

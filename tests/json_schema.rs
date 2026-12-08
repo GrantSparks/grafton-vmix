@@ -685,12 +685,12 @@ fn simulator_faults_use_milliseconds_and_byte_arrays() {
     }
 
     let mut faults = Faults::default();
-    faults.raw_replies.push_back(vec![0, 255]);
+    faults.next_raw_replies.push_back(vec![0, 255]);
     faults.reply_delay = Duration::from_millis(12);
     faults.xml_delay = Duration::from_millis(34);
     check(&faults);
     let json = serde_json::to_value(faults).unwrap();
-    assert_eq!(json["rawReplies"], json!([[0, 255]]));
+    assert_eq!(json["nextRawReplies"], json!([[0, 255]]));
     assert_eq!(json["replyDelay"], 12);
     assert_eq!(json["xmlDelay"], 34);
 }

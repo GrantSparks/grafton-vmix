@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use grafton_vmix::sim::{
     AcceptFaults, AppliedEffect, Banner, ClockMode, DEFAULT_WAIT_TIMEOUT, Direction, EffectKind,
-    EffectOrigin, Exchange, Faults, ObservationDelay, OperatorAction, ScheduleId, SimConnectionId,
+    EffectOrigin, Exchange, ObservationDelay, OperatorAction, ScheduleId, SimConnectionId,
     SimServer,
 };
 use support::{OK, connect, line, ms, request, send, subscribe_tally, within, xml_query};
@@ -766,9 +766,12 @@ async fn connections_are_identified_in_accept_order_and_carry_their_own_faults()
         assert_eq!(ids[1].to_string(), "2");
         assert!(ids[0] < ids[1]);
 
-        let mut faults = Faults::default();
-        faults.next_function_error = Some("Second only".into());
-        assert!(sim.set_connection_faults(ids[1], faults).await);
+        assert!(
+            sim.update_connection_faults(ids[1], |faults| {
+                faults.next_function_error = Some("Second only".into());
+            })
+            .await
+        );
         let preview = "FUNCTION PreviewInput Input=3";
         assert_eq!(request(&mut first, preview).await, OK);
         assert_eq!(
@@ -813,15 +816,13 @@ async fn accept_faults_replace_omit_or_refuse_the_banner() {
     within(async {
         let sim = start(ClockMode::Manual).await;
         let open = |sim: &SimServer| TcpStream::connect(sim.local_addr());
-        let mut faults = AcceptFaults::default();
-        faults.banner = Banner::Custom(b"HELLO\r\n".to_vec());
-        sim.set_connect_faults(faults).await;
+        sim.update_accept_faults(|faults| faults.banner = Banner::Custom(b"HELLO\r\n".to_vec()))
+            .await;
         let mut replaced = tokio::io::BufReader::new(open(&sim).await.expect("connect"));
         assert_eq!(line(&mut replaced).await, "HELLO\r\n");
 
-        let mut faults = AcceptFaults::default();
-        faults.banner = Banner::Omitted;
-        sim.set_connect_faults(faults).await;
+        sim.update_accept_faults(|faults| faults.banner = Banner::Omitted)
+            .await;
         let mut silent = tokio::io::BufReader::new(open(&sim).await.expect("connect"));
         assert_eq!(
             request(&mut silent, "VERSION").await,
@@ -829,16 +830,16 @@ async fn accept_faults_replace_omit_or_refuse_the_banner() {
             "the first line is the reply, not a banner"
         );
 
-        let mut faults = AcceptFaults::default();
-        faults.close_on_accept = true;
-        sim.set_connect_faults(faults).await;
+        sim.update_accept_faults(|faults| faults.close_on_accept = true)
+            .await;
         let mut refused = tokio::io::BufReader::new(open(&sim).await.expect("connect"));
         let mut rest = String::new();
         assert_eq!(refused.read_line(&mut rest).await.expect("end of file"), 0);
 
         // Connections accepted afterwards are served normally again, and the
         // connection accepted before the change keeps working.
-        sim.set_connect_faults(AcceptFaults::default()).await;
+        sim.update_accept_faults(|faults| *faults = AcceptFaults::default())
+            .await;
         let mut normal = client(&sim).await;
         assert_eq!(request(&mut normal, "TALLY").await, "TALLY OK 120\r\n");
         assert_eq!(request(&mut replaced, "TALLY").await, "TALLY OK 120\r\n");

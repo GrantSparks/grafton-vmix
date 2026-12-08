@@ -327,11 +327,10 @@ async fn pushes_of_an_effect_follow_the_reply_of_its_command() {
 async fn raw_replies_replace_replies_and_the_server_drop_closes_connections() {
     let sim = manual(XML).await;
     let mut stream = connect(&sim).await;
-    let faults = Faults {
-        raw_replies: [b"FUNCTION OKAY\r\n".to_vec(), b"BYE?\r\n".to_vec()].into(),
-        ..Faults::default()
-    };
-    sim.set_faults(faults).await;
+    sim.update_faults(|faults| {
+        faults.next_raw_replies = [b"FUNCTION OKAY\r\n".to_vec(), b"BYE?\r\n".to_vec()].into();
+    })
+    .await;
     assert_eq!(
         request(&mut stream, "FUNCTION PreviewInput Input=1").await,
         "FUNCTION OKAY\r\n"
@@ -357,11 +356,10 @@ async fn connection_faults_apply_to_their_connection_until_it_closes() {
     let mut own = connect(&sim).await;
     let own_id = newest(&sim).await;
     let mut other = connect(&sim).await;
-    let faults = Faults {
-        raw_replies: [b"FIRST\r\n".to_vec(), b"SECOND\r\n".to_vec()].into(),
-        ..Faults::default()
+    let replies = |faults: &mut Faults| {
+        faults.next_raw_replies = [b"FIRST\r\n".to_vec(), b"SECOND\r\n".to_vec()].into();
     };
-    assert!(sim.set_connection_faults(own_id, faults.clone()).await);
+    assert!(sim.update_connection_faults(own_id, replies).await);
     assert_eq!(
         request(&mut other, "VERSION").await,
         "VERSION OK 29.0.0.47\r\n"
@@ -376,24 +374,20 @@ async fn connection_faults_apply_to_their_connection_until_it_closes() {
         .expect("the client closed");
     assert!(!sim.connections().await.contains(&own_id));
     // Faults for a closed connection are discarded, not kept for later.
-    sim.set_connection_faults(own_id, faults).await;
+    sim.update_connection_faults(own_id, replies).await;
     assert_eq!(request(&mut other, "TALLY").await, "TALLY OK 12\r\n");
 }
 
 #[tokio::test]
 async fn a_function_error_is_taken_from_the_faults_its_connection_uses() {
     let sim = manual(XML).await;
-    let faults = Faults {
-        next_function_error: Some("Server".into()),
-        ..Faults::default()
-    };
-    sim.set_faults(faults).await;
+    sim.update_faults(|faults| faults.next_function_error = Some("Server".into()))
+        .await;
     let mut own = connect(&sim).await;
-    let faults = Faults {
-        next_function_error: Some("Own".into()),
-        ..Faults::default()
-    };
-    sim.set_connection_faults(newest(&sim).await, faults).await;
+    sim.update_connection_faults(newest(&sim).await, |faults| {
+        faults.next_function_error = Some("Own".into());
+    })
+    .await;
     let mut other = connect(&sim).await;
     let preview = "FUNCTION PreviewInput Input=1";
     assert_eq!(request(&mut own, preview).await, "FUNCTION ER Own\r\n");
@@ -411,11 +405,8 @@ async fn a_function_error_is_taken_from_the_faults_its_connection_uses() {
 #[tokio::test]
 async fn an_xml_body_limit_truncates_the_reply_and_closes() {
     let sim = manual(XML).await;
-    let faults = Faults {
-        xml_body_limit: Some(10),
-        ..Faults::default()
-    };
-    sim.set_faults(faults).await;
+    sim.update_faults(|faults| faults.xml_body_limit = Some(10))
+        .await;
     let mut stream = connect(&sim).await;
     let id = newest(&sim).await;
     assert_eq!(
@@ -434,16 +425,9 @@ async fn an_xml_body_limit_truncates_the_reply_and_closes() {
 async fn xml_and_banner_delays_hold_back_their_replies_on_the_wall_clock() {
     let delay = ms(150);
     let sim = manual(XML).await;
-    let accept_faults = AcceptFaults {
-        banner_delay: delay,
-        ..AcceptFaults::default()
-    };
-    sim.set_connect_faults(accept_faults).await;
-    let faults = Faults {
-        xml_delay: delay,
-        ..Faults::default()
-    };
-    sim.set_faults(faults).await;
+    sim.update_accept_faults(|faults| faults.banner_delay = delay)
+        .await;
+    sim.update_faults(|faults| faults.xml_delay = delay).await;
     let started = Instant::now();
     let mut stream = connect(&sim).await;
     assert!(started.elapsed() >= delay, "banner after {delay:?}");
@@ -555,11 +539,8 @@ async fn audio_events_precede_the_reply_of_their_function() {
     assert_eq!(line(&mut stream).await, OK);
 
     // Split writes keep the order.
-    let faults = Faults {
-        split_write_at: Some(4),
-        ..Faults::default()
-    };
-    sim.set_faults(faults).await;
+    sim.update_faults(|faults| faults.split_write_at = Some(4))
+        .await;
     send(&mut stream, "FUNCTION AudioOn Input=1").await;
     assert_eq!(line(&mut stream).await, "ACTS OK InputAudio 1 1\r\n");
     assert_eq!(line(&mut stream).await, OK);
@@ -1247,11 +1228,8 @@ async fn the_effects_of_a_tcp_function_carry_its_exact_command_line() {
 #[tokio::test]
 async fn a_dropped_function_reply_closes_the_connection_after_the_function_runs() {
     let sim = manual(XML).await;
-    let faults = Faults {
-        drop_next_function_reply: true,
-        ..Faults::default()
-    };
-    sim.set_faults(faults).await;
+    sim.update_faults(|faults| faults.drop_next_function_reply = true)
+        .await;
     let mut stream = connect(&sim).await;
     let id = newest(&sim).await;
     send(&mut stream, "FUNCTION CutDirect Input=2").await;
@@ -1291,11 +1269,8 @@ async fn a_dropped_function_reply_closes_the_connection_after_the_function_runs(
 #[tokio::test]
 async fn a_named_function_reply_drop_matches_once_after_other_requests() {
     let sim = manual(XML).await;
-    sim.set_faults(Faults {
-        drop_function_reply_named: Some("CutDirect".into()),
-        ..Faults::default()
-    })
-    .await;
+    sim.update_faults(|faults| faults.drop_next_function_reply_named = Some("CutDirect".into()))
+        .await;
     let mut stream = connect(&sim).await;
     let id = newest(&sim).await;
     assert_eq!(
@@ -1330,11 +1305,12 @@ async fn a_named_function_reply_drop_can_be_confined_to_one_connection() {
     let sim = manual(XML).await;
     let mut armed = connect(&sim).await;
     let id = newest(&sim).await;
-    let faults = Faults {
-        drop_function_reply_named: Some("PreviewInput".into()),
-        ..Faults::default()
-    };
-    assert!(sim.set_connection_faults(id, faults).await);
+    assert!(
+        sim.update_connection_faults(id, |faults| {
+            faults.drop_next_function_reply_named = Some("PreviewInput".into());
+        })
+        .await
+    );
     let mut other = connect(&sim).await;
     assert_eq!(
         request(&mut other, "FUNCTION PreviewInput Input=1").await,
@@ -1358,11 +1334,10 @@ async fn an_ignored_function_is_acknowledged_and_changes_nothing() {
     let mut stream = connect(&sim).await;
     let id = newest(&sim).await;
     assert_eq!(subscribe(&mut stream).await, "TALLY OK 12\r\n");
-    let ignore = |name: &str| Faults {
-        ignore_function_named: Some(name.to_owned()),
-        ..Faults::default()
+    let ignore = |name: &'static str| {
+        move |faults: &mut Faults| faults.ignore_next_function_named = Some(name.to_owned())
     };
-    assert!(sim.set_connection_faults(id, ignore("CutDirect")).await);
+    assert!(sim.update_connection_faults(id, ignore("CutDirect")).await);
 
     // Another name passes through and leaves the fault in place.
     assert_eq!(
@@ -1399,7 +1374,7 @@ async fn an_ignored_function_is_acknowledged_and_changes_nothing() {
 
     // An ignored function the simulator does not model is not
     // uncharacterised, and every command is still recorded.
-    assert!(sim.set_connection_faults(id, ignore("PTZMoveUp")).await);
+    assert!(sim.update_connection_faults(id, ignore("PTZMoveUp")).await);
     assert_eq!(request(&mut stream, "FUNCTION PTZMoveUp Input=1").await, OK);
     assert!(sim.uncharacterised().await.is_empty());
     assert_eq!(
@@ -1419,10 +1394,9 @@ async fn an_ignored_function_is_acknowledged_and_changes_nothing() {
 #[tokio::test]
 async fn a_function_line_without_a_name_after_a_single_space_performs_nothing() {
     let sim = manual(XML).await;
-    sim.set_faults(Faults {
-        ignore_function_named: Some("PreviewInput".into()),
-        drop_function_reply_named: Some("PreviewInput".into()),
-        ..Faults::default()
+    sim.update_faults(|faults| {
+        faults.ignore_next_function_named = Some("PreviewInput".into());
+        faults.drop_next_function_reply_named = Some("PreviewInput".into());
     })
     .await;
     let mut stream = connect(&sim).await;
@@ -1461,11 +1435,8 @@ async fn a_function_line_without_a_name_after_a_single_space_performs_nothing() 
 #[tokio::test]
 async fn a_tally_reply_is_written_verbatim_and_pushes_are_unaffected() {
     let sim = manual(XML).await;
-    let faults = Faults {
-        tally_reply: Some("12x 9".into()),
-        ..Faults::default()
-    };
-    sim.set_faults(faults).await;
+    sim.update_faults(|faults| faults.tally_reply = Some("12x 9".into()))
+        .await;
     let mut stream = connect(&sim).await;
     assert_eq!(request(&mut stream, "TALLY").await, "TALLY OK 12x 9\r\n");
     assert_eq!(
@@ -1485,22 +1456,22 @@ async fn a_tally_reply_is_written_verbatim_and_pushes_are_unaffected() {
         assert_eq!(line(&mut stream).await, push);
     }
     assert_eq!(request(&mut stream, "TALLY").await, "TALLY OK 12x 9\r\n");
-    sim.set_faults(Faults::default()).await;
+    sim.update_faults(|faults| *faults = Faults::default())
+        .await;
     assert_eq!(request(&mut stream, "TALLY").await, "TALLY OK 10\r\n");
 }
 
 #[tokio::test]
 async fn next_connection_faults_apply_to_the_next_connection_only() {
     let sim = manual(XML).await;
-    let tally = |value: &str| Faults {
-        tally_reply: Some(value.to_owned()),
-        ..Faults::default()
+    let tally = |value: &'static str| {
+        move |faults: &mut Faults| faults.tally_reply = Some(value.to_owned())
     };
-    sim.set_faults(tally("server")).await;
+    sim.update_faults(tally("server")).await;
     let mut open = connect(&sim).await;
-    sim.set_next_connection_faults(tally("replaced")).await;
-    // A second call before an accept replaces the first.
-    sim.set_next_connection_faults(tally("next")).await;
+    sim.update_next_connection_faults(tally("replaced")).await;
+    // A second update before an accept edits the same pending set.
+    sim.update_next_connection_faults(tally("next")).await;
     let mut next = connect(&sim).await;
     let mut after = connect(&sim).await;
     assert_eq!(request(&mut open, "TALLY").await, "TALLY OK server\r\n");
@@ -1509,10 +1480,80 @@ async fn next_connection_faults_apply_to_the_next_connection_only() {
 
     // They are the connection's own, so the server-wide faults do not apply
     // to it.
-    sim.set_next_connection_faults(Faults::default()).await;
+    sim.update_next_connection_faults(|_| {}).await;
     let mut own = connect(&sim).await;
     assert_eq!(request(&mut own, "TALLY").await, "TALLY OK 12\r\n");
     assert_eq!(request(&mut after, "TALLY").await, "TALLY OK server\r\n");
+}
+
+#[tokio::test]
+async fn an_update_arms_a_one_shot_fault_and_keeps_the_standing_ones() {
+    let sim = manual(XML).await;
+    sim.update_faults(|faults| faults.tally_reply = Some("standing".into()))
+        .await;
+    sim.update_faults(|faults| faults.next_function_error = Some("once".into()))
+        .await;
+    let mut stream = connect(&sim).await;
+    let preview = "FUNCTION PreviewInput Input=1";
+    assert_eq!(request(&mut stream, preview).await, "FUNCTION ER once\r\n");
+    assert_eq!(request(&mut stream, "TALLY").await, "TALLY OK standing\r\n");
+    // The one-shot fault left the set when it fired; the standing one stays.
+    assert_eq!(request(&mut stream, preview).await, OK);
+    assert_eq!(request(&mut stream, "TALLY").await, "TALLY OK standing\r\n");
+    sim.update_faults(|faults| *faults = Faults::default())
+        .await;
+    assert_eq!(request(&mut stream, "TALLY").await, "TALLY OK 10\r\n");
+}
+
+#[tokio::test]
+async fn a_connection_update_starts_from_no_faults_and_runs_only_while_it_is_open() {
+    let sim = manual(XML).await;
+    sim.update_faults(|faults| faults.tally_reply = Some("server".into()))
+        .await;
+    let mut own = connect(&sim).await;
+    let id = newest(&sim).await;
+    assert!(
+        sim.update_connection_faults(id, |faults| {
+            faults.next_function_error = Some("own".into());
+        })
+        .await
+    );
+    // Its own set started from no faults, so the server's tally reply is
+    // not in it.
+    assert_eq!(request(&mut own, "TALLY").await, "TALLY OK 12\r\n");
+    // A second update edits that set: the one-shot error stays armed.
+    assert!(
+        sim.update_connection_faults(id, |faults| faults.tally_reply = Some("own".into()))
+            .await
+    );
+    assert_eq!(request(&mut own, "TALLY").await, "TALLY OK own\r\n");
+    assert_eq!(
+        request(&mut own, "FUNCTION PreviewInput Input=1").await,
+        "FUNCTION ER own\r\n"
+    );
+
+    drop(own);
+    sim.wait_for_connection_closed(id).await.expect("closed");
+    let mut ran = false;
+    assert!(!sim.update_connection_faults(id, |_| ran = true).await);
+    assert!(!ran, "the update of a closed connection does not run");
+}
+
+#[tokio::test]
+async fn updates_before_an_accept_build_one_set_for_the_next_connection() {
+    let sim = manual(XML).await;
+    sim.update_next_connection_faults(|faults| faults.tally_reply = Some("next".into()))
+        .await;
+    sim.update_next_connection_faults(|faults| faults.next_function_error = Some("once".into()))
+        .await;
+    let mut next = connect(&sim).await;
+    let mut after = connect(&sim).await;
+    assert_eq!(request(&mut next, "TALLY").await, "TALLY OK next\r\n");
+    assert_eq!(
+        request(&mut next, "FUNCTION PreviewInput Input=1").await,
+        "FUNCTION ER once\r\n"
+    );
+    assert_eq!(request(&mut after, "TALLY").await, "TALLY OK 12\r\n");
 }
 
 /// Program 3, Preview 1: tally `201`.

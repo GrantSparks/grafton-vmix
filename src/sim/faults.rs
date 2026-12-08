@@ -11,9 +11,9 @@ use super::records::SimConnectionId;
 /// Faults applied to each connection as it is accepted, before it reads a
 /// command. The default injects none.
 ///
-/// [`SimServer::set_connect_faults`](super::SimServer::set_connect_faults)
-/// sets them for every connection accepted afterwards. The delay runs on the
-/// wall clock, even with [`ClockMode::Manual`](super::ClockMode::Manual).
+/// [`SimServer::update_accept_faults`](super::SimServer::update_accept_faults)
+/// changes them for every connection accepted afterwards. The delay runs on
+/// the wall clock, even with [`ClockMode::Manual`](super::ClockMode::Manual).
 ///
 /// ```
 /// use grafton_vmix::sim::{AcceptFaults, Banner};
@@ -57,37 +57,60 @@ pub enum Banner {
     Omitted,
 }
 
-/// Faults for the commands of a connection. The default injects none: start
-/// from [`Faults::default()`] and set the fields to inject.
+/// Faults injected into the commands of a connection; the default injects
+/// none. Standing faults apply to every command until they are changed.
+/// One-shot faults, each named for the `next` command it applies to, apply
+/// once and are then removed from the set the connection uses.
+///
+/// - Standing: [`tally_reply`](Self::tally_reply),
+///   [`reply_delay`](Self::reply_delay),
+///   [`close_after_commands`](Self::close_after_commands),
+///   [`xml_delay`](Self::xml_delay), [`split_write_at`](Self::split_write_at)
+///   and [`xml_body_limit`](Self::xml_body_limit).
+/// - One-shot: [`next_function_error`](Self::next_function_error),
+///   [`ignore_next_function_named`](Self::ignore_next_function_named),
+///   [`drop_next_function_reply`](Self::drop_next_function_reply),
+///   [`drop_next_function_reply_named`](Self::drop_next_function_reply_named)
+///   and [`next_raw_replies`](Self::next_raw_replies), whose replies are used
+///   one each.
+///
+/// A connection uses its own set when
+/// [`SimServer::update_connection_faults`](super::SimServer::update_connection_faults)
+/// or
+/// [`SimServer::update_next_connection_faults`](super::SimServer::update_next_connection_faults)
+/// gave it one, and otherwise the server-wide set
+/// [`SimServer::update_faults`](super::SimServer::update_faults) changes. It
+/// reads the set before each command, and a one-shot fault that fires is
+/// removed from that set.
 ///
 /// ```
 /// use std::time::Duration;
 ///
-/// use grafton_vmix::sim::Faults;
+/// use grafton_vmix::sim::SimServer;
 ///
-/// let mut faults = Faults::default();
-/// faults.reply_delay = Duration::from_millis(200);
-/// faults.next_function_error = Some("Invalid Parameters.".to_owned());
+/// # #[tokio::main(flavor = "current_thread")]
+/// # async fn main() -> Result<(), grafton_vmix::sim::StartError> {
+/// let sim = SimServer::start().await?;
+/// sim.update_faults(|faults| faults.reply_delay = Duration::from_millis(200))
+///     .await;
+/// // Arm a one-shot error; the reply delay stands.
+/// sim.update_faults(|faults| faults.next_function_error = Some("Invalid Parameters.".into()))
+///     .await;
+/// # Ok(())
+/// # }
 /// ```
-///
-/// A connection uses its own faults when
-/// [`SimServer::set_connection_faults`](super::SimServer::set_connection_faults)
-/// or [`SimServer::set_next_connection_faults`](super::SimServer::set_next_connection_faults)
-/// gave it some, and otherwise the server-wide faults of
-/// [`SimServer::set_faults`](super::SimServer::set_faults). It reads them
-/// before each command. The one-shot faults,
-/// [`next_function_error`](Self::next_function_error),
-/// [`ignore_function_named`](Self::ignore_function_named),
-/// [`drop_next_function_reply`](Self::drop_next_function_reply),
-/// [`drop_function_reply_named`](Self::drop_function_reply_named) and
-/// [`raw_replies`](Self::raw_replies), are taken from the faults it uses when
-/// they are used.
 ///
 /// A raw reply stands in for its command, so a FUNCTION it replaces uses
 /// none of the FUNCTION faults. Of the others, `next_function_error` is
-/// checked before `ignore_function_named`. Both reply-drop faults apply to
-/// whichever reply results, and both are consumed if they match the same
+/// checked before `ignore_next_function_named`. Both reply-drop faults apply
+/// to whichever reply results, and both are removed if they match the same
 /// FUNCTION.
+///
+/// Faults change replies. A hold instead pauses one until it is released:
+/// [`SimServer::hold_next_function`](super::SimServer::hold_next_function),
+/// [`SimServer::hold_next_function_reply`](super::SimServer::hold_next_function_reply)
+/// and [`SimServer::hold_next_xml_reply`](super::SimServer::hold_next_xml_reply)
+/// return the [`Hold`](super::Hold) that releases it.
 ///
 /// Delays run on the wall clock, even with
 /// [`ClockMode::Manual`](super::ClockMode::Manual): they hold back bytes on
@@ -99,6 +122,31 @@ pub enum Banner {
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 #[non_exhaustive]
 pub struct Faults {
+    /// Reply to every `TALLY` with `TALLY OK <value>`, written verbatim even
+    /// when it is not tally digits, instead of the computed tally. The tally
+    /// line after `SUBSCRIBE TALLY` and pushes are unaffected:
+    /// [`SimServer::inject_event`](super::SimServer::inject_event) sends any
+    /// push. Standing.
+    pub tally_reply: Option<String>,
+    /// Wait this long before replying to each command. Standing.
+    #[cfg_attr(feature = "serde", serde(with = "super::millis"))]
+    #[cfg_attr(feature = "schemars", schemars(with = "u64"))]
+    #[cfg_attr(feature = "ts-rs", ts(type = "number"))]
+    pub reply_delay: Duration,
+    /// Close the connection when a command arrives after this many on it.
+    /// Standing.
+    pub close_after_commands: Option<usize>,
+    /// Wait this long before replying to `XML`, after any
+    /// [`reply_delay`](Self::reply_delay). Standing.
+    #[cfg_attr(feature = "serde", serde(with = "super::millis"))]
+    #[cfg_attr(feature = "schemars", schemars(with = "u64"))]
+    #[cfg_attr(feature = "ts-rs", ts(type = "number"))]
+    pub xml_delay: Duration,
+    /// Send each write in two parts, split at this byte offset. Standing.
+    pub split_write_at: Option<usize>,
+    /// Send only this many bytes of an `XML` reply's body, then close the
+    /// connection. Standing.
+    pub xml_body_limit: Option<usize>,
     /// Reply to the next FUNCTION with `FUNCTION ER <message>` instead of
     /// performing it. One-shot.
     pub next_function_error: Option<String>,
@@ -110,7 +158,7 @@ pub struct Faults {
     /// `FUNCTION`, matched exactly, case included, as the simulator matches
     /// the functions it models. One-shot: FUNCTIONs with other names pass
     /// through and leave it in place.
-    pub ignore_function_named: Option<String>,
+    pub ignore_next_function_named: Option<String>,
     /// Perform the next FUNCTION as usual, then close the connection
     /// instead of writing its reply. It models a connection lost after vMix
     /// ran the function: the command and its effects are recorded, and the
@@ -122,38 +170,14 @@ pub struct Faults {
     /// [`drop_next_function_reply`](Self::drop_next_function_reply).
     /// The name is matched exactly, case included. One-shot: other commands
     /// leave it armed.
-    pub drop_function_reply_named: Option<String>,
-    /// Reply to every `TALLY` with `TALLY OK <value>`, written verbatim even
-    /// when it is not tally digits, instead of the computed tally. The tally
-    /// line after `SUBSCRIBE TALLY` and pushes are unaffected:
-    /// [`SimServer::inject_event`](super::SimServer::inject_event) sends any
-    /// push.
-    pub tally_reply: Option<String>,
+    pub drop_next_function_reply_named: Option<String>,
     /// Exact replies, sent in order instead of the replies to the next
     /// commands, each used once. A raw reply replaces the reply and the
     /// command is not performed: a FUNCTION changes nothing, a subscription
     /// is not made, and `QUIT` does not close the connection. Pushes due
-    /// before the reply still precede it.
+    /// before the reply still precede it. One-shot, one reply per command.
     #[cfg_attr(feature = "ts-rs", ts(as = "Vec<Vec<u8>>"))]
-    pub raw_replies: VecDeque<Vec<u8>>,
-    /// Wait this long before replying to each command.
-    #[cfg_attr(feature = "serde", serde(with = "super::millis"))]
-    #[cfg_attr(feature = "schemars", schemars(with = "u64"))]
-    #[cfg_attr(feature = "ts-rs", ts(type = "number"))]
-    pub reply_delay: Duration,
-    /// Close the connection when a command arrives after this many.
-    pub close_after_commands: Option<usize>,
-    /// Wait this long before replying to `XML`, after any
-    /// [`reply_delay`](Self::reply_delay).
-    #[cfg_attr(feature = "serde", serde(with = "super::millis"))]
-    #[cfg_attr(feature = "schemars", schemars(with = "u64"))]
-    #[cfg_attr(feature = "ts-rs", ts(type = "number"))]
-    pub xml_delay: Duration,
-    /// Send each write in two parts, split at this byte offset.
-    pub split_write_at: Option<usize>,
-    /// Send only this many bytes of an `XML` reply's body, then close the
-    /// connection.
-    pub xml_body_limit: Option<usize>,
+    pub next_raw_replies: VecDeque<Vec<u8>>,
 }
 
 /// The faults in force.
