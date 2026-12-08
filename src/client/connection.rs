@@ -82,11 +82,39 @@ impl Socket {
         }
     }
 
-    /// Read a body of exactly `length` bytes, without its trailing CRLF;
-    /// `None` when the stream ends first.
-    async fn read_body(&mut self, length: usize) -> Result<Option<String>, ConnectionError> {
+    /// Read what follows the header of a reply with a body of `length`
+    /// bytes: the body, without its trailing CRLF, or, where the body is a
+    /// state `document`, a line vMix wrote before it; `None` when the stream
+    /// ends first.
+    ///
+    /// vMix writes the header of an `XML` reply and the document apart, and
+    /// a line it pushes meanwhile lands between them: the header counts the
+    /// document alone. `xml-pushes-20261208` sent a function and `XML` in
+    /// one write, on a connection subscribed to `TALLY` and `ACTS`. In 5 of
+    /// the 20 trials of its `overlay` scenario, each of them an
+    /// `OverlayInputAllOff`, a `TALLY OK` line arrived between the header
+    /// and the document; in the 200 trials of `preview-input` none did. A
+    /// document starts with `<`, which no other line vMix sends does, so
+    /// each line before that byte is read as a line.
+    async fn read_framed(
+        &mut self,
+        length: usize,
+        document: bool,
+    ) -> Result<Option<Framed>, ConnectionError> {
         if length > MAX_BODY {
             return Err(ConnectionError::TooLong);
+        }
+        if document && length > 0 {
+            let available = self
+                .reader
+                .fill_buf()
+                .await
+                .map_err(ConnectionError::ReadFailed)?;
+            match available.first() {
+                None => return Ok(None),
+                Some(b'<') => {}
+                Some(_) => return Ok(self.read_line().await?.map(Framed::Line)),
+            }
         }
         let mut body = Vec::with_capacity(length.min(BODY_RESERVATION));
         let limit = u64::try_from(length).unwrap_or(u64::MAX);
@@ -102,7 +130,7 @@ impl Socket {
             body.truncate(body.len() - 2);
         }
         String::from_utf8(body)
-            .map(Some)
+            .map(|body| Some(Framed::Body(body)))
             .map_err(|_| ConnectionError::NotUtf8)
     }
 
@@ -117,6 +145,14 @@ impl Socket {
         self.late_greeting = false;
         true
     }
+}
+
+/// What follows the header of a length-prefixed reply.
+enum Framed {
+    /// The body, without its trailing CRLF.
+    Body(String),
+    /// A line written before the body, without its line ending.
+    Line(String),
 }
 
 /// An open socket that has been through the greeting step.
@@ -678,9 +714,21 @@ impl Task {
                 }
                 Reading::Rejected(message) => return Ok(Answer::Rejected(message.to_owned())),
                 Reading::Body(length) => {
-                    let read = self.socket.read_body(length);
-                    let body = within(&mut self.stop, deadline, read).await?;
-                    return Ok(Answer::Reply(body));
+                    let document = matches!(command, Command::Xml);
+                    loop {
+                        let read = self.socket.read_framed(length, document);
+                        match within(&mut self.stop, deadline, read).await? {
+                            Framed::Body(body) => return Ok(Answer::Reply(body)),
+                            // A line between the header and the document
+                            // is a push, or the reply is not one to read on.
+                            Framed::Line(line) => {
+                                match protocol::push(&line).and_then(Push::payload) {
+                                    Some(pushed) => self.shared.push(self.id, pushed),
+                                    None => return Err(unexpected(line)),
+                                }
+                            }
+                        }
+                    }
                 }
                 // A line that may be a push is delivered as one. Only a
                 // fenced query reads a line that may also be its reply.

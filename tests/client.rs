@@ -1174,6 +1174,31 @@ async fn xml_length_counts_utf8_bytes_and_survives_fragmented_writes() {
 }
 
 #[tokio::test]
+async fn pushes_between_the_xml_header_and_the_document_are_delivered() {
+    let (sim, client, mut events) = connected(builder()).await;
+    let document = sim.xml().await;
+    // vMix writes the header and the document apart, and what it pushes
+    // meanwhile lands between them: the header counts the document alone.
+    let reply = |between: &str| format!("XML {}\r\n{between}{document}", document.len());
+    reply_next_with(&sim, reply("TALLY OK 0210\r\nACTS OK Overlay1 2 0\r\n")).await;
+    assert_eq!(
+        client.xml().await.unwrap(),
+        document.strip_suffix("\r\n").unwrap()
+    );
+    assert_eq!(next_tally(&mut events).await, "0210");
+    assert_eq!(next_activator(&mut events).await, "Overlay1 2 0");
+    // The connection reads on from the end of the document.
+    assert_eq!(client.version().await.unwrap(), "29.0.0.47");
+    // A line there that is no push is not one to read on from.
+    reply_next_with(&sim, reply("VERSION OK 29.0.0.47\r\n")).await;
+    let error = failure(lost(client.xml().await));
+    assert!(
+        matches!(&*error, ConnectionError::UnexpectedLine(line) if line == "VERSION OK 29.0.0.47"),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_truncated_body_loses_the_connection() {
     let (sim, client, mut events) = connected(builder()).await;
     let mut faults = Faults::default();
