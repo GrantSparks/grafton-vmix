@@ -135,7 +135,7 @@ async fn take(client: &Client, operator_has_control: fn() -> bool) {
         Delivery::Rejected(reason) => println!("vMix refused: {reason}"),
         Delivery::Unsent(Unsent::Refused(why)) => println!("not sent: {why}"),
         Delivery::Unsent(_) => println!("not sent: no connection"),
-        Delivery::Unknown(reason) => println!("may or may not have run: {reason}"),
+        Delivery::OutcomeUnknown(reason) => println!("may or may not have run: {reason}"),
     }
 }
 ```

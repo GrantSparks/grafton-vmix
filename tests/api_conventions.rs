@@ -252,7 +252,7 @@ fn deliveries_and_client_errors_agree_on_disposition() {
         Delivery::Unsent(Unsent::NotConnected),
         Delivery::Unsent(Unsent::ConnectionEnded),
         Delivery::Rejected("invalid input".into()),
-        Delivery::Unknown(DisconnectReason::Closed),
+        Delivery::OutcomeUnknown(DisconnectReason::Closed),
     ] {
         let disposition = delivery.disposition();
         assert_eq!(

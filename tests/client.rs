@@ -1646,7 +1646,7 @@ async fn a_write_that_cannot_finish_times_out() {
     let function = Function::new("SetText").unwrap().param("Value", &text);
     let gate = Recorder::default();
     match client.function_gated(function, gate.clone()).await {
-        Delivery::Unknown(reason) => {
+        Delivery::OutcomeUnknown(reason) => {
             let error = failure(reason);
             assert!(
                 matches!(*error, ConnectionError::WriteTimedOut { timeout } if timeout == ms(200)),
@@ -1655,11 +1655,11 @@ async fn a_write_that_cannot_finish_times_out() {
         }
         other => panic!("expected an unknown outcome, got {other:?}"),
     }
-    assert_eq!(gate.settled(), [Disposition::Unknown]);
+    assert_eq!(gate.settled(), [Disposition::OutcomeUnknown]);
     // The write never finished, so the gate was never told it had.
     assert_eq!(
         gate.steps(),
-        [Step::Admit, Step::Settle(Disposition::Unknown)]
+        [Step::Admit, Step::Settle(Disposition::OutcomeUnknown)]
     );
     assert_eq!(connection_id(next(&mut events).await), 1);
     let (_, reason) = disconnected(next(&mut events).await);
@@ -1693,14 +1693,14 @@ async fn disconnecting_answers_the_pending_and_queued_sends() {
     client.disconnect().await;
     assert!(matches!(
         held.await.unwrap(),
-        Delivery::Unknown(DisconnectReason::Requested)
+        Delivery::OutcomeUnknown(DisconnectReason::Requested)
     ));
     assert!(matches!(
         queued.await,
         Delivery::Unsent(Unsent::ConnectionEnded)
     ));
     assert!(matches!(plain.await, Err(Error::ConnectionEnded)));
-    assert_eq!(held_gate.settled(), [Disposition::Unknown]);
+    assert_eq!(held_gate.settled(), [Disposition::OutcomeUnknown]);
     assert_eq!(queued_gate.settled(), [Disposition::Unsent]);
     assert!(queued_gate.admitted().is_empty());
     assert!(matches!(
@@ -2171,12 +2171,12 @@ async fn every_outcome_settles_the_gate_once() {
         .function_gated(Function::preview_input(3), unknown.clone())
         .await
     {
-        Delivery::Unknown(reason) => assert!(
+        Delivery::OutcomeUnknown(reason) => assert!(
             matches!(&*failure(reason), ConnectionError::UnexpectedLine(line) if line == "NONSENSE")
         ),
         other => panic!("expected an unknown outcome, got {other:?}"),
     }
-    assert_eq!(unknown.settled(), [Disposition::Unknown]);
+    assert_eq!(unknown.settled(), [Disposition::OutcomeUnknown]);
 
     // That reply ended the connection.
     let unsent = Recorder::default();
@@ -2253,14 +2253,14 @@ async fn written_runs_between_admit_and_settle() {
         client
             .function_gated(Function::preview_input(3), unknown.clone())
             .await,
-        Delivery::Unknown(_)
+        Delivery::OutcomeUnknown(_)
     ));
     assert_eq!(
         unknown.steps(),
         [
             Step::Admit,
             Step::Written,
-            Step::Settle(Disposition::Unknown)
+            Step::Settle(Disposition::OutcomeUnknown)
         ]
     );
 }
@@ -2345,14 +2345,14 @@ async fn an_unsent_gate_is_never_told_written() {
     // The held send was written, so it was told so before it settled.
     assert!(matches!(
         held.await.unwrap(),
-        Delivery::Unknown(DisconnectReason::Requested)
+        Delivery::OutcomeUnknown(DisconnectReason::Requested)
     ));
     assert_eq!(
         held_gate.steps(),
         [
             Step::Admit,
             Step::Written,
-            Step::Settle(Disposition::Unknown)
+            Step::Settle(Disposition::OutcomeUnknown)
         ]
     );
     drop(hold);
@@ -4034,7 +4034,7 @@ async fn ungated_functions_report_each_delivery_outcome() {
         if gated {
             assert!(matches!(
                 client.function_gated(function.clone(), ()).await,
-                Delivery::Unknown(DisconnectReason::Closed)
+                Delivery::OutcomeUnknown(DisconnectReason::Closed)
             ));
         } else {
             assert!(matches!(

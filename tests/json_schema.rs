@@ -645,7 +645,7 @@ fn client_values_match_their_schemas() {
         (Disposition::Unsent, "unsent"),
         (Disposition::Acknowledged, "acknowledged"),
         (Disposition::Rejected, "rejected"),
-        (Disposition::Unknown, "unknown"),
+        (Disposition::OutcomeUnknown, "outcomeUnknown"),
     ] {
         check(&disposition);
         assert_eq!(serde_json::to_value(disposition).unwrap(), expected);

@@ -292,7 +292,7 @@ fn client_value_declarations_describe_the_json_fields() {
                 Disposition::Unsent,
                 Disposition::Acknowledged,
                 Disposition::Rejected,
-                Disposition::Unknown
+                Disposition::OutcomeUnknown
             ])
         );
     }

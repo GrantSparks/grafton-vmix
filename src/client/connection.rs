@@ -340,7 +340,7 @@ impl<G: SendGate> Drop for Gated<G> {
         }
         let delivery = if self.admitted {
             // Only a task stopped from outside drops an admitted send.
-            Delivery::Unknown(DisconnectReason::failed(ConnectionError::TaskStopped))
+            Delivery::OutcomeUnknown(DisconnectReason::failed(ConnectionError::TaskStopped))
         } else {
             Delivery::Unsent(Unsent::ConnectionEnded)
         };
@@ -389,7 +389,7 @@ impl<G: SendGate> Admission for Gated<G> {
         self.finish(match result {
             Ok(Answer::Reply(text)) => Delivery::Acknowledged(text),
             Ok(Answer::Rejected(text)) => Delivery::Rejected(text),
-            Err(reason) => Delivery::Unknown(reason),
+            Err(reason) => Delivery::OutcomeUnknown(reason),
         });
     }
 }

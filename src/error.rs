@@ -93,7 +93,7 @@ impl Error {
                 Some(Disposition::Unsent)
             }
             Self::Rejected(_) => Some(Disposition::Rejected),
-            Self::OutcomeUnknown(_) => Some(Disposition::Unknown),
+            Self::OutcomeUnknown(_) => Some(Disposition::OutcomeUnknown),
             Self::Connect(_)
             | Self::Superseded
             | Self::Endpoint(_)

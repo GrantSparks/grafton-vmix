@@ -358,7 +358,7 @@ pub enum Event {
 /// Why a connection ended.
 ///
 /// It is also the cause carried by [`Error::OutcomeUnknown`] and
-/// [`Delivery::Unknown`]: a command with no reply always ends the
+/// [`Delivery::OutcomeUnknown`]: a command with no reply always ends the
 /// connection, so why the connection ended is why there was no reply.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -1200,7 +1200,7 @@ impl Client {
             // The guard always answers; a lost answer could only mean a send
             // dropped mid-exchange.
             delivery.await.unwrap_or_else(|_| {
-                Delivery::Unknown(DisconnectReason::failed(ConnectionError::TaskStopped))
+                Delivery::OutcomeUnknown(DisconnectReason::failed(ConnectionError::TaskStopped))
             })
         }
     }
