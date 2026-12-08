@@ -154,7 +154,7 @@ mod tests {
 
     #[test]
     fn channels_are_numbered_one_to_eight() {
-        family_tests::numbered(&OverlayChannel::ALL, "overlay channel");
+        family_tests::numbered(&OverlayChannel::ALL, "overlay channel", 1);
     }
 
     #[cfg(feature = "serde")]

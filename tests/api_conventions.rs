@@ -79,7 +79,6 @@ const NO_JSON: &[(&str, &str)] = &[
     ("DocumentError", "a simulator document refusal"),
     ("EndpointError", "an endpoint parse or validation failure"),
     ("Error", "a client operation failure"),
-    ("StreamIndexError", "a stream selector validation failure"),
     ("OutOfRangeError", "a numbered family validation failure"),
     ("PresetError", "a preset document failure"),
     ("StartError", "a simulator startup failure"),
@@ -312,5 +311,34 @@ fn state_and_preset_share_key_identity_and_can_be_built_directly() {
     assert_eq!(
         preset.duplicate_keys(),
         [("4d08c3c4-dfd4-49db-9cf0-6712760c87f8", 2)]
+    );
+}
+
+#[test]
+fn addressed_inputs_and_replay_selectors_are_sent_as_supplied() {
+    use grafton_vmix::{Function, InputRef, State};
+
+    let state = State::parse(r#"<vmix><inputs><input number="1" /><input number="2" /></inputs><active>1</active><preview>2</preview></vmix>"#).unwrap();
+    assert_eq!(state.find_input(&InputRef::Preview), state.preview_input());
+    assert_eq!(state.find_input(&InputRef::Program), state.program_input());
+    assert_eq!(
+        Function::set_volume(InputRef::Preview, 50).to_string(),
+        "SetVolume Input=0&Value=50"
+    );
+    assert_eq!(
+        Function::set_volume(InputRef::Program, 50).to_string(),
+        "SetVolume Input=%2D1&Value=50"
+    );
+    assert_eq!(
+        Function::replay_play_event(5000).to_string(),
+        "ReplayPlayEvent Value=5000"
+    );
+    assert_eq!(
+        Function::replay_copy_last_event(25).to_string(),
+        "ReplayCopyLastEvent Value=25"
+    );
+    assert_eq!(
+        Function::replay_copy_selected_event(25).to_string(),
+        "ReplayCopySelectedEvent Value=25"
     );
 }

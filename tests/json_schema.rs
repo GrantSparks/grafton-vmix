@@ -232,7 +232,6 @@ fn every_enumeration_matches_its_schema() {
         OutputSlot::Output2,
         OutputSlot::Output3,
         OutputSlot::Output4,
-        OutputSlot::External2,
         OutputSlot::Fullscreen,
         OutputSlot::Fullscreen2,
     ] {
@@ -684,4 +683,16 @@ fn simulator_faults_use_milliseconds_and_byte_arrays() {
     assert_eq!(json["rawReplies"], json!([[0, 255]]));
     assert_eq!(json["replyDelay"], 12);
     assert_eq!(json["xmlDelay"], 34);
+}
+
+#[test]
+fn bus_input_references_use_their_string_names() {
+    for (input, name) in [
+        (InputRef::Preview, "preview"),
+        (InputRef::Program, "program"),
+    ] {
+        assert_eq!(serde_json::to_value(&input).unwrap(), json!(name));
+        check(&input);
+        check(&OutputSource::Input(input));
+    }
 }

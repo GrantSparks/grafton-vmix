@@ -22,44 +22,7 @@ pub enum StreamIndex {
     Third = 2,
 }
 
-impl StreamIndex {
-    /// Every independently controllable stream, in index order.
-    pub const ALL: [Self; 3] = [Self::First, Self::Second, Self::Third];
-
-    /// The zero-based index sent as vMix's `Value`.
-    #[must_use]
-    pub fn index(self) -> u32 {
-        self as u32
-    }
-}
-
-impl From<StreamIndex> for u32 {
-    fn from(stream: StreamIndex) -> Self {
-        stream.index()
-    }
-}
-
-impl TryFrom<u32> for StreamIndex {
-    type Error = StreamIndexError;
-
-    fn try_from(index: u32) -> Result<Self, Self::Error> {
-        match index {
-            0 => Ok(Self::First),
-            1 => Ok(Self::Second),
-            2 => Ok(Self::Third),
-            _ => Err(StreamIndexError { index }),
-        }
-    }
-}
-
-/// A stream index outside the independently controllable range.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("stream index {index} is outside the range 0-2")]
-#[non_exhaustive]
-pub struct StreamIndexError {
-    /// The zero-based index that was supplied.
-    pub index: u32,
-}
+numbered_family!(StreamIndex, "stream index", [First, Second, Third]);
 
 /// An output whose source `SetOutput…` functions change.
 /// External 1 follows the main Program output (Output 1).
@@ -76,10 +39,6 @@ pub enum OutputSlot {
     Output3,
     /// Output 4 (`SetOutput4`).
     Output4,
-    /// The External2 output (`SetOutputExternal2`). In the
-    /// `output-sources-20261207` capture vMix 29.0.0.47 changed the row of
-    /// Output 2 for it, as for `SetOutput2`.
-    External2,
     /// The fullscreen output (`SetOutputFullscreen`).
     Fullscreen,
     /// The second fullscreen output (`SetOutputFullscreen2`).
@@ -92,7 +51,6 @@ impl OutputSlot {
             Self::Output2 => "SetOutput2",
             Self::Output3 => "SetOutput3",
             Self::Output4 => "SetOutput4",
-            Self::External2 => "SetOutputExternal2",
             Self::Fullscreen => "SetOutputFullscreen",
             Self::Fullscreen2 => "SetOutputFullscreen2",
         }
@@ -118,8 +76,8 @@ pub enum OutputSource {
     /// One input (`Input`, with an `Input` parameter). An input that vMix
     /// does not find leaves the output as it is (`output2-input-unlisted`
     /// and `output2-input-empty` in `output-parameters-20261208`). The two
-    /// numbers that select a bus (see [`InputRef`]) show the bus and not the
-    /// input on it: in that capture `SetOutput2` wrote `source="Preview"`
+    /// bus selectors [`InputRef::Preview`] and [`InputRef::Program`] show
+    /// the bus itself: in that capture `SetOutput2` wrote `source="Preview"`
     /// for `0` and `source="Output"` for `-1` (`output2-input-zero`,
     /// `output2-input-minus-one`), as [`Preview`](Self::Preview) and
     /// [`Output`](Self::Output) do.
@@ -211,7 +169,7 @@ impl Function {
     /// Wire: `FUNCTION StartStreaming Value=0`
     #[must_use]
     pub fn start_streaming_at(stream: StreamIndex) -> Self {
-        Self::start_streaming().param("Value", stream.index())
+        Self::start_streaming().param("Value", stream.number())
     }
 
     /// `StopStreaming` with `Value`: stop a single stream.
@@ -219,7 +177,7 @@ impl Function {
     /// Wire: `FUNCTION StopStreaming Value=1`
     #[must_use]
     pub fn stop_streaming_at(stream: StreamIndex) -> Self {
-        Self::stop_streaming().param("Value", stream.index())
+        Self::stop_streaming().param("Value", stream.number())
     }
 
     /// `StartStopStreaming` with `Value`: toggle a single stream.
@@ -227,7 +185,7 @@ impl Function {
     /// Wire: `FUNCTION StartStopStreaming Value=2`
     #[must_use]
     pub fn start_stop_streaming_at(stream: StreamIndex) -> Self {
-        Self::start_stop_streaming().param("Value", stream.index())
+        Self::start_stop_streaming().param("Value", stream.number())
     }
 
     /// `StartExternal`: start the external output.
@@ -281,9 +239,8 @@ impl Function {
         }
     }
 
-    /// `SetOutput2`, `SetOutput3`, `SetOutput4`, `SetOutputExternal2`,
-    /// `SetOutputFullscreen` and `SetOutputFullscreen2`: change what an
-    /// output shows.
+    /// Change what an output shows using its `SetOutput…` function.
+    /// vMix also accepts `SetOutputExternal2` for [`OutputSlot::Output2`].
     ///
     /// Wire: `FUNCTION SetOutput2 Value=Preview` or
     /// `FUNCTION SetOutput2 Value=Input&Input=3` or
@@ -387,16 +344,7 @@ mod tests {
 
     #[test]
     fn stream_indices_are_zero_based_and_reject_out_of_range_values() {
-        for (stream, index) in StreamIndex::ALL.into_iter().zip(0..) {
-            assert_eq!(u32::from(stream), index);
-            assert_eq!(StreamIndex::try_from(index), Ok(stream));
-        }
-        for index in [3, u32::MAX] {
-            assert_eq!(
-                StreamIndex::try_from(index),
-                Err(StreamIndexError { index })
-            );
-        }
+        super::super::family_tests::numbered(&StreamIndex::ALL, "stream index", 0);
     }
 
     #[cfg(feature = "serde")]
@@ -452,7 +400,6 @@ mod tests {
             (OutputSlot::Output2, "SetOutput2"),
             (OutputSlot::Output3, "SetOutput3"),
             (OutputSlot::Output4, "SetOutput4"),
-            (OutputSlot::External2, "SetOutputExternal2"),
             (OutputSlot::Fullscreen, "SetOutputFullscreen"),
             (OutputSlot::Fullscreen2, "SetOutputFullscreen2"),
         ];
@@ -465,6 +412,12 @@ mod tests {
             assert_wire(
                 Function::set_output(slot, OutputSource::Input(input)),
                 format!("FUNCTION {name} Value=Input&Input=Studio%20%26%20Hall\r\n"),
+            );
+        }
+        for query in ["Value=Preview", "Value=Input&Input=Studio%20%26%20Hall"] {
+            assert_wire(
+                Function::parse(&format!("SetOutputExternal2 {query}")).unwrap(),
+                format!("FUNCTION SetOutputExternal2 {query}\r\n"),
             );
         }
         let sources = [

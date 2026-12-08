@@ -31,9 +31,9 @@ macro_rules! numbered_family {
             /// Every member, in number order.
             pub const ALL: [Self; [$(stringify!($variant)),+].len()] = [$(Self::$variant),+];
 
-            /// The number, as it appears in vMix function names.
+            /// The number vMix uses for this member.
             #[must_use]
-            pub fn number(self) -> u32 {
+            pub const fn number(self) -> u32 {
                 self as u32
             }
         }
@@ -54,8 +54,8 @@ macro_rules! numbered_family {
                     .ok_or($crate::function::OutOfRangeError {
                         family: $family,
                         number,
-                        min: Self::ALL.first().map_or(0, |first| first.number()),
-                        max: Self::ALL.last().map_or(0, |last| last.number()),
+                        min: Self::ALL[0].number(),
+                        max: Self::ALL[Self::ALL.len() - 1].number(),
                     })
             }
         }
@@ -73,7 +73,7 @@ mod titles;
 
 pub use self::audio::{AudioBus, MixBus, UnknownBusError};
 pub use self::inputs::AddInputKind;
-pub use self::outputs::{OutputSlot, OutputSource, StreamIndex, StreamIndexError};
+pub use self::outputs::{OutputSlot, OutputSource, StreamIndex};
 pub use self::overlays::OverlayChannel;
 pub use self::switching::{Stinger, TransitionButton};
 
@@ -130,31 +130,34 @@ mod family_tests {
         assert_eq!(function.to_string().parse::<Function>(), Ok(function));
     }
 
-    /// Members are numbered `1..=len` in order, convert both ways, and
-    /// reject 0 and the number past the end.
-    pub(super) fn numbered<T>(all: &[T], family: &'static str)
+    /// Members are consecutive from `min`, convert both ways, and
+    /// refuse numbers outside the family.
+    pub(super) fn numbered<T>(all: &[T], family: &'static str, min: u32)
     where
         T: Copy + Debug + PartialEq + Into<u32> + TryFrom<u32, Error = OutOfRangeError>,
     {
-        let max = u32::try_from(all.len()).unwrap();
-        for (member, number) in all.iter().copied().zip(1..) {
+        let max = min + u32::try_from(all.len()).unwrap() - 1;
+        for (member, number) in all.iter().copied().zip(min..) {
             assert_eq!(member.into(), number);
             assert_eq!(T::try_from(number), Ok(member));
         }
-        for number in [0, max + 1, u32::MAX] {
+        for number in min.checked_sub(1).into_iter().chain([max + 1, u32::MAX]) {
             assert_eq!(
                 T::try_from(number),
                 Err(OutOfRangeError {
                     family,
                     number,
-                    min: 1,
+                    min,
                     max
                 })
             );
         }
         assert_eq!(
             T::try_from(max + 1).unwrap_err().to_string(),
-            format!("{family} {} does not exist; the range is 1-{max}", max + 1)
+            format!(
+                "{family} {} does not exist; the range is {min}-{max}",
+                max + 1
+            )
         );
     }
 

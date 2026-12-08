@@ -26,7 +26,7 @@ mod catalogue;
 
 pub use catalogue::{
     AddInputKind, AudioBus, MixBus, OutputSlot, OutputSource, OverlayChannel, Stinger, StreamIndex,
-    StreamIndexError, TransitionButton, UnknownBusError,
+    TransitionButton, UnknownBusError,
 };
 
 /// A vMix function call: a single-token name and ordered, decoded parameters.
@@ -217,7 +217,8 @@ fn decode_parameter(text: &str) -> Result<String, CommandError> {
 /// input on Preview and `-1` as the input on Program when it performs the
 /// function (`volume-input-zero` and `volume-input-minus-one` in
 /// `bus-inputs-20261208`), so `InputRef::Number(0)` names whatever Preview
-/// holds then, and a key or title of `-1` whatever Program holds.
+/// holds then. [`InputRef::Preview`] and [`InputRef::Program`] name the
+/// two buses directly.
 ///
 /// [`State::find_input`](crate::State::find_input) resolves a value against
 /// a state document by the same rules. Its documentation says which tokens
@@ -233,6 +234,10 @@ pub enum InputRef {
     /// is no number to vMix, which reads it as a title
     /// (`title-past-largest-number` in `added-inputs-20261208`).
     Number(u32),
+    /// The input on the main Preview bus when the function runs (`0`).
+    Preview,
+    /// The input on the main Program bus when the function runs (`-1`).
+    Program,
     /// An input key (a GUID assigned by vMix).
     Key(String),
     /// An input title or short title.
@@ -283,6 +288,8 @@ impl fmt::Display for InputRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Number(number) => write!(f, "{number}"),
+            Self::Preview => f.write_str("0"),
+            Self::Program => f.write_str("-1"),
             Self::Key(token) | Self::Title(token) => f.write_str(token),
         }
     }

@@ -7,12 +7,6 @@ use std::time::Duration;
 
 use crate::function::Function;
 
-/// The highest event number `ReplayPlayEvent` accepts.
-const MAX_EVENT: u16 = 1_000;
-
-/// The highest event list number, counting from 0.
-const MAX_EVENT_LIST: u8 = 19;
-
 impl Function {
     /// `ReplayPlay`: play the replay.
     ///
@@ -88,12 +82,12 @@ impl Function {
     }
 
     /// `ReplayPlayEvent`: play an event by number, where 0 is the bottom of
-    /// the list. Numbers above vMix's maximum of 1000 are clamped to 1000.
+    /// the list. vMix accepts 0–1000. The number is sent as given.
     ///
     /// Wire: `FUNCTION ReplayPlayEvent Value=2`
     #[must_use]
     pub fn replay_play_event(event: u16) -> Self {
-        Self::known("ReplayPlayEvent").param("Value", event.min(MAX_EVENT))
+        Self::known("ReplayPlayEvent").param("Value", event)
     }
 
     /// `ReplayPlaySelectedEvent`: play the selected events in the current list.
@@ -121,21 +115,21 @@ impl Function {
     }
 
     /// `ReplayCopyLastEvent`: copy the last event to an event list, numbered
-    /// 0–19; larger numbers are clamped to 19.
+    /// 0–19. The list number is sent as given.
     ///
     /// Wire: `FUNCTION ReplayCopyLastEvent Value=1`
     #[must_use]
     pub fn replay_copy_last_event(list: u8) -> Self {
-        Self::known("ReplayCopyLastEvent").param("Value", list.min(MAX_EVENT_LIST))
+        Self::known("ReplayCopyLastEvent").param("Value", list)
     }
 
     /// `ReplayCopySelectedEvent`: copy the selected event to an event list,
-    /// numbered 0–19; larger numbers are clamped to 19.
+    /// numbered 0–19. The list number is sent as given.
     ///
     /// Wire: `FUNCTION ReplayCopySelectedEvent Value=1`
     #[must_use]
     pub fn replay_copy_selected_event(list: u8) -> Self {
-        Self::known("ReplayCopySelectedEvent").param("Value", list.min(MAX_EVENT_LIST))
+        Self::known("ReplayCopySelectedEvent").param("Value", list)
     }
 
     /// `ReplayDeleteLastEvent`: delete the last event.
@@ -246,7 +240,7 @@ mod tests {
             "FUNCTION ReplayPlayEvent Value=2\r\n",
         );
         assert_wire(
-            Function::replay_play_event(5_000),
+            Function::replay_play_event(1_000),
             "FUNCTION ReplayPlayEvent Value=1000\r\n",
         );
     }
@@ -279,7 +273,7 @@ mod tests {
             "FUNCTION ReplayCopyLastEvent Value=1\r\n",
         );
         assert_wire(
-            Function::replay_copy_last_event(40),
+            Function::replay_copy_last_event(19),
             "FUNCTION ReplayCopyLastEvent Value=19\r\n",
         );
     }

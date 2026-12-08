@@ -266,12 +266,12 @@ mod tests {
 
     #[test]
     fn transition_buttons_are_numbered_one_to_four() {
-        family_tests::numbered(&TransitionButton::ALL, "transition button");
+        family_tests::numbered(&TransitionButton::ALL, "transition button", 1);
     }
 
     #[test]
     fn stingers_are_numbered_one_to_eight() {
-        family_tests::numbered(&Stinger::ALL, "stinger");
+        family_tests::numbered(&Stinger::ALL, "stinger", 1);
     }
 
     #[cfg(feature = "serde")]
