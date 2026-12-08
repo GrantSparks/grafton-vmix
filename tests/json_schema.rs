@@ -454,10 +454,7 @@ mod sim {
                 input: 2,
                 level: 50.0,
             },
-            OperatorAction::Mute {
-                input: 2,
-                muted: true,
-            },
+            OperatorAction::Mute { input: 2, on: true },
             OperatorAction::AddColour,
             OperatorAction::Remove { input: 9 },
         ] {
@@ -529,7 +526,8 @@ mod sim {
             }
         }
         let json = serde_json::to_value(scheduled[0]).expect("serializes");
-        assert_eq!(json["offset"], json!(60_000));
+        assert_eq!(json["schedule"]["offset"], json!(60_000));
+        assert_eq!(json["schedule"]["id"], json!(id.get()));
         assert_eq!(json["action"], json!({ "preview": { "input": 3 } }));
         // Whole milliseconds, the sub-millisecond part dropped.
         let transition = OperatorAction::Transition {
@@ -667,23 +665,30 @@ fn client_values_match_their_schemas() {
 #[cfg(feature = "sim")]
 #[test]
 fn simulator_faults_use_milliseconds_and_byte_arrays() {
-    use grafton_vmix::sim::{ConnectFaults, Faults};
+    use grafton_vmix::sim::{AcceptFaults, Banner, Faults};
 
-    let mut connect = ConnectFaults::default();
-    connect.banner = Some(vec![0, 255]);
-    connect.banner_delay = Duration::from_millis(12);
-    check(&connect);
-    let json = serde_json::to_value(connect).unwrap();
-    assert_eq!(json["banner"], json!([0, 255]));
+    let mut accept = AcceptFaults::default();
+    accept.banner = Banner::Custom(vec![0, 255]);
+    accept.banner_delay = Duration::from_millis(12);
+    check(&accept);
+    let json = serde_json::to_value(accept).unwrap();
+    assert_eq!(json["banner"], json!({ "custom": [0, 255] }));
     assert_eq!(json["bannerDelay"], 12);
+    for (banner, expected) in [
+        (Banner::Standard, json!("standard")),
+        (Banner::Omitted, json!("omitted")),
+    ] {
+        check(&banner);
+        assert_eq!(serde_json::to_value(banner).unwrap(), expected);
+    }
 
     let mut faults = Faults::default();
-    faults.raw_replies.push_back(vec![0, 255]);
+    faults.next_raw_replies.push_back(vec![0, 255]);
     faults.reply_delay = Duration::from_millis(12);
     faults.xml_delay = Duration::from_millis(34);
     check(&faults);
     let json = serde_json::to_value(faults).unwrap();
-    assert_eq!(json["rawReplies"], json!([[0, 255]]));
+    assert_eq!(json["nextRawReplies"], json!([[0, 255]]));
     assert_eq!(json["replyDelay"], 12);
     assert_eq!(json["xmlDelay"], 34);
 }
@@ -721,10 +726,37 @@ fn operator_actions_and_their_effects_share_json_shapes() {
             EffectKind::Remove { input: 2 },
             json!({"remove": {"input": 2}}),
         ),
+        (
+            OperatorAction::Mute { input: 2, on: true },
+            EffectKind::Mute { input: 2, on: true },
+            json!({"mute": {"input": 2, "on": true}}),
+        ),
     ] {
         check(&action);
         check(&effect);
         assert_eq!(serde_json::to_value(action).unwrap(), expected);
+        assert_eq!(serde_json::to_value(effect).unwrap(), expected);
+    }
+    // Every toggle effect names its state `on`.
+    for (effect, expected) in [
+        (
+            EffectKind::MasterMute { on: false },
+            json!({"masterMute": {"on": false}}),
+        ),
+        (
+            EffectKind::Solo { input: 2, on: true },
+            json!({"solo": {"input": 2, "on": true}}),
+        ),
+        (
+            EffectKind::SoloPfl { input: 2, on: true },
+            json!({"soloPfl": {"input": 2, "on": true}}),
+        ),
+        (
+            EffectKind::FadeToBlack { on: true },
+            json!({"fadeToBlack": {"on": true}}),
+        ),
+    ] {
+        check(&effect);
         assert_eq!(serde_json::to_value(effect).unwrap(), expected);
     }
 }

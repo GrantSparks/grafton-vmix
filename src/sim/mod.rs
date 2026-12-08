@@ -329,7 +329,7 @@
 //! - an operator's preview, cut, transition, removal, overlay, volume change
 //!   or mute of an input the document does not list, or of an overlay channel
 //!   it does not list: it changes nothing, and no bus or overlay ever names
-//!   an unlisted input. [`SimBuilder::start`] and
+//!   an unlisted input. [`SimServerBuilder::start`] and
 //!   [`SimServer::replace_document`] refuse a document whose bus or overlay
 //!   names one, the main mix's or another's, and a change still queued when
 //!   [`SimServer::replace_document`] serves a document that does not list
@@ -473,8 +473,8 @@
 //! the document in 5 of the 10 trials that sent it, while the TALLY push of
 //! 200 `PreviewInput` requests arrived before that line 194 times and after
 //! the document 6 times. The simulator writes each reply whole, so its pushes
-//! fall before or after one; [`Faults::raw_replies`] can script the other
-//! order for a client test.
+//! fall before or after one; [`Faults::next_raw_replies`] can script the
+//! other order for a client test.
 //!
 //! # Delays
 //!
@@ -565,11 +565,12 @@
 //! scheduled action and held observation on its way, so each applies, and
 //! is recorded, at its own time: one long advance is the same as many short
 //! ones. Every recorded time counts from [`SimServer::epoch`], and
-//! [`SimBuilder::epoch`] lets several simulators share one.
+//! [`SimServerBuilder::epoch`] lets several simulators share one.
 //!
 //! The `wait_for_*` methods wait for a command, an exchange, an effect or a
 //! closed connection. They give up with [`WaitError`] after
-//! [`DEFAULT_WAIT_TIMEOUT`], or the limit [`SimBuilder::wait_timeout`] sets.
+//! [`DEFAULT_WAIT_TIMEOUT`], or the limit
+//! [`SimServerBuilder::wait_timeout`] sets.
 //!
 //! ```
 //! use std::time::Duration;
@@ -611,30 +612,54 @@
 //! outside the evidence rule of [Fidelity](#fidelity): each does what its
 //! documentation says, not what a capture shows vMix doing.
 //!
-//! [`ConnectFaults`], set with [`SimServer::set_connect_faults`], replace,
-//! delay or suppress the banner of connections accepted afterwards, or close
-//! them at once. [`Faults`] act on commands: delayed replies, exact
+//! [`AcceptFaults`], changed with [`SimServer::update_accept_faults`],
+//! replace, delay or omit the [`Banner`] of connections accepted afterwards,
+//! or close them at once. [`Faults`] act on commands: delayed replies, exact
 //! replacement replies, a failing FUNCTION, a disconnect after a number of
 //! commands, a slow or truncated `XML` reply and writes split in two.
-//! [`SimServer::set_faults`] sets them for every connection,
-//! [`SimServer::set_connection_faults`] for one open connection and
-//! [`SimServer::set_next_connection_faults`] for the next connection
-//! accepted. Fault delays run on the wall clock, even with a manual clock. A
-//! replacement reply stands in for the command: the command is not
-//! performed.
+//! [`SimServer::update_faults`] changes them for every connection without
+//! its own, [`SimServer::update_connection_faults`] for one open connection
+//! and [`SimServer::update_next_connection_faults`] for the next connection
+//! accepted. Each update edits the set in place, so a test can arm a
+//! one-shot fault without restating the standing ones; one-shot faults are
+//! named for the `next` command they apply to. Fault delays run on the wall
+//! clock, even with a manual clock. A replacement reply stands in for the
+//! command: the command is not performed.
+//!
+//! ```
+//! use std::time::Duration;
+//!
+//! use grafton_vmix::sim::{Banner, Faults, SimServer};
+//!
+//! # #[tokio::main(flavor = "current_thread")]
+//! # async fn main() -> Result<(), grafton_vmix::sim::StartError> {
+//! let sim = SimServer::start().await?;
+//! sim.update_accept_faults(|faults| faults.banner = Banner::Omitted)
+//!     .await;
+//! sim.update_faults(|faults| faults.reply_delay = Duration::from_millis(50))
+//!     .await;
+//! // The reply delay stands while the one-shot error is armed.
+//! sim.update_faults(|faults| faults.next_function_error = Some("Busy".into()))
+//!     .await;
+//! // Clear every server-wide fault.
+//! sim.update_faults(|faults| *faults = Faults::default()).await;
+//! # Ok(())
+//! # }
+//! ```
 //!
 //! These faults make a reply disagree with the switcher:
 //!
 //! - [`Faults::drop_next_function_reply`] performs the next FUNCTION, then
 //!   closes the connection instead of replying: a connection lost after vMix
 //!   ran the function.
-//! - [`Faults::drop_function_reply_named`] drops the reply and closes the
-//!   connection only for the next FUNCTION matching the configured name.
-//! - [`Faults::ignore_function_named`] acknowledges the next FUNCTION of a
-//!   name with `FUNCTION OK Completed` and performs nothing.
+//! - [`Faults::drop_next_function_reply_named`] drops the reply and closes
+//!   the connection only for the next FUNCTION matching the configured name.
+//! - [`Faults::ignore_next_function_named`] acknowledges the next FUNCTION
+//!   of a name with `FUNCTION OK Completed` and performs nothing.
 //! - [`Faults::tally_reply`] answers every `TALLY` with a fixed value,
 //!   written verbatim.
 //!
+//! Faults change replies; a hold pauses one until it is released.
 //! [`SimServer::hold_next_function`] delays the next FUNCTION, its effects
 //! and its reply, and [`SimServer::hold_next_function_reply`] performs it at
 //! once but withholds its reply, each until the returned [`Hold`] is
@@ -657,8 +682,8 @@
 //! command lines alone.
 //!
 //! The transcript grows with every byte. A long-running server turns it off
-//! with [`SimBuilder::record_transcript`] and can still see each row as it
-//! is recorded with [`SimBuilder::on_exchange`].
+//! with [`SimServerBuilder::record_transcript`] and can still see each row
+//! as it is recorded with [`SimServerBuilder::on_exchange`].
 //!
 //! # Operator console and schedules
 //!
@@ -676,7 +701,7 @@
 //! # Capture variants
 //!
 //! Some requests behaved differently in captures of the same request.
-//! [`Variants`], set with [`SimBuilder::variants`], selects one recorded
+//! [`Variants`], set with [`SimServerBuilder::variants`], selects one recorded
 //! behaviour for each: when a bare `Cut` swaps the buses
 //! ([`BareCutTiming`]), when Fade to Black turns on
 //! ([`FadeToBlackOnTiming`]), what follows `StartStreaming` with no destination
@@ -730,7 +755,7 @@
 //!
 //! and on standard error `uncharacterised: PTZMoveUp`.
 //!
-//! In a test, [`SimBuilder::bind`] chooses the address the same way.
+//! In a test, [`SimServerBuilder::bind`] chooses the address the same way.
 
 mod clock;
 mod command;
@@ -754,7 +779,7 @@ mod xml;
 pub use self::{
     clock::ClockMode,
     document::Document,
-    faults::{ConnectFaults, Faults},
+    faults::{AcceptFaults, Banner, Faults},
     observation::ObservationDelay,
     operator::{OperatorAction, Schedule, ScheduleId, ScheduledOperatorAction},
     records::{
@@ -762,7 +787,8 @@ pub use self::{
         SimConnectionId,
     },
     server::{
-        DEFAULT_WAIT_TIMEOUT, DocumentError, Hold, SimBuilder, SimServer, StartError, WaitError,
+        DEFAULT_WAIT_TIMEOUT, DocumentError, Hold, SimServer, SimServerBuilder, StartError,
+        WaitError,
     },
     timing::{
         BareCutTiming, FadeToBlackOnTiming, StartedTransitionTallies,

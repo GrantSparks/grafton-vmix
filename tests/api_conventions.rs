@@ -16,7 +16,7 @@ const NO_JSON: &[(&str, &str)] = &[
     ("Events", "receives live client events"),
     ("SimServer", "owns a listener and simulator tasks"),
     (
-        "SimBuilder",
+        "SimServerBuilder",
         "configures a simulator, including a caller hook",
     ),
     ("Hold", "owns the release of a withheld reply"),

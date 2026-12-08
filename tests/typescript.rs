@@ -82,7 +82,7 @@ fn durations_are_numbers_under_any_large_integer_setting() {
             for (declaration, field) in [
                 (AppliedEffect::decl(&cfg), "elapsed: number,"),
                 (Exchange::decl(&cfg), "elapsed: number,"),
-                (ScheduledOperatorAction::decl(&cfg), "offset: number,"),
+                (ScheduledOperatorAction::decl(&cfg), "schedule: Schedule,"),
                 (Schedule::decl(&cfg), "offset: number,"),
                 (OperatorAction::decl(&cfg), "duration: number"),
                 (ObservationDelay::decl(&cfg), ": number"),
@@ -169,11 +169,11 @@ fn export_all(cfg: &Config) -> BTreeSet<String> {
     #[cfg(feature = "sim")]
     {
         use grafton_vmix::sim::{
-            AppliedEffect, ClockMode, ConnectFaults, Exchange, Faults, ObservationDelay,
+            AcceptFaults, AppliedEffect, ClockMode, Exchange, Faults, ObservationDelay,
             ScheduledOperatorAction, Variants,
         };
         Faults::export_all(cfg).expect("Faults");
-        ConnectFaults::export_all(cfg).expect("ConnectFaults");
+        AcceptFaults::export_all(cfg).expect("AcceptFaults");
         AppliedEffect::export_all(cfg).expect("AppliedEffect");
         Exchange::export_all(cfg).expect("Exchange");
         ScheduledOperatorAction::export_all(cfg).expect("ScheduledOperatorAction");
@@ -239,7 +239,8 @@ fn every_type_exports_and_no_u64_escapes_the_setting() {
         "AppliedEffect.ts",
         "EffectKind.ts",
         "SimConnectionId.ts",
-        "ConnectFaults.ts",
+        "AcceptFaults.ts",
+        "Banner.ts",
         "Faults.ts",
         "Schedule.ts",
         "StartedTransitionTallies.ts",
@@ -296,15 +297,19 @@ fn client_value_declarations_describe_the_json_fields() {
 #[cfg(feature = "sim")]
 #[test]
 fn fault_declarations_describe_wire_bytes_and_delays() {
-    use grafton_vmix::sim::{ConnectFaults, Faults};
+    use grafton_vmix::sim::{AcceptFaults, Banner, Faults};
     let cfg = Config::new().with_large_int("bigint");
-    let connect = ConnectFaults::decl(&cfg);
-    for field in ["banner: Array<number> | null", "bannerDelay: number"] {
-        assert!(connect.contains(field), "{connect}");
+    let accept = AcceptFaults::decl(&cfg);
+    for field in ["banner: Banner", "bannerDelay: number"] {
+        assert!(accept.contains(field), "{accept}");
     }
+    assert_eq!(
+        Banner::inline(&cfg),
+        r#""standard" | { "custom": Array<number> } | "omitted""#
+    );
     let faults = Faults::decl(&cfg);
     for field in [
-        "rawReplies: Array<Array<number>>",
+        "nextRawReplies: Array<Array<number>>",
         "replyDelay: number",
         "xmlDelay: number",
     ] {
