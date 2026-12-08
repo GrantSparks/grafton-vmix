@@ -115,14 +115,42 @@ pub enum OutputSource {
     MultiView,
     /// The replay output (`Replay`).
     Replay,
-    /// One input (`Input`, with an `Input` parameter).
+    /// One input (`Input`, with an `Input` parameter). An input that vMix
+    /// does not find leaves the output as it is (`output2-input-unlisted`
+    /// and `output2-input-empty` in `output-parameters-20261208`). The two
+    /// numbers that select a bus (see [`InputRef`]) show the bus and not the
+    /// input on it: in that capture `SetOutput2` wrote `source="Preview"`
+    /// for `0` and `source="Output"` for `-1` (`output2-input-zero`,
+    /// `output2-input-minus-one`), as [`Preview`](Self::Preview) and
+    /// [`Output`](Self::Output) do.
     Input(InputRef),
     /// One mix (`Mix`, with a `Mix` parameter). The number is passed through
-    /// as vMix's `Mix` parameter unchanged. The `output-sources-20261207`
-    /// capture sent `SetOutput2` the numbers 0, 1 and 2, to a project whose
-    /// state document lists no `<mix>`, and vMix 29.0.0.47 wrote each back
-    /// as the output's `mix`, beside `source="Mix"`. No capture shows which
-    /// mix a number selects, or what vMix does with a higher one.
+    /// as vMix's `Mix` parameter unchanged.
+    ///
+    /// That parameter counts from 0, the main mix, so it is one less than
+    /// the number the state document gives a mix
+    /// ([`Mix::number`](crate::state::Mix::number)). In
+    /// `bus-inputs-20261208`, `PreviewInput` and `ActiveInput` with `Mix=1`
+    /// moved the buses of `<mix number="2">` (`preview-input-mix`,
+    /// `active-input-mix`), and `PreviewInput` with `Mix=2` changed nothing
+    /// in that document, whose only `<mix>` is that one
+    /// (`preview-input-mix-number`). For an output this reading is inferred
+    /// from those functions: the document writes the number back and does
+    /// not show which mix the output then shows.
+    ///
+    /// `output-parameters-20261208` shows what vMix 29.0.0.47 writes back
+    /// for `SetOutput2`. Each number from 0 to 59 became the output's `mix`,
+    /// beside `source="Mix"`. Each number sent from 60 up gave
+    /// `source="Input"` with the number less 59 as its `inputNumber`,
+    /// whether or not the document lists that input: 60 gave input 1, and
+    /// 1000 gave input 941 in a document of 22 inputs (`output2-mix-sweep`).
+    /// 2147483647 was refused with
+    /// `FUNCTION ER Arithmetic operation resulted in an overflow.`
+    /// (`output2-mix-largest`). 2147483648, which is no 32-bit integer, read
+    /// as 0 (`output2-mix-past-largest`), as text that is no integer does
+    /// (`output2-mix-text`). A `Mix` below 0, which this type cannot send,
+    /// left a number as the source (see
+    /// [`Output::source`](crate::state::Output::source)).
     Mix(u32),
 }
 

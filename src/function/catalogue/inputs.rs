@@ -68,6 +68,29 @@ impl Function {
 
     /// `SetInputName`: rename an input, changing its title.
     ///
+    /// vMix 29.0.0.47 reads two names apart from the rest, as
+    /// `added-inputs-20261208` shows:
+    ///
+    /// - An empty `name` gives the input its default name back. A Colour
+    ///   input renamed `Capture Shared` was titled `Colour` again
+    ///   (`title-reset`).
+    /// - A `name` equal to the default name is ignored, and the input keeps
+    ///   the name it has: `Colour` left that input titled `Capture Shared`
+    ///   (`title-reset`). So only an empty `name` returns an input to its
+    ///   default name.
+    ///
+    /// A virtual input's default name is the title of the input it was made
+    /// from, and vMix titles a virtual input `Virtual - ` and its name, with
+    /// the name alone as its short title. One made from an input titled
+    /// `Capture Source` was titled `Virtual - Capture Source`, and
+    /// `Virtual - Colour` once that input had its default name back
+    /// (`virtual-created`). Named `Capture Shared`, it was titled
+    /// `Virtual - Capture Shared`, and kept that title when its source was
+    /// renamed `Capture Source`. The name `Capture Source` was then ignored,
+    /// the name `Virtual - Capture Source` titled it
+    /// `Virtual - Virtual - Capture Source`, and an empty name titled it
+    /// `Virtual - Capture Source` (`virtual-title`).
+    ///
     /// Wire: `FUNCTION SetInputName Input=3&Value=Camera%201`
     #[must_use]
     pub fn set_input_name(input: impl Into<InputRef>, name: &str) -> Self {

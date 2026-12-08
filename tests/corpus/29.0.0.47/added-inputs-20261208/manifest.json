@@ -1,0 +1,5213 @@
+{
+  "schemaVersion": 1,
+  "mode": "driveAddedInputs",
+  "host": "vmix.example",
+  "port": 8099,
+  "subscriptions": [
+    "TALLY",
+    "ACTS"
+  ],
+  "sampleOffsetsMs": [
+    0,
+    25,
+    100,
+    250,
+    650,
+    1150
+  ],
+  "created": [
+    {
+      "number": 23,
+      "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+      "type": "Colour",
+      "title": "Colour",
+      "shortTitle": "Colour"
+    },
+    {
+      "number": 24,
+      "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+      "type": "Colour",
+      "title": "Colour",
+      "shortTitle": "Colour"
+    },
+    {
+      "number": 25,
+      "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+      "type": "Virtual",
+      "title": "Virtual - Capture Source",
+      "shortTitle": "Capture Source"
+    },
+    {
+      "number": 26,
+      "key": "9df4cc9e-ac63-42e5-8fdb-4af370b9704b",
+      "type": "Colour",
+      "title": "Colour",
+      "shortTitle": "Colour"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "added",
+      "steps": [
+        {
+          "command": "FUNCTION AddInput Value=Colour|%23FF0000",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1833756,
+              "transcriptRow": 14
+            },
+            {
+              "elapsedNs": 26808649,
+              "transcriptRow": 17
+            },
+            {
+              "elapsedNs": 101546987,
+              "transcriptRow": 20
+            },
+            {
+              "elapsedNs": 251861122,
+              "transcriptRow": 23
+            },
+            {
+              "elapsedNs": 652110341,
+              "transcriptRow": 26
+            },
+            {
+              "elapsedNs": 1153504468,
+              "transcriptRow": 29
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION AddInput Value=Colour|%2300FF00",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1526434,
+              "transcriptRow": 35
+            },
+            {
+              "elapsedNs": 26563786,
+              "transcriptRow": 38
+            },
+            {
+              "elapsedNs": 101623701,
+              "transcriptRow": 41
+            },
+            {
+              "elapsedNs": 251604206,
+              "transcriptRow": 44
+            },
+            {
+              "elapsedNs": 651514388,
+              "transcriptRow": 47
+            },
+            {
+              "elapsedNs": 1151529433,
+              "transcriptRow": 50
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        }
+      ],
+      "restoredBy": [],
+      "events": [
+        "TALLY OK 02100000000000000000000",
+        "TALLY OK 021000000000000000000000"
+      ],
+      "transcriptStart": 9,
+      "restoreStart": 54,
+      "transcriptEnd": 54,
+      "restored": true
+    },
+    {
+      "name": "title-as-added",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput2 Value=MultiView",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1454185,
+              "transcriptRow": 58
+            },
+            {
+              "elapsedNs": 26646165,
+              "transcriptRow": 61
+            },
+            {
+              "elapsedNs": 101576568,
+              "transcriptRow": 64
+            },
+            {
+              "elapsedNs": 251600713,
+              "transcriptRow": 67
+            },
+            {
+              "elapsedNs": 651773070,
+              "transcriptRow": 70
+            },
+            {
+              "elapsedNs": 1151715189,
+              "transcriptRow": 73
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "MultiView"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=Colour",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1544190,
+              "transcriptRow": 78
+            },
+            {
+              "elapsedNs": 26809152,
+              "transcriptRow": 81
+            },
+            {
+              "elapsedNs": 101533583,
+              "transcriptRow": 84
+            },
+            {
+              "elapsedNs": 252161180,
+              "transcriptRow": 87
+            },
+            {
+              "elapsedNs": 651804898,
+              "transcriptRow": 90
+            },
+            {
+              "elapsedNs": 1151689254,
+              "transcriptRow": 93
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "23"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 54,
+      "restoreStart": 94,
+      "transcriptEnd": 102,
+      "restored": true
+    },
+    {
+      "name": "title-shared",
+      "steps": [
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=Capture%20Shared",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1467927,
+              "transcriptRow": 106
+            },
+            {
+              "elapsedNs": 28334344,
+              "transcriptRow": 109
+            },
+            {
+              "elapsedNs": 101940019,
+              "transcriptRow": 112
+            },
+            {
+              "elapsedNs": 251881816,
+              "transcriptRow": 115
+            },
+            {
+              "elapsedNs": 651567817,
+              "transcriptRow": 118
+            },
+            {
+              "elapsedNs": 1152461359,
+              "transcriptRow": 121
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Capture Shared",
+              "shortTitle": "Capture Shared"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetInputName Input=085f3d16%2D4df1%2D4e31%2Dbed5%2D34c05dceedda&Value=Capture%20Shared",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1127557,
+              "transcriptRow": 126
+            },
+            {
+              "elapsedNs": 26895515,
+              "transcriptRow": 129
+            },
+            {
+              "elapsedNs": 101589267,
+              "transcriptRow": 132
+            },
+            {
+              "elapsedNs": 251632658,
+              "transcriptRow": 135
+            },
+            {
+              "elapsedNs": 651838384,
+              "transcriptRow": 138
+            },
+            {
+              "elapsedNs": 1151880683,
+              "transcriptRow": 141
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Capture Shared",
+              "shortTitle": "Capture Shared"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Capture Shared",
+              "shortTitle": "Capture Shared"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=MultiView",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1416198,
+              "transcriptRow": 146
+            },
+            {
+              "elapsedNs": 26561784,
+              "transcriptRow": 149
+            },
+            {
+              "elapsedNs": 102420386,
+              "transcriptRow": 152
+            },
+            {
+              "elapsedNs": 251901337,
+              "transcriptRow": 155
+            },
+            {
+              "elapsedNs": 651979323,
+              "transcriptRow": 158
+            },
+            {
+              "elapsedNs": 1151819272,
+              "transcriptRow": 161
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "MultiView"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Capture Shared",
+              "shortTitle": "Capture Shared"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Capture Shared",
+              "shortTitle": "Capture Shared"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=Capture%20Shared",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1579871,
+              "transcriptRow": 166
+            },
+            {
+              "elapsedNs": 29292480,
+              "transcriptRow": 169
+            },
+            {
+              "elapsedNs": 101856311,
+              "transcriptRow": 172
+            },
+            {
+              "elapsedNs": 251988217,
+              "transcriptRow": 175
+            },
+            {
+              "elapsedNs": 651610397,
+              "transcriptRow": 178
+            },
+            {
+              "elapsedNs": 1151666052,
+              "transcriptRow": 181
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "23"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Capture Shared",
+              "shortTitle": "Capture Shared"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Capture Shared",
+              "shortTitle": "Capture Shared"
+            }
+          ]
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        },
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=",
+          "reply": "FUNCTION OK Completed"
+        },
+        {
+          "command": "FUNCTION SetInputName Input=085f3d16%2D4df1%2D4e31%2Dbed5%2D34c05dceedda&Value=",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 102,
+      "restoreStart": 182,
+      "transcriptEnd": 194,
+      "restored": true
+    },
+    {
+      "name": "title-later-number",
+      "steps": [
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=24",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1475796,
+              "transcriptRow": 198
+            },
+            {
+              "elapsedNs": 26512957,
+              "transcriptRow": 201
+            },
+            {
+              "elapsedNs": 103211756,
+              "transcriptRow": 204
+            },
+            {
+              "elapsedNs": 251874839,
+              "transcriptRow": 207
+            },
+            {
+              "elapsedNs": 651728928,
+              "transcriptRow": 210
+            },
+            {
+              "elapsedNs": 1151811602,
+              "transcriptRow": 213
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "24",
+              "shortTitle": "24"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=MultiView",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1629470,
+              "transcriptRow": 218
+            },
+            {
+              "elapsedNs": 26770305,
+              "transcriptRow": 221
+            },
+            {
+              "elapsedNs": 101680191,
+              "transcriptRow": 224
+            },
+            {
+              "elapsedNs": 251479319,
+              "transcriptRow": 227
+            },
+            {
+              "elapsedNs": 651470840,
+              "transcriptRow": 230
+            },
+            {
+              "elapsedNs": 1151719534,
+              "transcriptRow": 233
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "MultiView"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "24",
+              "shortTitle": "24"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=24",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1506639,
+              "transcriptRow": 238
+            },
+            {
+              "elapsedNs": 26799741,
+              "transcriptRow": 241
+            },
+            {
+              "elapsedNs": 101994959,
+              "transcriptRow": 244
+            },
+            {
+              "elapsedNs": 251962118,
+              "transcriptRow": 247
+            },
+            {
+              "elapsedNs": 651637318,
+              "transcriptRow": 250
+            },
+            {
+              "elapsedNs": 1152252148,
+              "transcriptRow": 253
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "24"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "24",
+              "shortTitle": "24"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        },
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 194,
+      "restoreStart": 254,
+      "transcriptEnd": 264,
+      "restored": true
+    },
+    {
+      "name": "title-later-number-behind-zero",
+      "steps": [
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=024",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1301923,
+              "transcriptRow": 268
+            },
+            {
+              "elapsedNs": 26451165,
+              "transcriptRow": 271
+            },
+            {
+              "elapsedNs": 101577980,
+              "transcriptRow": 274
+            },
+            {
+              "elapsedNs": 251789796,
+              "transcriptRow": 277
+            },
+            {
+              "elapsedNs": 651877312,
+              "transcriptRow": 280
+            },
+            {
+              "elapsedNs": 1152104270,
+              "transcriptRow": 283
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "024",
+              "shortTitle": "024"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=MultiView",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1456531,
+              "transcriptRow": 288
+            },
+            {
+              "elapsedNs": 27065653,
+              "transcriptRow": 291
+            },
+            {
+              "elapsedNs": 101876385,
+              "transcriptRow": 294
+            },
+            {
+              "elapsedNs": 251598895,
+              "transcriptRow": 297
+            },
+            {
+              "elapsedNs": 651551302,
+              "transcriptRow": 300
+            },
+            {
+              "elapsedNs": 1151854923,
+              "transcriptRow": 303
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "MultiView"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "024",
+              "shortTitle": "024"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=024",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1369497,
+              "transcriptRow": 308
+            },
+            {
+              "elapsedNs": 26444097,
+              "transcriptRow": 311
+            },
+            {
+              "elapsedNs": 101571102,
+              "transcriptRow": 314
+            },
+            {
+              "elapsedNs": 253713750,
+              "transcriptRow": 317
+            },
+            {
+              "elapsedNs": 651828389,
+              "transcriptRow": 320
+            },
+            {
+              "elapsedNs": 1151823244,
+              "transcriptRow": 323
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "24"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "024",
+              "shortTitle": "024"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        },
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 264,
+      "restoreStart": 324,
+      "transcriptEnd": 334,
+      "restored": true
+    },
+    {
+      "name": "title-earlier-number",
+      "steps": [
+        {
+          "command": "FUNCTION SetInputName Input=085f3d16%2D4df1%2D4e31%2Dbed5%2D34c05dceedda&Value=23",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1245001,
+              "transcriptRow": 338
+            },
+            {
+              "elapsedNs": 27152572,
+              "transcriptRow": 341
+            },
+            {
+              "elapsedNs": 101941557,
+              "transcriptRow": 344
+            },
+            {
+              "elapsedNs": 251658680,
+              "transcriptRow": 347
+            },
+            {
+              "elapsedNs": 651714664,
+              "transcriptRow": 350
+            },
+            {
+              "elapsedNs": 1151427975,
+              "transcriptRow": 353
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "23",
+              "shortTitle": "23"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=MultiView",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1505434,
+              "transcriptRow": 358
+            },
+            {
+              "elapsedNs": 26552171,
+              "transcriptRow": 361
+            },
+            {
+              "elapsedNs": 101611017,
+              "transcriptRow": 364
+            },
+            {
+              "elapsedNs": 252049112,
+              "transcriptRow": 367
+            },
+            {
+              "elapsedNs": 651807252,
+              "transcriptRow": 370
+            },
+            {
+              "elapsedNs": 1152119600,
+              "transcriptRow": 373
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "MultiView"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "23",
+              "shortTitle": "23"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=23",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 2110173,
+              "transcriptRow": 378
+            },
+            {
+              "elapsedNs": 26900458,
+              "transcriptRow": 381
+            },
+            {
+              "elapsedNs": 101882408,
+              "transcriptRow": 384
+            },
+            {
+              "elapsedNs": 251901726,
+              "transcriptRow": 387
+            },
+            {
+              "elapsedNs": 651735849,
+              "transcriptRow": 390
+            },
+            {
+              "elapsedNs": 1151748126,
+              "transcriptRow": 393
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "23"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "23",
+              "shortTitle": "23"
+            }
+          ]
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        },
+        {
+          "command": "FUNCTION SetInputName Input=085f3d16%2D4df1%2D4e31%2Dbed5%2D34c05dceedda&Value=",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 334,
+      "restoreStart": 394,
+      "transcriptEnd": 404,
+      "restored": true
+    },
+    {
+      "name": "title-unlisted-number",
+      "steps": [
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=25",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1473494,
+              "transcriptRow": 408
+            },
+            {
+              "elapsedNs": 26492745,
+              "transcriptRow": 411
+            },
+            {
+              "elapsedNs": 101679394,
+              "transcriptRow": 414
+            },
+            {
+              "elapsedNs": 251779711,
+              "transcriptRow": 417
+            },
+            {
+              "elapsedNs": 652418522,
+              "transcriptRow": 420
+            },
+            {
+              "elapsedNs": 1152023460,
+              "transcriptRow": 423
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "25",
+              "shortTitle": "25"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=MultiView",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1433102,
+              "transcriptRow": 428
+            },
+            {
+              "elapsedNs": 27418981,
+              "transcriptRow": 431
+            },
+            {
+              "elapsedNs": 101693111,
+              "transcriptRow": 434
+            },
+            {
+              "elapsedNs": 251589978,
+              "transcriptRow": 437
+            },
+            {
+              "elapsedNs": 651580740,
+              "transcriptRow": 440
+            },
+            {
+              "elapsedNs": 1151733900,
+              "transcriptRow": 443
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "MultiView"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "25",
+              "shortTitle": "25"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=25",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1054606,
+              "transcriptRow": 448
+            },
+            {
+              "elapsedNs": 26522344,
+              "transcriptRow": 451
+            },
+            {
+              "elapsedNs": 101727643,
+              "transcriptRow": 454
+            },
+            {
+              "elapsedNs": 251546670,
+              "transcriptRow": 457
+            },
+            {
+              "elapsedNs": 651952040,
+              "transcriptRow": 460
+            },
+            {
+              "elapsedNs": 1151522790,
+              "transcriptRow": 463
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "MultiView"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "25",
+              "shortTitle": "25"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        },
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 404,
+      "restoreStart": 464,
+      "transcriptEnd": 474,
+      "restored": true
+    },
+    {
+      "name": "title-past-largest-number",
+      "steps": [
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=2147483648",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1515808,
+              "transcriptRow": 478
+            },
+            {
+              "elapsedNs": 26464226,
+              "transcriptRow": 481
+            },
+            {
+              "elapsedNs": 101528969,
+              "transcriptRow": 484
+            },
+            {
+              "elapsedNs": 251617267,
+              "transcriptRow": 487
+            },
+            {
+              "elapsedNs": 651763530,
+              "transcriptRow": 490
+            },
+            {
+              "elapsedNs": 1151723618,
+              "transcriptRow": 493
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "2147483648",
+              "shortTitle": "2147483648"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=MultiView",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 2120988,
+              "transcriptRow": 498
+            },
+            {
+              "elapsedNs": 26460039,
+              "transcriptRow": 501
+            },
+            {
+              "elapsedNs": 101568827,
+              "transcriptRow": 504
+            },
+            {
+              "elapsedNs": 251964808,
+              "transcriptRow": 507
+            },
+            {
+              "elapsedNs": 651712583,
+              "transcriptRow": 510
+            },
+            {
+              "elapsedNs": 1151716635,
+              "transcriptRow": 513
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "MultiView"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "2147483648",
+              "shortTitle": "2147483648"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=2147483648",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1318009,
+              "transcriptRow": 518
+            },
+            {
+              "elapsedNs": 26593789,
+              "transcriptRow": 521
+            },
+            {
+              "elapsedNs": 101628468,
+              "transcriptRow": 524
+            },
+            {
+              "elapsedNs": 253759344,
+              "transcriptRow": 527
+            },
+            {
+              "elapsedNs": 651836270,
+              "transcriptRow": 530
+            },
+            {
+              "elapsedNs": 1151930293,
+              "transcriptRow": 533
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "23"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "2147483648",
+              "shortTitle": "2147483648"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        },
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 474,
+      "restoreStart": 534,
+      "transcriptEnd": 544,
+      "restored": true
+    },
+    {
+      "name": "title-later-key",
+      "steps": [
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=085f3d16%2D4df1%2D4e31%2Dbed5%2D34c05dceedda",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1568233,
+              "transcriptRow": 548
+            },
+            {
+              "elapsedNs": 26920472,
+              "transcriptRow": 551
+            },
+            {
+              "elapsedNs": 101716323,
+              "transcriptRow": 554
+            },
+            {
+              "elapsedNs": 251434504,
+              "transcriptRow": 557
+            },
+            {
+              "elapsedNs": 651690733,
+              "transcriptRow": 560
+            },
+            {
+              "elapsedNs": 1152007519,
+              "transcriptRow": 563
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "shortTitle": "085f3d16-4df1-4e31-bed5-34c05dceedda"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=MultiView",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 2071362,
+              "transcriptRow": 568
+            },
+            {
+              "elapsedNs": 26607488,
+              "transcriptRow": 571
+            },
+            {
+              "elapsedNs": 101607434,
+              "transcriptRow": 574
+            },
+            {
+              "elapsedNs": 252014250,
+              "transcriptRow": 577
+            },
+            {
+              "elapsedNs": 651868294,
+              "transcriptRow": 580
+            },
+            {
+              "elapsedNs": 1151897858,
+              "transcriptRow": 583
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "MultiView"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "shortTitle": "085f3d16-4df1-4e31-bed5-34c05dceedda"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=085f3d16%2D4df1%2D4e31%2Dbed5%2D34c05dceedda",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1598134,
+              "transcriptRow": 588
+            },
+            {
+              "elapsedNs": 26523738,
+              "transcriptRow": 591
+            },
+            {
+              "elapsedNs": 101654373,
+              "transcriptRow": 594
+            },
+            {
+              "elapsedNs": 251566314,
+              "transcriptRow": 597
+            },
+            {
+              "elapsedNs": 651631807,
+              "transcriptRow": 600
+            },
+            {
+              "elapsedNs": 1151701453,
+              "transcriptRow": 603
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "24"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "shortTitle": "085f3d16-4df1-4e31-bed5-34c05dceedda"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        },
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 544,
+      "restoreStart": 604,
+      "transcriptEnd": 614,
+      "restored": true
+    },
+    {
+      "name": "title-earlier-key",
+      "steps": [
+        {
+          "command": "FUNCTION SetInputName Input=085f3d16%2D4df1%2D4e31%2Dbed5%2D34c05dceedda&Value=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1476667,
+              "transcriptRow": 618
+            },
+            {
+              "elapsedNs": 26522099,
+              "transcriptRow": 621
+            },
+            {
+              "elapsedNs": 102057931,
+              "transcriptRow": 624
+            },
+            {
+              "elapsedNs": 251659135,
+              "transcriptRow": 627
+            },
+            {
+              "elapsedNs": 651774214,
+              "transcriptRow": 630
+            },
+            {
+              "elapsedNs": 1153282444,
+              "transcriptRow": 633
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "shortTitle": "1a58b4f4-b0c0-4818-ac1c-b358679833bb"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=MultiView",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1399341,
+              "transcriptRow": 638
+            },
+            {
+              "elapsedNs": 28061464,
+              "transcriptRow": 641
+            },
+            {
+              "elapsedNs": 101499971,
+              "transcriptRow": 644
+            },
+            {
+              "elapsedNs": 252476649,
+              "transcriptRow": 647
+            },
+            {
+              "elapsedNs": 651752314,
+              "transcriptRow": 650
+            },
+            {
+              "elapsedNs": 1153804101,
+              "transcriptRow": 653
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "MultiView"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "shortTitle": "1a58b4f4-b0c0-4818-ac1c-b358679833bb"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 3069052,
+              "transcriptRow": 658
+            },
+            {
+              "elapsedNs": 26375523,
+              "transcriptRow": 661
+            },
+            {
+              "elapsedNs": 101579063,
+              "transcriptRow": 664
+            },
+            {
+              "elapsedNs": 251773880,
+              "transcriptRow": 667
+            },
+            {
+              "elapsedNs": 653448166,
+              "transcriptRow": 670
+            },
+            {
+              "elapsedNs": 1151597449,
+              "transcriptRow": 673
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "23"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "shortTitle": "1a58b4f4-b0c0-4818-ac1c-b358679833bb"
+            }
+          ]
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        },
+        {
+          "command": "FUNCTION SetInputName Input=085f3d16%2D4df1%2D4e31%2Dbed5%2D34c05dceedda&Value=",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 614,
+      "restoreStart": 674,
+      "transcriptEnd": 684,
+      "restored": true
+    },
+    {
+      "name": "title-unlisted-key",
+      "steps": [
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=0a1b2c3d%2D0000%2D4000%2D8000%2D00000000cafe",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1288896,
+              "transcriptRow": 688
+            },
+            {
+              "elapsedNs": 26605449,
+              "transcriptRow": 691
+            },
+            {
+              "elapsedNs": 101684627,
+              "transcriptRow": 694
+            },
+            {
+              "elapsedNs": 251560451,
+              "transcriptRow": 697
+            },
+            {
+              "elapsedNs": 651884438,
+              "transcriptRow": 700
+            },
+            {
+              "elapsedNs": 1151747469,
+              "transcriptRow": 703
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "0a1b2c3d-0000-4000-8000-00000000cafe",
+              "shortTitle": "0a1b2c3d-0000-4000-8000-00000000cafe"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=MultiView",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1964921,
+              "transcriptRow": 708
+            },
+            {
+              "elapsedNs": 26820790,
+              "transcriptRow": 711
+            },
+            {
+              "elapsedNs": 101843286,
+              "transcriptRow": 714
+            },
+            {
+              "elapsedNs": 251605694,
+              "transcriptRow": 717
+            },
+            {
+              "elapsedNs": 651647116,
+              "transcriptRow": 720
+            },
+            {
+              "elapsedNs": 1151788157,
+              "transcriptRow": 723
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "MultiView"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "0a1b2c3d-0000-4000-8000-00000000cafe",
+              "shortTitle": "0a1b2c3d-0000-4000-8000-00000000cafe"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=0a1b2c3d%2D0000%2D4000%2D8000%2D00000000cafe",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1248185,
+              "transcriptRow": 728
+            },
+            {
+              "elapsedNs": 26712081,
+              "transcriptRow": 731
+            },
+            {
+              "elapsedNs": 101658760,
+              "transcriptRow": 734
+            },
+            {
+              "elapsedNs": 251773444,
+              "transcriptRow": 737
+            },
+            {
+              "elapsedNs": 651695612,
+              "transcriptRow": 740
+            },
+            {
+              "elapsedNs": 1151687878,
+              "transcriptRow": 743
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "MultiView"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "0a1b2c3d-0000-4000-8000-00000000cafe",
+              "shortTitle": "0a1b2c3d-0000-4000-8000-00000000cafe"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        },
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 684,
+      "restoreStart": 744,
+      "transcriptEnd": 754,
+      "restored": true
+    },
+    {
+      "name": "title-zero",
+      "steps": [
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=0",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1813321,
+              "transcriptRow": 758
+            },
+            {
+              "elapsedNs": 26632748,
+              "transcriptRow": 761
+            },
+            {
+              "elapsedNs": 101452730,
+              "transcriptRow": 764
+            },
+            {
+              "elapsedNs": 251911932,
+              "transcriptRow": 767
+            },
+            {
+              "elapsedNs": 651780229,
+              "transcriptRow": 770
+            },
+            {
+              "elapsedNs": 1152273018,
+              "transcriptRow": 773
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "0",
+              "shortTitle": "0"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=MultiView",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1311498,
+              "transcriptRow": 778
+            },
+            {
+              "elapsedNs": 26418077,
+              "transcriptRow": 781
+            },
+            {
+              "elapsedNs": 101453015,
+              "transcriptRow": 784
+            },
+            {
+              "elapsedNs": 251401733,
+              "transcriptRow": 787
+            },
+            {
+              "elapsedNs": 651693167,
+              "transcriptRow": 790
+            },
+            {
+              "elapsedNs": 1152004348,
+              "transcriptRow": 793
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "MultiView"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "0",
+              "shortTitle": "0"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=0",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1275456,
+              "transcriptRow": 798
+            },
+            {
+              "elapsedNs": 26954585,
+              "transcriptRow": 801
+            },
+            {
+              "elapsedNs": 101836029,
+              "transcriptRow": 804
+            },
+            {
+              "elapsedNs": 251875564,
+              "transcriptRow": 807
+            },
+            {
+              "elapsedNs": 651909393,
+              "transcriptRow": 810
+            },
+            {
+              "elapsedNs": 1151477505,
+              "transcriptRow": 813
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Preview"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "0",
+              "shortTitle": "0"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        },
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 754,
+      "restoreStart": 814,
+      "transcriptEnd": 824,
+      "restored": true
+    },
+    {
+      "name": "title-minus-one",
+      "steps": [
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=%2D1",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1309382,
+              "transcriptRow": 828
+            },
+            {
+              "elapsedNs": 26526235,
+              "transcriptRow": 831
+            },
+            {
+              "elapsedNs": 101678399,
+              "transcriptRow": 834
+            },
+            {
+              "elapsedNs": 251675587,
+              "transcriptRow": 837
+            },
+            {
+              "elapsedNs": 651800462,
+              "transcriptRow": 840
+            },
+            {
+              "elapsedNs": 1151676928,
+              "transcriptRow": 843
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "-1",
+              "shortTitle": "-1"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=MultiView",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 2086312,
+              "transcriptRow": 848
+            },
+            {
+              "elapsedNs": 28133917,
+              "transcriptRow": 851
+            },
+            {
+              "elapsedNs": 101533122,
+              "transcriptRow": 854
+            },
+            {
+              "elapsedNs": 252028178,
+              "transcriptRow": 857
+            },
+            {
+              "elapsedNs": 651577617,
+              "transcriptRow": 860
+            },
+            {
+              "elapsedNs": 1152163273,
+              "transcriptRow": 863
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "MultiView"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "-1",
+              "shortTitle": "-1"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=%2D1",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1406831,
+              "transcriptRow": 868
+            },
+            {
+              "elapsedNs": 26740702,
+              "transcriptRow": 871
+            },
+            {
+              "elapsedNs": 101635177,
+              "transcriptRow": 874
+            },
+            {
+              "elapsedNs": 251734331,
+              "transcriptRow": 877
+            },
+            {
+              "elapsedNs": 651870541,
+              "transcriptRow": 880
+            },
+            {
+              "elapsedNs": 1152920266,
+              "transcriptRow": 883
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "-1",
+              "shortTitle": "-1"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 824,
+      "restoreStart": 884,
+      "transcriptEnd": 892,
+      "restored": true
+    },
+    {
+      "name": "title-blank",
+      "steps": [
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=%20",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1642139,
+              "transcriptRow": 896
+            },
+            {
+              "elapsedNs": 26785930,
+              "transcriptRow": 899
+            },
+            {
+              "elapsedNs": 101541111,
+              "transcriptRow": 902
+            },
+            {
+              "elapsedNs": 251745328,
+              "transcriptRow": 905
+            },
+            {
+              "elapsedNs": 651727371,
+              "transcriptRow": 908
+            },
+            {
+              "elapsedNs": 1151503861,
+              "transcriptRow": 911
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": " ",
+              "shortTitle": " "
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=MultiView",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1572493,
+              "transcriptRow": 916
+            },
+            {
+              "elapsedNs": 26570515,
+              "transcriptRow": 919
+            },
+            {
+              "elapsedNs": 101902231,
+              "transcriptRow": 922
+            },
+            {
+              "elapsedNs": 251844818,
+              "transcriptRow": 925
+            },
+            {
+              "elapsedNs": 651802309,
+              "transcriptRow": 928
+            },
+            {
+              "elapsedNs": 1151730021,
+              "transcriptRow": 931
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "MultiView"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": " ",
+              "shortTitle": " "
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=%20",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1986429,
+              "transcriptRow": 936
+            },
+            {
+              "elapsedNs": 26539093,
+              "transcriptRow": 939
+            },
+            {
+              "elapsedNs": 103196213,
+              "transcriptRow": 942
+            },
+            {
+              "elapsedNs": 251677386,
+              "transcriptRow": 945
+            },
+            {
+              "elapsedNs": 651467791,
+              "transcriptRow": 948
+            },
+            {
+              "elapsedNs": 1151749011,
+              "transcriptRow": 951
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "23"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": " ",
+              "shortTitle": " "
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        },
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 892,
+      "restoreStart": 952,
+      "transcriptEnd": 962,
+      "restored": true
+    },
+    {
+      "name": "title-reset",
+      "steps": [
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=Capture%20Shared",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1203792,
+              "transcriptRow": 966
+            },
+            {
+              "elapsedNs": 26369115,
+              "transcriptRow": 969
+            },
+            {
+              "elapsedNs": 101757416,
+              "transcriptRow": 972
+            },
+            {
+              "elapsedNs": 254935838,
+              "transcriptRow": 975
+            },
+            {
+              "elapsedNs": 651816549,
+              "transcriptRow": 978
+            },
+            {
+              "elapsedNs": 1151639994,
+              "transcriptRow": 981
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Capture Shared",
+              "shortTitle": "Capture Shared"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=Colour",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1392473,
+              "transcriptRow": 986
+            },
+            {
+              "elapsedNs": 26672836,
+              "transcriptRow": 989
+            },
+            {
+              "elapsedNs": 101613987,
+              "transcriptRow": 992
+            },
+            {
+              "elapsedNs": 251662130,
+              "transcriptRow": 995
+            },
+            {
+              "elapsedNs": 652608921,
+              "transcriptRow": 998
+            },
+            {
+              "elapsedNs": 1153002065,
+              "transcriptRow": 1001
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Capture Shared",
+              "shortTitle": "Capture Shared"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1394823,
+              "transcriptRow": 1006
+            },
+            {
+              "elapsedNs": 26762661,
+              "transcriptRow": 1009
+            },
+            {
+              "elapsedNs": 101912478,
+              "transcriptRow": 1012
+            },
+            {
+              "elapsedNs": 251459354,
+              "transcriptRow": 1015
+            },
+            {
+              "elapsedNs": 651971128,
+              "transcriptRow": 1018
+            },
+            {
+              "elapsedNs": 1152240002,
+              "transcriptRow": 1021
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        }
+      ],
+      "restoredBy": [],
+      "events": [],
+      "transcriptStart": 962,
+      "restoreStart": 1022,
+      "transcriptEnd": 1025,
+      "restored": true
+    },
+    {
+      "name": "virtual-created",
+      "steps": [
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=Capture%20Source",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1362302,
+              "transcriptRow": 1029
+            },
+            {
+              "elapsedNs": 26711016,
+              "transcriptRow": 1032
+            },
+            {
+              "elapsedNs": 101543044,
+              "transcriptRow": 1035
+            },
+            {
+              "elapsedNs": 251847240,
+              "transcriptRow": 1038
+            },
+            {
+              "elapsedNs": 651498991,
+              "transcriptRow": 1041
+            },
+            {
+              "elapsedNs": 1151831752,
+              "transcriptRow": 1044
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Capture Source",
+              "shortTitle": "Capture Source"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION CreateVirtualInput Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1961521,
+              "transcriptRow": 1050
+            },
+            {
+              "elapsedNs": 26631070,
+              "transcriptRow": 1053
+            },
+            {
+              "elapsedNs": 101822402,
+              "transcriptRow": 1056
+            },
+            {
+              "elapsedNs": 251737083,
+              "transcriptRow": 1059
+            },
+            {
+              "elapsedNs": 651560644,
+              "transcriptRow": 1062
+            },
+            {
+              "elapsedNs": 1151655220,
+              "transcriptRow": 1065
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Capture Source",
+              "shortTitle": "Capture Source"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Capture Source",
+              "shortTitle": "Capture Source"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1162417,
+              "transcriptRow": 1070
+            },
+            {
+              "elapsedNs": 26760437,
+              "transcriptRow": 1073
+            },
+            {
+              "elapsedNs": 101779283,
+              "transcriptRow": 1076
+            },
+            {
+              "elapsedNs": 251780379,
+              "transcriptRow": 1079
+            },
+            {
+              "elapsedNs": 651788037,
+              "transcriptRow": 1082
+            },
+            {
+              "elapsedNs": 1152294828,
+              "transcriptRow": 1085
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        }
+      ],
+      "restoredBy": [],
+      "events": [
+        "TALLY OK 0210000000000000000000000"
+      ],
+      "transcriptStart": 1025,
+      "restoreStart": 1089,
+      "transcriptEnd": 1089,
+      "restored": true
+    },
+    {
+      "name": "output2-virtual",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput2 Value=MultiView",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1423981,
+              "transcriptRow": 1093
+            },
+            {
+              "elapsedNs": 26654399,
+              "transcriptRow": 1096
+            },
+            {
+              "elapsedNs": 101762202,
+              "transcriptRow": 1099
+            },
+            {
+              "elapsedNs": 251735784,
+              "transcriptRow": 1102
+            },
+            {
+              "elapsedNs": 652553908,
+              "transcriptRow": 1105
+            },
+            {
+              "elapsedNs": 1151760027,
+              "transcriptRow": 1108
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "MultiView"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=40ebc813%2D17b2%2D4bde%2D971e%2D95b38b4172bd",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1547130,
+              "transcriptRow": 1113
+            },
+            {
+              "elapsedNs": 26634013,
+              "transcriptRow": 1116
+            },
+            {
+              "elapsedNs": 101714213,
+              "transcriptRow": 1119
+            },
+            {
+              "elapsedNs": 251590775,
+              "transcriptRow": 1122
+            },
+            {
+              "elapsedNs": 651947084,
+              "transcriptRow": 1125
+            },
+            {
+              "elapsedNs": 1151592950,
+              "transcriptRow": 1128
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "25"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=MultiView",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1513163,
+              "transcriptRow": 1133
+            },
+            {
+              "elapsedNs": 26487085,
+              "transcriptRow": 1136
+            },
+            {
+              "elapsedNs": 101799016,
+              "transcriptRow": 1139
+            },
+            {
+              "elapsedNs": 251581139,
+              "transcriptRow": 1142
+            },
+            {
+              "elapsedNs": 651545736,
+              "transcriptRow": 1145
+            },
+            {
+              "elapsedNs": 1151647968,
+              "transcriptRow": 1148
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "MultiView"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=Virtual%20%2D%20Colour",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 3110256,
+              "transcriptRow": 1153
+            },
+            {
+              "elapsedNs": 26921812,
+              "transcriptRow": 1156
+            },
+            {
+              "elapsedNs": 101411835,
+              "transcriptRow": 1159
+            },
+            {
+              "elapsedNs": 251804322,
+              "transcriptRow": 1162
+            },
+            {
+              "elapsedNs": 651895263,
+              "transcriptRow": 1165
+            },
+            {
+              "elapsedNs": 1151851224,
+              "transcriptRow": 1168
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "25"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 1089,
+      "restoreStart": 1169,
+      "transcriptEnd": 1177,
+      "restored": true
+    },
+    {
+      "name": "virtual-title",
+      "steps": [
+        {
+          "command": "FUNCTION SetInputName Input=40ebc813%2D17b2%2D4bde%2D971e%2D95b38b4172bd&Value=Capture%20Shared",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1559654,
+              "transcriptRow": 1181
+            },
+            {
+              "elapsedNs": 26482069,
+              "transcriptRow": 1184
+            },
+            {
+              "elapsedNs": 103516918,
+              "transcriptRow": 1187
+            },
+            {
+              "elapsedNs": 251750410,
+              "transcriptRow": 1190
+            },
+            {
+              "elapsedNs": 651428217,
+              "transcriptRow": 1193
+            },
+            {
+              "elapsedNs": 1151619482,
+              "transcriptRow": 1196
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Capture Shared",
+              "shortTitle": "Capture Shared"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=MultiView",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1427726,
+              "transcriptRow": 1201
+            },
+            {
+              "elapsedNs": 26704205,
+              "transcriptRow": 1204
+            },
+            {
+              "elapsedNs": 101621286,
+              "transcriptRow": 1207
+            },
+            {
+              "elapsedNs": 251692017,
+              "transcriptRow": 1210
+            },
+            {
+              "elapsedNs": 651930537,
+              "transcriptRow": 1213
+            },
+            {
+              "elapsedNs": 1151730220,
+              "transcriptRow": 1216
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "MultiView"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Capture Shared",
+              "shortTitle": "Capture Shared"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=Capture%20Shared",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1781782,
+              "transcriptRow": 1221
+            },
+            {
+              "elapsedNs": 26698607,
+              "transcriptRow": 1224
+            },
+            {
+              "elapsedNs": 101625054,
+              "transcriptRow": 1227
+            },
+            {
+              "elapsedNs": 251837668,
+              "transcriptRow": 1230
+            },
+            {
+              "elapsedNs": 651870138,
+              "transcriptRow": 1233
+            },
+            {
+              "elapsedNs": 1151758422,
+              "transcriptRow": 1236
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "25"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Capture Shared",
+              "shortTitle": "Capture Shared"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=Capture%20Source",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1107613,
+              "transcriptRow": 1241
+            },
+            {
+              "elapsedNs": 27130358,
+              "transcriptRow": 1244
+            },
+            {
+              "elapsedNs": 102592518,
+              "transcriptRow": 1247
+            },
+            {
+              "elapsedNs": 251713804,
+              "transcriptRow": 1250
+            },
+            {
+              "elapsedNs": 651834994,
+              "transcriptRow": 1253
+            },
+            {
+              "elapsedNs": 1151758636,
+              "transcriptRow": 1256
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "25"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Capture Source",
+              "shortTitle": "Capture Source"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Capture Shared",
+              "shortTitle": "Capture Shared"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetInputName Input=40ebc813%2D17b2%2D4bde%2D971e%2D95b38b4172bd&Value=Capture%20Source",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1250039,
+              "transcriptRow": 1261
+            },
+            {
+              "elapsedNs": 26519891,
+              "transcriptRow": 1264
+            },
+            {
+              "elapsedNs": 101751034,
+              "transcriptRow": 1267
+            },
+            {
+              "elapsedNs": 251874210,
+              "transcriptRow": 1270
+            },
+            {
+              "elapsedNs": 651699034,
+              "transcriptRow": 1273
+            },
+            {
+              "elapsedNs": 1151709715,
+              "transcriptRow": 1276
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "25"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Capture Source",
+              "shortTitle": "Capture Source"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Capture Shared",
+              "shortTitle": "Capture Shared"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetInputName Input=40ebc813%2D17b2%2D4bde%2D971e%2D95b38b4172bd&Value=Virtual%20%2D%20Capture%20Source",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1246101,
+              "transcriptRow": 1281
+            },
+            {
+              "elapsedNs": 26481678,
+              "transcriptRow": 1284
+            },
+            {
+              "elapsedNs": 101658932,
+              "transcriptRow": 1287
+            },
+            {
+              "elapsedNs": 253384326,
+              "transcriptRow": 1290
+            },
+            {
+              "elapsedNs": 652238335,
+              "transcriptRow": 1293
+            },
+            {
+              "elapsedNs": 1152065392,
+              "transcriptRow": 1296
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "25"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Capture Source",
+              "shortTitle": "Capture Source"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Virtual - Capture Source",
+              "shortTitle": "Virtual - Capture Source"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetInputName Input=40ebc813%2D17b2%2D4bde%2D971e%2D95b38b4172bd&Value=",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1058076,
+              "transcriptRow": 1301
+            },
+            {
+              "elapsedNs": 26544610,
+              "transcriptRow": 1304
+            },
+            {
+              "elapsedNs": 101428546,
+              "transcriptRow": 1307
+            },
+            {
+              "elapsedNs": 251890675,
+              "transcriptRow": 1310
+            },
+            {
+              "elapsedNs": 651505970,
+              "transcriptRow": 1313
+            },
+            {
+              "elapsedNs": 1151901154,
+              "transcriptRow": 1316
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "25"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Capture Source",
+              "shortTitle": "Capture Source"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Capture Source",
+              "shortTitle": "Capture Source"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=Capture%20Shared",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1374839,
+              "transcriptRow": 1321
+            },
+            {
+              "elapsedNs": 26982003,
+              "transcriptRow": 1324
+            },
+            {
+              "elapsedNs": 101550769,
+              "transcriptRow": 1327
+            },
+            {
+              "elapsedNs": 251531777,
+              "transcriptRow": 1330
+            },
+            {
+              "elapsedNs": 651689617,
+              "transcriptRow": 1333
+            },
+            {
+              "elapsedNs": 1151695267,
+              "transcriptRow": 1336
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "25"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Capture Shared",
+              "shortTitle": "Capture Shared"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Capture Shared",
+              "shortTitle": "Capture Shared"
+            }
+          ]
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        },
+        {
+          "command": "FUNCTION SetInputName Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb&Value=",
+          "reply": "FUNCTION OK Completed"
+        },
+        {
+          "command": "FUNCTION SetInputName Input=40ebc813%2D17b2%2D4bde%2D971e%2D95b38b4172bd&Value=",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 1177,
+      "restoreStart": 1337,
+      "transcriptEnd": 1349,
+      "restored": true
+    },
+    {
+      "name": "virtual-preview",
+      "steps": [
+        {
+          "command": "FUNCTION PreviewInput Input=40ebc813%2D17b2%2D4bde%2D971e%2D95b38b4172bd",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1148863,
+              "transcriptRow": 1356
+            },
+            {
+              "elapsedNs": 26743056,
+              "transcriptRow": 1359
+            },
+            {
+              "elapsedNs": 101782767,
+              "transcriptRow": 1362
+            },
+            {
+              "elapsedNs": 252235262,
+              "transcriptRow": 1365
+            },
+            {
+              "elapsedNs": 652582957,
+              "transcriptRow": 1368
+            },
+            {
+              "elapsedNs": 1151761826,
+              "transcriptRow": 1371
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "25",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1985300,
+              "transcriptRow": 1379
+            },
+            {
+              "elapsedNs": 26786232,
+              "transcriptRow": 1382
+            },
+            {
+              "elapsedNs": 101724145,
+              "transcriptRow": 1385
+            },
+            {
+              "elapsedNs": 251630532,
+              "transcriptRow": 1388
+            },
+            {
+              "elapsedNs": 651772516,
+              "transcriptRow": 1391
+            },
+            {
+              "elapsedNs": 1151625509,
+              "transcriptRow": 1394
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "23",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [
+        "ACTS OK InputPreview 2 0",
+        "ACTS OK InputPreview 25 1",
+        "TALLY OK 0010000000000000000000002",
+        "ACTS OK InputPreview 25 0",
+        "ACTS OK InputPreview 23 1",
+        "TALLY OK 0010000000000000000000200",
+        "ACTS OK InputPreview 23 0",
+        "ACTS OK InputPreview 2 1",
+        "TALLY OK 0210000000000000000000000"
+      ],
+      "transcriptStart": 1349,
+      "restoreStart": 1395,
+      "transcriptEnd": 1406,
+      "restored": true
+    },
+    {
+      "name": "virtual-program",
+      "steps": [
+        {
+          "command": "FUNCTION ActiveInput Input=40ebc813%2D17b2%2D4bde%2D971e%2D95b38b4172bd",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1603292,
+              "transcriptRow": 1413
+            },
+            {
+              "elapsedNs": 26439586,
+              "transcriptRow": 1416
+            },
+            {
+              "elapsedNs": 101707623,
+              "transcriptRow": 1419
+            },
+            {
+              "elapsedNs": 251736233,
+              "transcriptRow": 1422
+            },
+            {
+              "elapsedNs": 651779491,
+              "transcriptRow": 1425
+            },
+            {
+              "elapsedNs": 1152602548,
+              "transcriptRow": 1428
+            }
+          ],
+          "changes": [],
+          "program": "25",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION ActiveInput Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1359268,
+              "transcriptRow": 1436
+            },
+            {
+              "elapsedNs": 26990176,
+              "transcriptRow": 1439
+            },
+            {
+              "elapsedNs": 101685191,
+              "transcriptRow": 1442
+            },
+            {
+              "elapsedNs": 251707177,
+              "transcriptRow": 1445
+            },
+            {
+              "elapsedNs": 652580312,
+              "transcriptRow": 1448
+            },
+            {
+              "elapsedNs": 1151939195,
+              "transcriptRow": 1451
+            }
+          ],
+          "changes": [],
+          "program": "23",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION ActiveInput Input=3",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [
+        "ACTS OK Input 3 0",
+        "ACTS OK Input 25 1",
+        "TALLY OK 0200000000000000000000001",
+        "ACTS OK Input 25 0",
+        "ACTS OK Input 23 1",
+        "TALLY OK 0200000000000000000000100",
+        "ACTS OK Input 23 0",
+        "ACTS OK Input 3 1",
+        "TALLY OK 0210000000000000000000000"
+      ],
+      "transcriptStart": 1406,
+      "restoreStart": 1452,
+      "transcriptEnd": 1463,
+      "restored": true
+    },
+    {
+      "name": "later-added",
+      "steps": [
+        {
+          "command": "FUNCTION AddInput Value=Colour|%230000FF",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1369343,
+              "transcriptRow": 1468
+            },
+            {
+              "elapsedNs": 26843422,
+              "transcriptRow": 1471
+            },
+            {
+              "elapsedNs": 101825108,
+              "transcriptRow": 1474
+            },
+            {
+              "elapsedNs": 251588305,
+              "transcriptRow": 1477
+            },
+            {
+              "elapsedNs": 651991926,
+              "transcriptRow": 1480
+            },
+            {
+              "elapsedNs": 1151814015,
+              "transcriptRow": 1483
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 26,
+              "key": "9df4cc9e-ac63-42e5-8fdb-4af370b9704b",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        }
+      ],
+      "restoredBy": [],
+      "events": [
+        "TALLY OK 02100000000000000000000000"
+      ],
+      "transcriptStart": 1463,
+      "restoreStart": 1487,
+      "transcriptEnd": 1487,
+      "restored": true
+    },
+    {
+      "name": "title-earlier-short-title",
+      "steps": [
+        {
+          "command": "FUNCTION SetInputName Input=40ebc813%2D17b2%2D4bde%2D971e%2D95b38b4172bd&Value=Capture%20Shared",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1561527,
+              "transcriptRow": 1491
+            },
+            {
+              "elapsedNs": 26641632,
+              "transcriptRow": 1494
+            },
+            {
+              "elapsedNs": 102468780,
+              "transcriptRow": 1497
+            },
+            {
+              "elapsedNs": 251825402,
+              "transcriptRow": 1500
+            },
+            {
+              "elapsedNs": 651835208,
+              "transcriptRow": 1503
+            },
+            {
+              "elapsedNs": 1151699711,
+              "transcriptRow": 1506
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Capture Shared",
+              "shortTitle": "Capture Shared"
+            },
+            {
+              "number": 26,
+              "key": "9df4cc9e-ac63-42e5-8fdb-4af370b9704b",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetInputName Input=9df4cc9e%2Dac63%2D42e5%2D8fdb%2D4af370b9704b&Value=Capture%20Shared",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1222305,
+              "transcriptRow": 1511
+            },
+            {
+              "elapsedNs": 26567227,
+              "transcriptRow": 1514
+            },
+            {
+              "elapsedNs": 101674551,
+              "transcriptRow": 1517
+            },
+            {
+              "elapsedNs": 251711468,
+              "transcriptRow": 1520
+            },
+            {
+              "elapsedNs": 651970601,
+              "transcriptRow": 1523
+            },
+            {
+              "elapsedNs": 1151772696,
+              "transcriptRow": 1526
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Capture Shared",
+              "shortTitle": "Capture Shared"
+            },
+            {
+              "number": 26,
+              "key": "9df4cc9e-ac63-42e5-8fdb-4af370b9704b",
+              "type": "Colour",
+              "title": "Capture Shared",
+              "shortTitle": "Capture Shared"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=MultiView",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 4207270,
+              "transcriptRow": 1531
+            },
+            {
+              "elapsedNs": 26601192,
+              "transcriptRow": 1534
+            },
+            {
+              "elapsedNs": 101549665,
+              "transcriptRow": 1537
+            },
+            {
+              "elapsedNs": 252745598,
+              "transcriptRow": 1540
+            },
+            {
+              "elapsedNs": 651613320,
+              "transcriptRow": 1543
+            },
+            {
+              "elapsedNs": 1151843534,
+              "transcriptRow": 1546
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "MultiView"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Capture Shared",
+              "shortTitle": "Capture Shared"
+            },
+            {
+              "number": 26,
+              "key": "9df4cc9e-ac63-42e5-8fdb-4af370b9704b",
+              "type": "Colour",
+              "title": "Capture Shared",
+              "shortTitle": "Capture Shared"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=Capture%20Shared",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1731110,
+              "transcriptRow": 1551
+            },
+            {
+              "elapsedNs": 26513919,
+              "transcriptRow": 1554
+            },
+            {
+              "elapsedNs": 101697164,
+              "transcriptRow": 1557
+            },
+            {
+              "elapsedNs": 251761535,
+              "transcriptRow": 1560
+            },
+            {
+              "elapsedNs": 651715898,
+              "transcriptRow": 1563
+            },
+            {
+              "elapsedNs": 1151781292,
+              "transcriptRow": 1566
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "25"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Capture Shared",
+              "shortTitle": "Capture Shared"
+            },
+            {
+              "number": 26,
+              "key": "9df4cc9e-ac63-42e5-8fdb-4af370b9704b",
+              "type": "Colour",
+              "title": "Capture Shared",
+              "shortTitle": "Capture Shared"
+            }
+          ]
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        },
+        {
+          "command": "FUNCTION SetInputName Input=40ebc813%2D17b2%2D4bde%2D971e%2D95b38b4172bd&Value=",
+          "reply": "FUNCTION OK Completed"
+        },
+        {
+          "command": "FUNCTION SetInputName Input=9df4cc9e%2Dac63%2D42e5%2D8fdb%2D4af370b9704b&Value=",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 1487,
+      "restoreStart": 1567,
+      "transcriptEnd": 1579,
+      "restored": true
+    },
+    {
+      "name": "title-earlier-long-title",
+      "steps": [
+        {
+          "command": "FUNCTION SetInputName Input=9df4cc9e%2Dac63%2D42e5%2D8fdb%2D4af370b9704b&Value=Virtual%20%2D%20Colour",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1525569,
+              "transcriptRow": 1583
+            },
+            {
+              "elapsedNs": 26819600,
+              "transcriptRow": 1586
+            },
+            {
+              "elapsedNs": 102457904,
+              "transcriptRow": 1589
+            },
+            {
+              "elapsedNs": 251952664,
+              "transcriptRow": 1592
+            },
+            {
+              "elapsedNs": 655394446,
+              "transcriptRow": 1595
+            },
+            {
+              "elapsedNs": 1151966487,
+              "transcriptRow": 1598
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 26,
+              "key": "9df4cc9e-ac63-42e5-8fdb-4af370b9704b",
+              "type": "Colour",
+              "title": "Virtual - Colour",
+              "shortTitle": "Virtual - Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=MultiView",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1553985,
+              "transcriptRow": 1603
+            },
+            {
+              "elapsedNs": 26507812,
+              "transcriptRow": 1606
+            },
+            {
+              "elapsedNs": 101650200,
+              "transcriptRow": 1609
+            },
+            {
+              "elapsedNs": 251580285,
+              "transcriptRow": 1612
+            },
+            {
+              "elapsedNs": 651668971,
+              "transcriptRow": 1615
+            },
+            {
+              "elapsedNs": 1152507999,
+              "transcriptRow": 1618
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "MultiView"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 26,
+              "key": "9df4cc9e-ac63-42e5-8fdb-4af370b9704b",
+              "type": "Colour",
+              "title": "Virtual - Colour",
+              "shortTitle": "Virtual - Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=Virtual%20%2D%20Colour",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1608265,
+              "transcriptRow": 1623
+            },
+            {
+              "elapsedNs": 27445540,
+              "transcriptRow": 1626
+            },
+            {
+              "elapsedNs": 103207315,
+              "transcriptRow": 1629
+            },
+            {
+              "elapsedNs": 251625140,
+              "transcriptRow": 1632
+            },
+            {
+              "elapsedNs": 651811165,
+              "transcriptRow": 1635
+            },
+            {
+              "elapsedNs": 1151888424,
+              "transcriptRow": 1638
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "25"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 26,
+              "key": "9df4cc9e-ac63-42e5-8fdb-4af370b9704b",
+              "type": "Colour",
+              "title": "Virtual - Colour",
+              "shortTitle": "Virtual - Colour"
+            }
+          ]
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        },
+        {
+          "command": "FUNCTION SetInputName Input=9df4cc9e%2Dac63%2D42e5%2D8fdb%2D4af370b9704b&Value=",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 1579,
+      "restoreStart": 1639,
+      "transcriptEnd": 1649,
+      "restored": true
+    },
+    {
+      "name": "output2-renumbered",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=085f3d16%2D4df1%2D4e31%2Dbed5%2D34c05dceedda",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1496231,
+              "transcriptRow": 1653
+            },
+            {
+              "elapsedNs": 27245650,
+              "transcriptRow": 1656
+            },
+            {
+              "elapsedNs": 101921959,
+              "transcriptRow": 1659
+            },
+            {
+              "elapsedNs": 251599183,
+              "transcriptRow": 1662
+            },
+            {
+              "elapsedNs": 651561890,
+              "transcriptRow": 1665
+            },
+            {
+              "elapsedNs": 1151747295,
+              "transcriptRow": 1668
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "24"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 26,
+              "key": "9df4cc9e-ac63-42e5-8fdb-4af370b9704b",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION RemoveInput Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1475002,
+              "transcriptRow": 1673
+            },
+            {
+              "elapsedNs": 26896516,
+              "transcriptRow": 1676
+            },
+            {
+              "elapsedNs": 101605784,
+              "transcriptRow": 1680
+            },
+            {
+              "elapsedNs": 252275307,
+              "transcriptRow": 1684
+            },
+            {
+              "elapsedNs": 655550891,
+              "transcriptRow": 1687
+            },
+            {
+              "elapsedNs": 1151748814,
+              "transcriptRow": 1690
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "24"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "9df4cc9e-ac63-42e5-8fdb-4af370b9704b",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1741275,
+              "transcriptRow": 1695
+            },
+            {
+              "elapsedNs": 27630994,
+              "transcriptRow": 1698
+            },
+            {
+              "elapsedNs": 101898809,
+              "transcriptRow": 1701
+            },
+            {
+              "elapsedNs": 251714548,
+              "transcriptRow": 1704
+            },
+            {
+              "elapsedNs": 652471137,
+              "transcriptRow": 1707
+            },
+            {
+              "elapsedNs": 1151709879,
+              "transcriptRow": 1710
+            }
+          ],
+          "changes": [],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "9df4cc9e-ac63-42e5-8fdb-4af370b9704b",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        }
+      ],
+      "restoredBy": [],
+      "events": [
+        "ACTS OK InputPlaying 23 0",
+        "TALLY OK 0210000000000000000000000"
+      ],
+      "transcriptStart": 1649,
+      "restoreStart": 1711,
+      "transcriptEnd": 1711,
+      "restored": true
+    },
+    {
+      "name": "output2-removed",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=085f3d16%2D4df1%2D4e31%2Dbed5%2D34c05dceedda",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1580177,
+              "transcriptRow": 1715
+            },
+            {
+              "elapsedNs": 26726788,
+              "transcriptRow": 1718
+            },
+            {
+              "elapsedNs": 101533244,
+              "transcriptRow": 1721
+            },
+            {
+              "elapsedNs": 252619166,
+              "transcriptRow": 1724
+            },
+            {
+              "elapsedNs": 651891774,
+              "transcriptRow": 1727
+            },
+            {
+              "elapsedNs": 1152179720,
+              "transcriptRow": 1730
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "23"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "085f3d16-4df1-4e31-bed5-34c05dceedda",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 25,
+              "key": "9df4cc9e-ac63-42e5-8fdb-4af370b9704b",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        },
+        {
+          "command": "FUNCTION RemoveInput Input=085f3d16%2D4df1%2D4e31%2Dbed5%2D34c05dceedda",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1105808,
+              "transcriptRow": 1735
+            },
+            {
+              "elapsedNs": 26488845,
+              "transcriptRow": 1738
+            },
+            {
+              "elapsedNs": 101575429,
+              "transcriptRow": 1742
+            },
+            {
+              "elapsedNs": 251499213,
+              "transcriptRow": 1746
+            },
+            {
+              "elapsedNs": 651580683,
+              "transcriptRow": 1749
+            },
+            {
+              "elapsedNs": 1151613303,
+              "transcriptRow": 1752
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "23"
+              }
+            }
+          ],
+          "program": "3",
+          "preview": "2",
+          "added": [
+            {
+              "number": 23,
+              "key": "40ebc813-17b2-4bde-971e-95b38b4172bd",
+              "type": "Virtual",
+              "title": "Virtual - Colour",
+              "shortTitle": "Colour"
+            },
+            {
+              "number": 24,
+              "key": "9df4cc9e-ac63-42e5-8fdb-4af370b9704b",
+              "type": "Colour",
+              "title": "Colour",
+              "shortTitle": "Colour"
+            }
+          ]
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        },
+        {
+          "command": "FUNCTION RemoveInput Input=9df4cc9e%2Dac63%2D42e5%2D8fdb%2D4af370b9704b",
+          "reply": "FUNCTION OK Completed"
+        },
+        {
+          "command": "FUNCTION RemoveInput Input=40ebc813%2D17b2%2D4bde%2D971e%2D95b38b4172bd",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [
+        "ACTS OK InputPlaying 23 0",
+        "TALLY OK 021000000000000000000000",
+        "ACTS OK InputPlaying 24 0",
+        "TALLY OK 02100000000000000000000",
+        "ACTS OK InputPlaying 23 0",
+        "TALLY OK 0210000000000000000000"
+      ],
+      "transcriptStart": 1711,
+      "restoreStart": 1753,
+      "transcriptEnd": 1784,
+      "restored": true
+    }
+  ],
+  "completed": true,
+  "restored": true
+}

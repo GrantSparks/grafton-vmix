@@ -15,7 +15,7 @@ mod support;
 use std::{io, time::Duration};
 
 use grafton_vmix::sim::{ClockMode, Direction, EffectKind, SimServer, Variants};
-use support::{Client, command, connect, line, subscribe_acts};
+use support::{Client, command, connect, line, subscribe_acts, subscribe_tally};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 
 #[tokio::test]
@@ -136,14 +136,17 @@ async fn every_captured_xml_document_roundtrips_byte_for_byte() {
     }
 }
 
-#[tokio::test]
-async fn every_captured_document_names_listed_inputs_and_the_gate_accepts_it() {
-    let simulator = SimServer::builder()
-        .clock(ClockMode::Manual)
-        .start()
-        .await
-        .expect("baseline simulator");
-    let mut accepted = 0;
+/// The gate accepts every document of the corpus: each `.xml` file and the
+/// body of each reply to `XML` in each transcript. Among them are the ones
+/// `output-parameters-20261208` read while output 2 named an input its
+/// document does not list, after each `Mix` it sent from 82 to 1000
+/// (`output2-mix-higher` and `output2-mix-sweep`), and a source written as a
+/// number, after each from -1 to -8 (`output2-mix-negative-sweep`).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_gate_accepts_every_captured_document() {
+    // Each distinct document, with every place that holds it: a file, or a
+    // row of a session's transcript.
+    let mut documents = std::collections::BTreeMap::<String, Vec<String>>::new();
     for directory in std::fs::read_dir(corpus_root()).expect("version corpus") {
         let directory = directory.expect("capture directory").path();
         if !directory.is_dir() {
@@ -155,22 +158,78 @@ async fn every_captured_document_names_listed_inputs_and_the_gate_accepts_it() {
                 continue;
             }
             let xml = std::fs::read_to_string(&path).expect("captured XML");
-            simulator
-                .replace_document(xml)
-                .await
-                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-            accepted += 1;
+            let place = path.display().to_string();
+            documents.entry(xml).or_default().push(place);
+        }
+        if !directory.join("transcript.json.gz").exists() {
+            continue;
+        }
+        let session = directory
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("session name")
+            .to_owned();
+        for (row, captured) in captured_transcript(&directory).iter().enumerate() {
+            if captured["kind"] == "xmlBody" {
+                let xml = captured_text(captured);
+                let place = format!("{session} row {row}");
+                documents.entry(xml).or_default().push(place);
+            }
         }
     }
-    assert!(accepted > 0, "no captured document found");
-    simulator
+    let places: usize = documents.values().map(Vec::len).sum();
+    assert!(places > 4800, "{places} captured documents");
+    // The gate reads the document and nothing else, so each distinct one
+    // goes through it once, on sixteen simulators at a time.
+    let mut refused = Vec::new();
+    let mut checks = tokio::task::JoinSet::new();
+    let mut documents = documents.into_iter();
+    loop {
+        let share: Vec<_> = documents.by_ref().take(64).collect();
+        if share.is_empty() {
+            break;
+        }
+        if checks.len() == 16 {
+            refused.extend(checks.join_next().await.expect("a check").expect("a share"));
+        }
+        checks.spawn(async move {
+            let simulator = SimServer::builder()
+                .clock(ClockMode::Manual)
+                .start()
+                .await
+                .expect("baseline simulator");
+            let mut refused = Vec::new();
+            for (xml, places) in share {
+                if let Err(error) = simulator.replace_document(xml).await {
+                    let complaint = error.to_string();
+                    refused.extend(places.into_iter().map(|place| (place, complaint.clone())));
+                }
+            }
+            refused
+        });
+    }
+    while let Some(check) = checks.join_next().await {
+        refused.extend(check.expect("a share"));
+    }
+    refused.sort();
+    assert_eq!(refused, Vec::<(String, String)>::new());
+    SimServer::builder()
+        .clock(ClockMode::Manual)
+        .start()
+        .await
+        .expect("baseline simulator")
         .replace_document(grafton_vmix::sim::Document::new().to_xml())
         .await
         .expect("the default built document");
 }
 
+/// A document whose Program, Preview or overlay names an input it does not
+/// list is refused, at the start and when it replaces the served one. The
+/// row of an output is not held to that: vMix itself served rows that name
+/// input 941 of 22 and the source `39` (`output2-mix-sweep` and
+/// `output2-mix-negative-sweep` in `output-parameters-20261208`).
 #[tokio::test]
-async fn a_document_with_a_bus_overlay_or_output_on_an_unlisted_input_is_refused() {
+async fn a_document_with_a_bus_or_overlay_on_an_unlisted_input_is_refused() {
     let two = grafton_vmix::sim::Document::new()
         .input("Colour", "A")
         .input("Colour", "B");
@@ -187,24 +246,12 @@ async fn a_document_with_a_bus_overlay_or_output_on_an_unlisted_input_is_refused
         "<overlay number=\"3\">9</overlay>",
     );
     assert_ne!(overlay, served);
-    let showing = |input: u32| {
-        served.replace(
-            "<output type=\"output\" number=\"2\" source=\"Output\" />",
-            &format!(
-                "<output type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"{input}\" />"
-            ),
-        )
-    };
-    let output = showing(3);
-    assert_ne!(output, served);
     for (rejected, named) in [
         (bus, "<active> names input 5"),
         (overlay, "overlay 3 names input 9"),
-        (output, "output 2 names input 3"),
     ] {
         let message = format!(
-            "expected a vMix state document whose buses, overlays and outputs name listed \
-             inputs: {named}"
+            "expected a vMix state document whose buses and overlays name listed inputs: {named}"
         );
         let error = SimServer::builder()
             .xml(rejected.as_str())
@@ -221,20 +268,32 @@ async fn a_document_with_a_bus_overlay_or_output_on_an_unlisted_input_is_refused
         assert_eq!(error.to_string(), message);
         assert_eq!(simulator.xml().await, served);
     }
-    // An output on a listed input is accepted, at the start and later.
-    let listed = showing(2);
-    let started = SimServer::builder()
-        .xml(listed.as_str())
-        .clock(ClockMode::Manual)
-        .start()
-        .await
-        .expect("an output on a listed input");
-    assert_eq!(started.xml().await, listed);
-    simulator
-        .replace_document(listed.as_str())
-        .await
-        .expect("an output on a listed input");
-    assert_eq!(simulator.xml().await, listed);
+    // An output on a listed input, on an unlisted one and on a source
+    // written as a number is accepted, at the start and later, and served
+    // as given.
+    for source in [
+        "source=\"Input\" inputNumber=\"2\"",
+        "source=\"Input\" inputNumber=\"3\"",
+        "source=\"39\"",
+    ] {
+        let accepted = served.replace(
+            "<output type=\"output\" number=\"2\" source=\"Output\" />",
+            &format!("<output type=\"output\" number=\"2\" {source} />"),
+        );
+        assert_ne!(accepted, served);
+        let started = SimServer::builder()
+            .xml(accepted.as_str())
+            .clock(ClockMode::Manual)
+            .start()
+            .await
+            .expect("an output row as vMix writes one");
+        assert_eq!(started.xml().await, accepted, "{source}");
+        simulator
+            .replace_document(accepted.as_str())
+            .await
+            .expect("an output row as vMix writes one");
+        assert_eq!(simulator.xml().await, accepted, "{source}");
+    }
 }
 
 #[tokio::test]
@@ -332,6 +391,10 @@ fn captured_bytes(row: &serde_json::Value) -> Vec<u8> {
         .expect("valid captured base64")
 }
 
+fn captured_text(row: &serde_json::Value) -> String {
+    String::from_utf8(captured_bytes(row)).expect("captured UTF-8")
+}
+
 /// Every distinct FUNCTION line any capture sent, pipelined ones included,
 /// without its line ending.
 fn captured_function_lines() -> std::collections::BTreeSet<String> {
@@ -359,10 +422,16 @@ fn captured_function_lines() -> std::collections::BTreeSet<String> {
 
 /// The simulator declares, for each function it models, the parameters the
 /// captures send with it, and records a request with any other, with a
-/// query part that is not `Key=Value` or with a repeated parameter. Every
-/// captured FUNCTION passes that check, so the declarations cannot drift
-/// from the corpus. A function no capture characterises is recorded by its
-/// name; the captures send one, the `unknown-function` probe.
+/// query part that is not `Key=Value`, with a repeated parameter or with a
+/// number that is not plain. Every captured FUNCTION passes that check, so
+/// the declarations cannot drift from the corpus. A function no capture
+/// characterises is recorded by its name; the captures send one, the
+/// `unknown-function` probe.
+///
+/// A line is checked by the records that are new after it. That checks
+/// every line, because no record of these kinds is let stand but the
+/// probe's, which is the probe's name and so the record of no other line:
+/// any other fails the line that first produced it, and with it the test.
 ///
 /// The replays check what each command does in its captured state; this
 /// checks its name, parameters and numbers in whatever state it meets.
@@ -375,6 +444,8 @@ async fn every_captured_function_uses_only_the_parameters_declared_for_it() {
         "FUNCTION PreviewInput Input=3&Mix=99",
         "FUNCTION SetVolumeFade Input=1&Value=50&Duration=200",
         "FUNCTION OverlayInput1In Input=5",
+        "FUNCTION ActiveInput Input=4&Mix=1",
+        "FUNCTION SetOutput2 Value=Mix&Mix=2147483647",
     ] {
         assert!(lines.contains(captured), "the walk reads {captured}");
     }
@@ -414,13 +485,10 @@ async fn every_captured_function_uses_only_the_parameters_declared_for_it() {
         "captured functions the simulator does not accept as captured:\n{}",
         failures.join("\n")
     );
+    let recorded = simulator.uncharacterised().await;
     assert!(
-        simulator
-            .uncharacterised()
-            .await
-            .iter()
-            .any(|record| record == PROBE),
-        "the probe is recorded by name"
+        recorded.iter().any(|listed| listed == PROBE),
+        "the probe is recorded"
     );
 }
 
@@ -544,7 +612,7 @@ async fn assert_events_directory(directory: &std::path::Path) {
                 samples += 1;
             }
             if row["kind"] == "event" {
-                expected_events.push(String::from_utf8(captured_bytes(row)).expect("event UTF-8"));
+                expected_events.push(captured_text(row));
             }
             if samples == snapshots.len() {
                 last_sample = start + offset;
@@ -557,9 +625,20 @@ async fn assert_events_directory(directory: &std::path::Path) {
             ));
         }
         // The capture tool then restored the project with commands of its
-        // own, after the last snapshot: replay them too.
-        let restore = &transcript[last_sample..end];
-        mismatches.extend(replay_restore(name, &simulator, &mut stream, restore).await);
+        // own, after the last snapshot: replay them too. vMix pushed 17 or
+        // 18 TALLY lines as it answered them, all but the last one or two
+        // of them one line again and again, and not at one place among the
+        // replies: the first came before the reply to `OverlayInputAllOff`
+        // in five of the eleven scenarios and after it in the other six. So
+        // the replies are compared apart from the pushed lines, and each
+        // run of one TALLY line as one line.
+        let mut replay = Replay::from_row(&simulator, &mut stream, &transcript, last_sample);
+        let leeway = Leeway {
+            replies_apart: true,
+            tally_runs_as_one: true,
+            ..Leeway::default()
+        };
+        mismatches.extend(replay_restore(name, &mut replay, last_sample + 1..end, leeway).await);
         let uncharacterised = simulator.uncharacterised().await;
         if !uncharacterised.is_empty() {
             mismatches.push(format!("{name}: uncharacterised {uncharacterised:?}"));
@@ -609,42 +688,17 @@ async fn assert_fenced_directory(directory: &std::path::Path) {
             .map(|line| format!("{}\r\n", line["line"].as_str().expect("captured line")))
             .collect()
     };
-    let subscribed_tally = transcript
-        .iter()
-        .find(|row| row["connection"] == 1 && row["kind"] == "event")
-        .map(|row| String::from_utf8(captured_bytes(row)).expect("tally UTF-8"))
-        .expect("the subscription's tally");
+    let subscribed_tally = subscription_tally(&transcript);
     let mut mismatches = Vec::new();
     for scenario in manifest["scenarios"].as_array().expect("fenced scenarios") {
         let name = scenario["name"].as_str().expect("scenario name");
         // Every case started quiet, from the restored baseline.
         assert_eq!(scenario["beforeCase"], serde_json::json!([]), "{name}");
         assert_eq!(scenario["restored"], true, "{name}");
-        let simulator = SimServer::builder()
-            .xml(&baseline)
-            .clock(ClockMode::Manual)
-            .start()
-            .await
-            .expect("fenced simulator");
-        let mut stream = connect(simulator.local_addr())
-            .await
-            .expect("fenced stream");
-        assert_eq!(
-            command(&mut stream, "SUBSCRIBE TALLY")
-                .await
-                .expect("subscribe tally"),
-            b"SUBSCRIBE OK TALLY Subscribed\r\n"
-        );
-        let tally = line(&mut stream).await;
+        let (simulator, mut stream, tally) = subscribed_simulator(&baseline).await;
         if tally != subscribed_tally {
             mismatches.push(format!("{name}: subscribed tally {tally:?}"));
         }
-        assert_eq!(
-            command(&mut stream, "SUBSCRIBE ACTS")
-                .await
-                .expect("subscribe acts"),
-            b"SUBSCRIBE OK ACTS Subscribed\r\n"
-        );
         let mut racer = if scenario["race"] == "secondConnection" {
             Some(
                 connect(simulator.local_addr())
@@ -720,7 +774,7 @@ async fn assert_fenced_directory(directory: &std::path::Path) {
         let captured = transcript[row(&last["transcriptEnd"])..]
             .iter()
             .find(|row| row["connection"] == 1 && row["kind"] == "xmlBody")
-            .map(|row| String::from_utf8(captured_bytes(row)).expect("XML UTF-8"))
+            .map(captured_text)
             .expect("a document after the case");
         stream
             .get_mut()
@@ -754,38 +808,35 @@ async fn captured_output_sources_match() {
     assert_output_sources_directory(&corpus_root().join("output-sources-20261207")).await;
 }
 
+#[tokio::test]
+async fn captured_output_parameters_match() {
+    assert_output_sources_directory(&corpus_root().join("output-parameters-20261208")).await;
+}
+
 /// Replay each scenario of a `--drive-output-sources` capture on a
 /// simulator started from its baseline, subscribed as the capture was. Each
 /// step's command must get the captured reply, and each `XML` the capture
-/// sent after it, the first as it read the reply and the last 1150 ms
-/// later, the captured document, meters aside. The rows that restored the
-/// outputs are replayed with their replies and documents, and must leave
-/// the baseline, byte for byte. vMix pushed no line in the session, so none
-/// may reach the replay, and the simulator must record each change of a row,
-/// and nothing else, as the effect that carries the row the capture read.
+/// sent after it the captured document, meters aside: the first as it read
+/// the reply and the last 1150 ms later, or 100 ms later in the two sweeps
+/// of `output-parameters-20261208`. The rows that restored the outputs are
+/// replayed with their replies and documents, and must leave the baseline,
+/// byte for byte. vMix pushed no line in the session, so none may reach the
+/// replay, and the simulator must record each change of a row, and nothing
+/// else, as the effect that carries the row the capture read, and list no
+/// request.
 ///
-/// vMix sent its reply 47 ms to 58 ms after a command that reached an
-/// output, and the simulator replies at once: the replay reads each document
-/// as long after the reply as the capture asked for it.
+/// In `output-sources-20261207` and `output-parameters-20261208` vMix sent
+/// its reply 46 ms to 81 ms after a command that reached an output, and
+/// within 5.1 ms of one that reached none; the simulator replies at once.
+/// The replay reads each document as long after the reply as the capture
+/// asked for it.
 async fn assert_output_sources_directory(directory: &std::path::Path) {
-    let manifest: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(directory.join("manifest.json")).expect("output source manifest"),
-    )
-    .expect("output source JSON");
-    assert_eq!(manifest["mode"], "driveOutputSources");
-    assert_eq!(
-        manifest["subscriptions"],
-        serde_json::json!(["TALLY", "ACTS"])
-    );
-    assert_eq!(manifest["completed"], true);
-    assert_eq!(manifest["restored"], true);
+    let manifest = driving_manifest(directory, "driveOutputSources");
     let transcript = captured_transcript(directory);
     let baseline =
         std::fs::read_to_string(directory.join("baseline.xml")).expect("output source baseline");
     let row = |value: &serde_json::Value| value.as_u64().expect("transcript row") as usize;
-    let at = |index: usize| transcript[index]["elapsedNs"].as_u64().expect("row time");
-    let text =
-        |row: &serde_json::Value| String::from_utf8(captured_bytes(row)).expect("captured UTF-8");
+    let at = |index: usize| row_time(&transcript[index]);
     // The effect that records an `<output>` row, as the manifest lists its
     // attributes.
     let effect = |output: &serde_json::Value| {
@@ -799,37 +850,17 @@ async fn assert_output_sources_directory(directory: &std::path::Path) {
             mix: number("mix"),
         }
     };
-    let subscribed_tally = transcript
-        .iter()
-        .find(|row| row["connection"] == 1 && row["kind"] == "event")
-        .map(text)
-        .expect("the subscription's tally");
+    let subscribed_tally = subscription_tally(&transcript);
     let mut mismatches = Vec::new();
     for scenario in manifest["scenarios"].as_array().expect("output scenarios") {
         let name = scenario["name"].as_str().expect("scenario name");
         assert_eq!(scenario["restored"], true, "{name}");
         // vMix pushed nothing during the case or the quiet time after it.
         assert_eq!(scenario["events"], serde_json::json!([]), "{name}");
-        let simulator = SimServer::builder()
-            .xml(&baseline)
-            .clock(ClockMode::Manual)
-            .start()
-            .await
-            .expect("output source simulator");
-        let mut stream = connect(simulator.local_addr())
-            .await
-            .expect("output source stream");
-        assert_eq!(
-            command(&mut stream, "SUBSCRIBE TALLY")
-                .await
-                .expect("subscribe tally"),
-            b"SUBSCRIBE OK TALLY Subscribed\r\n"
-        );
-        let tally = line(&mut stream).await;
+        let (simulator, mut stream, tally) = subscribed_simulator(&baseline).await;
         if tally != subscribed_tally {
             mismatches.push(format!("{name}: subscribed tally {tally:?}"));
         }
-        subscribe_acts(&mut stream).await;
         let mut pushed = Vec::new();
         // The change of the scenario's output from the baseline, as the
         // capture last read it: `None` while its row is the baseline's.
@@ -843,10 +874,14 @@ async fn assert_output_sources_directory(directory: &std::path::Path) {
             // the query, the reply's header and the document.
             let first = row(&samples[0]["transcriptRow"]);
             let (sent, replied) = (first - 4, first - 3);
-            let request = format!("{}\r\n", step["command"].as_str().expect("command"));
-            let captured_reply = format!("{}\r\n", step["reply"].as_str().expect("reply"));
-            assert_eq!(text(&transcript[sent]), request, "{label}");
-            assert_eq!(text(&transcript[replied]), captured_reply, "{label}");
+            let request = wire_line(&step["command"]);
+            let captured_reply = wire_line(&step["reply"]);
+            assert_eq!(captured_text(&transcript[sent]), request, "{label}");
+            assert_eq!(
+                captured_text(&transcript[replied]),
+                captured_reply,
+                "{label}"
+            );
             let recorded = simulator.applied_effects().await.len();
             stream
                 .get_mut()
@@ -878,7 +913,7 @@ async fn assert_output_sources_directory(directory: &std::path::Path) {
                 let actual = receive_reply(&mut stream, "XML ", &mut pushed)
                     .await
                     .expect("sample reply");
-                let expected = text(&transcript[document]);
+                let expected = captured_text(&transcript[document]);
                 if normalise_meters(xml_body(&actual)) != normalise_meters(&expected) {
                     mismatches.push(format!("{label}: sample {number} differs"));
                 }
@@ -915,38 +950,28 @@ async fn assert_output_sources_directory(directory: &std::path::Path) {
         // baseline, set each function of the case to Output: replay those
         // rows, which the manifest lists as the case's restoration.
         let end = row(&scenario["transcriptEnd"]);
-        let restore = &transcript[last_sample..end];
-        let restoring: Vec<String> = restore[1..]
-            .iter()
-            .filter(|row| row["direction"] == "sent")
-            .map(text)
-            .filter(|sent| sent.starts_with("FUNCTION "))
-            .collect();
+        let restore = last_sample + 1..end;
         let restored_by: Vec<String> = scenario["restoredBy"]
             .as_array()
             .expect("restoration")
             .iter()
-            .map(|step| format!("{}\r\n", step["command"].as_str().expect("command")))
+            .map(|step| wire_line(&step["command"]))
             .collect();
-        assert_eq!(restoring, restored_by, "{name}");
-        mismatches.extend(replay_restore(name, &simulator, &mut stream, restore).await);
+        assert_eq!(
+            sent_functions(&transcript[restore.clone()]),
+            restored_by,
+            "{name}"
+        );
+        let mut replay = Replay::from_row(&simulator, &mut stream, &transcript, last_sample);
+        mismatches.extend(replay_restore(name, &mut replay, restore, Leeway::default()).await);
         // The next document, after the time the capture watched for a push
         // and with no line before it, is the baseline.
-        simulator
-            .advance(Duration::from_nanos(at(end) - at(end - 1)))
-            .await;
-        stream
-            .get_mut()
-            .write_all(b"XML\r\n")
-            .await
-            .expect("closing XML");
-        let closing = receive_reply(&mut stream, "XML ", &mut pushed)
-            .await
-            .expect("closing document");
-        if !pushed.is_empty() {
-            mismatches.push(format!("{name}: pushed {pushed:?}"));
+        let mut late = Vec::new();
+        let closing = replay.closing_document(end, &mut late).await;
+        if !(pushed.is_empty() && late.is_empty()) {
+            mismatches.push(format!("{name}: pushed {pushed:?} {late:?}"));
         }
-        if xml_body(&closing) != baseline {
+        if closing != baseline {
             mismatches.push(format!("{name}: the outputs are not restored"));
         }
         let uncharacterised = simulator.uncharacterised().await;
@@ -961,94 +986,887 @@ async fn assert_output_sources_directory(directory: &std::path::Path) {
     );
 }
 
-/// Replay the restore steps of a scenario of the events capture or of an
-/// output source capture: the commands the capture tool sent after the
-/// scenario's last snapshot, with what vMix answered and pushed. `rows`
-/// start at that snapshot's own row; `simulator` and `stream` carry on from
-/// the scenario.
+#[tokio::test]
+async fn captured_bus_inputs_match() {
+    assert_bus_inputs_directory(&corpus_root().join("bus-inputs-20261208")).await;
+}
+
+/// Replay each scenario of a `--drive-bus-inputs` capture on a simulator
+/// started from its baseline, subscribed as the capture was: the case's
+/// request with each `XML` the capture sent after it, and then the rows that
+/// restored what the request changed. In each of the two spans the
+/// simulator must send what vMix sent, in the order vMix sent it: the
+/// reply, each pushed line and each document, meters aside. The lines the
+/// simulator has pushed by the time of the capture's next case count with
+/// the second span, and the document it serves then must be the baseline,
+/// byte for byte.
 ///
-/// The simulator is advanced by the time the capture let pass before each
-/// command. The replies other than XML replies are compared, and so are the
-/// pushes, in order, with runs of identical TALLY lines collapsed: vMix
-/// repeats a TALLY push 0 to 9 times in the restore steps of the events
-/// capture, and no model of the pushes reproduces that. Each XML poll is
-/// compared as the snapshots are.
-async fn replay_restore(
-    name: &str,
-    simulator: &SimServer,
-    stream: &mut Client,
-    rows: &[serde_json::Value],
-) -> Vec<String> {
-    let collapsed = |lines: Vec<String>| {
-        let mut collapsed: Vec<String> = Vec::new();
-        for line in lines {
-            if !(line.starts_with("TALLY ") && collapsed.last() == Some(&line)) {
-                collapsed.push(line);
+/// The replay leaves out what the session shows vMix not to keep to, which
+/// [`Leeway`] describes with the cases that show it: what [`Leeway::among`]
+/// gives for the lines a span pushed, and the documents vMix served while
+/// it was at work. The manifest's `settledBySample` numbers the first
+/// document of a case that vMix served once it was done.
+///
+/// The simulator must record the level of each input the manifest lists
+/// with another volume, and then its restoration, and no other level; and
+/// it must list no request.
+async fn assert_bus_inputs_directory(directory: &std::path::Path) {
+    let manifest = driving_manifest(directory, "driveBusInputs");
+    let level = manifest["level"].as_f64().expect("the level each case set");
+    let transcript = captured_transcript(directory);
+    let baseline =
+        std::fs::read_to_string(directory.join("baseline.xml")).expect("bus input baseline");
+    let row = |value: &serde_json::Value| value.as_u64().expect("transcript row") as usize;
+    let subscribed_tally = subscription_tally(&transcript);
+    let leeway = |captured: &Span| Leeway {
+        unsettled_apart: true,
+        ..Leeway::among(&captured.heard)
+    };
+    let mut mismatches = Vec::new();
+    for scenario in manifest["scenarios"]
+        .as_array()
+        .expect("bus input scenarios")
+    {
+        let name = scenario["name"].as_str().expect("scenario name");
+        assert_eq!(scenario["restored"], true, "{name}");
+        // The case changed nothing the manifest's changes leave out.
+        assert_eq!(scenario["outsidePicture"], false, "{name}");
+        let (start, restoring, end) = (
+            row(&scenario["transcriptStart"]),
+            row(&scenario["restoreStart"]),
+            row(&scenario["transcriptEnd"]),
+        );
+        let (simulator, mut stream, tally) = subscribed_simulator(&baseline).await;
+        if tally != subscribed_tally {
+            mismatches.push(format!("{name}: subscribed tally {tally:?}"));
+        }
+        let mut replay = Replay::from_row(&simulator, &mut stream, &transcript, start);
+        // The manifest lists what the rows hold: the request and its reply,
+        // the requests that restored the case, and each line vMix pushed.
+        let case = replay.captured(start..restoring);
+        let restore = replay.captured(restoring..end);
+        assert_eq!(
+            sent_functions(&transcript[start..restoring]),
+            [wire_line(&scenario["command"])],
+            "{name}"
+        );
+        assert_eq!(case.replies(), [wire_line(&scenario["reply"])], "{name}");
+        assert_eq!(
+            sent_functions(&transcript[restoring..end]),
+            wire_lines(&scenario["restoredBy"]),
+            "{name}"
+        );
+        assert_eq!(
+            [case.pushed(), restore.pushed()].concat(),
+            wire_lines(&scenario["events"]),
+            "{name}"
+        );
+        assert_eq!(
+            settled_from(&case.documents),
+            row(&scenario["settledBySample"]),
+            "{name}"
+        );
+        let replayed = replay.play(start..restoring).await;
+        mismatches.extend(replayed.mismatches(name, &case, leeway(&case)));
+        let mut replayed = replay.play(restoring..end).await;
+        let closing = replay.closing_document(end, &mut replayed.heard).await;
+        let label = format!("{name} restore");
+        mismatches.extend(replayed.mismatches(&label, &restore, leeway(&restore)));
+        if closing != baseline {
+            mismatches.push(format!("{name}: the baseline is not restored"));
+        }
+        // Each input the capture read another volume of, at the level the
+        // request set and then back at the level it had: the mode starts
+        // only from faders at 100.
+        let changes = scenario["changes"].as_array().expect("changes");
+        let moved = |to: f64| {
+            changes.iter().filter_map(move |change| {
+                let input = change["what"]
+                    .as_str()?
+                    .strip_prefix("input")?
+                    .strip_suffix(".volume")?;
+                assert_eq!(change["was"], "100");
+                Some(EffectKind::Volume {
+                    input: input.parse().expect("an input number"),
+                    level: to,
+                })
+            })
+        };
+        let expected: Vec<_> = moved(level).chain(moved(100.0)).collect();
+        let applied: Vec<_> = simulator
+            .applied_effects()
+            .await
+            .into_iter()
+            .map(|effect| effect.kind)
+            .filter(|kind| matches!(kind, EffectKind::Volume { .. }))
+            .collect();
+        if applied != expected {
+            mismatches.push(format!(
+                "{name}: levels differ\nactual {applied:?}\nexpected {expected:?}"
+            ));
+        }
+        let uncharacterised = simulator.uncharacterised().await;
+        if !uncharacterised.is_empty() {
+            mismatches.push(format!("{name}: uncharacterised {uncharacterised:?}"));
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "bus input conformance failures\n{}",
+        mismatches.join("\n")
+    );
+}
+
+#[tokio::test]
+async fn captured_added_inputs_match() {
+    assert_added_inputs_directory(&corpus_root().join("added-inputs-20261208")).await;
+}
+
+/// Replay a `--drive-added-inputs` capture in the order it was taken, on one
+/// simulator started from its baseline and subscribed as the capture was.
+/// Its cases build on each other: the inputs the capture creates live until
+/// its last cases remove them. In each step of a case, with each `XML` the
+/// capture sent after it, and then in the rows that restored the case, the
+/// simulator must send what vMix sent, whole: the replies, the pushed lines
+/// and the documents in the order vMix sent them, and each document, meters
+/// aside. The lines the simulator has pushed by the time of the next case
+/// count with the restoration, and the document it serves then must be the
+/// last the capture read in the case, meters aside. After the last case the
+/// simulator must serve the baseline, byte for byte, and it must list no
+/// request.
+///
+/// The order holds each pushed line between the two documents the capture
+/// read it between, and so times what vMix does later than it replies. The
+/// input a `RemoveInput` names is still listed in the document the capture
+/// asked for 25 ms after the reply and gone from the one it asked for 100
+/// ms after it: vMix pushed the `InputPlaying` line of the removal between
+/// those two, and its `TALLY` line between the second and the next, asked
+/// for 250 ms after the reply.
+///
+/// vMix makes the key of each input it creates, and so does the simulator.
+/// The manifest lists, after each step, the inputs the capture had created.
+/// Where it lists one for the first time, the simulator's document must
+/// list an input of that number, whose key stands for vMix's from then on:
+/// in the commands the replay sends, and in the lines and documents it
+/// compares. The replay ends at a step that leaves no such input, since
+/// nothing after it can name the input.
+async fn assert_added_inputs_directory(directory: &std::path::Path) {
+    let manifest = driving_manifest(directory, "driveAddedInputs");
+    let transcript = captured_transcript(directory);
+    let baseline =
+        std::fs::read_to_string(directory.join("baseline.xml")).expect("added input baseline");
+    let row = |value: &serde_json::Value| value.as_u64().expect("transcript row") as usize;
+    let scenarios = manifest["scenarios"]
+        .as_array()
+        .expect("added input scenarios");
+    let (simulator, mut stream, tally) = subscribed_simulator(&baseline).await;
+    let mut mismatches = Vec::new();
+    if tally != subscription_tally(&transcript) {
+        mismatches.push(format!("subscribed tally {tally:?}"));
+    }
+    let first = row(&scenarios[0]["transcriptStart"]);
+    let mut replay = Replay::from_row(&simulator, &mut stream, &transcript, first);
+    // How many requests the simulator had listed before the case.
+    let mut listed = 0;
+    'capture: for scenario in scenarios {
+        let name = scenario["name"].as_str().expect("scenario name");
+        assert_eq!(scenario["restored"], true, "{name}");
+        let (start, restoring, end) = (
+            row(&scenario["transcriptStart"]),
+            row(&scenario["restoreStart"]),
+            row(&scenario["transcriptEnd"]),
+        );
+        let steps = scenario["steps"].as_array().expect("steps");
+        let mut from = start;
+        for (index, step) in steps.iter().enumerate() {
+            let label = format!("{name} step {index}");
+            // A step's rows end with its last sample, and those of a case's
+            // last step with the last row before the restoration.
+            let until = if index + 1 == steps.len() {
+                restoring
+            } else {
+                let samples = step["samples"].as_array().expect("samples");
+                row(&samples.last().expect("a sample")["transcriptRow"]) + 1
+            };
+            assert_eq!(
+                sent_functions(&transcript[from..until]),
+                [wire_line(&step["command"])],
+                "{label}"
+            );
+            let replayed = replay.play(from..until).await;
+            for input in step["added"].as_array().expect("added inputs") {
+                let key = input["key"].as_str().expect("a key");
+                if replay.keys.iter().any(|(captured, _)| captured == key) {
+                    continue;
+                }
+                let number = input["number"].to_string();
+                let simulated = replayed
+                    .documents
+                    .last()
+                    .and_then(|document| input_keys(document).remove(&number));
+                let Some(simulated) = simulated else {
+                    mismatches.push(format!("{label}: no input {number} is listed"));
+                    break 'capture;
+                };
+                replay.keys.push((key.to_owned(), simulated));
+            }
+            let captured = replay.captured(from..until);
+            assert_eq!(captured.replies(), [wire_line(&step["reply"])], "{label}");
+            mismatches.extend(replayed.mismatches(&label, &captured, Leeway::default()));
+            from = until;
+        }
+        // The manifest lists the requests that restored the case with their
+        // replies, and each line vMix pushed in the case.
+        let captured = replay.captured(restoring..end);
+        let restored_by = |field: &str| -> Vec<String> {
+            scenario["restoredBy"]
+                .as_array()
+                .expect("restoration")
+                .iter()
+                .map(|request| wire_line(&request[field]))
+                .collect()
+        };
+        assert_eq!(
+            sent_functions(&transcript[restoring..end]),
+            restored_by("command"),
+            "{name}"
+        );
+        assert_eq!(captured.replies(), restored_by("reply"), "{name}");
+        let case = replay.captured(start..end);
+        assert_eq!(case.pushed(), wire_lines(&scenario["events"]), "{name}");
+        let mut replayed = replay.play(restoring..end).await;
+        let closing = replay.closing_document(end, &mut replayed.heard).await;
+        let label = format!("{name} restore");
+        mismatches.extend(replayed.mismatches(&label, &captured, Leeway::default()));
+        let last = case.documents.last().expect("a document of the case");
+        if normalise_meters(&closing) != normalise_meters(last) {
+            mismatches.push(format!("{name}: the closing document differs"));
+        }
+        let uncharacterised = simulator.uncharacterised().await;
+        if uncharacterised.len() > listed {
+            mismatches.push(format!(
+                "{name}: uncharacterised {:?}",
+                &uncharacterised[listed..]
+            ));
+            listed = uncharacterised.len();
+        }
+    }
+    if simulator.xml().await != baseline {
+        mismatches.push("the baseline is not restored".to_owned());
+    }
+    assert!(
+        mismatches.is_empty(),
+        "added input conformance failures\n{}",
+        mismatches.join("\n")
+    );
+}
+
+#[tokio::test]
+async fn captured_xml_pushes_match() {
+    assert_xml_pushes_directory(&corpus_root().join("xml-pushes-20261208")).await;
+}
+
+/// Replay a `--drive-xml-pushes` capture in the order it was taken, on one
+/// simulator started from its baseline and subscribed as the capture was.
+/// Each trial wrote a FUNCTION and `XML` in one write, and so does the
+/// replay; a trial of `overlay` then sends the `XML` the capture sent a
+/// second later. In each trial the simulator must send what vMix sent, in
+/// the order vMix sent it: the reply, each pushed line and each document,
+/// meters aside, with the leeway [`Leeway::among`] gives the lines the
+/// trial pushed. The lines the simulator has pushed by the time of the next
+/// trial count with the trial, and the document it serves then must be the
+/// last the capture read in the trial, meters aside. After the last trial
+/// the simulator must serve the baseline, byte for byte, and it must list
+/// no request.
+///
+/// So where a pushed line falls about the reply to the `XML` written with
+/// the function is not compared, since vMix does not keep to one place
+/// there. The document of that reply is compared: it is the baseline in
+/// each of the 200 trials of `preview-input`, whose request names the input
+/// already on Preview, and in each of the 20 trials of `overlay` it shows
+/// the overlay as the function left it. The simulator writes a reply whole,
+/// which [`Replay::receive`] requires of every reply to `XML`.
+async fn assert_xml_pushes_directory(directory: &std::path::Path) {
+    let manifest = driving_manifest(directory, "driveXmlPushes");
+    let transcript = captured_transcript(directory);
+    let baseline =
+        std::fs::read_to_string(directory.join("baseline.xml")).expect("XML push baseline");
+    let row = |value: &serde_json::Value| value.as_u64().expect("transcript row") as usize;
+    let scenarios = manifest["scenarios"]
+        .as_array()
+        .expect("XML push scenarios");
+    let (simulator, mut stream, tally) = subscribed_simulator(&baseline).await;
+    let mut mismatches = Vec::new();
+    if tally != subscription_tally(&transcript) {
+        mismatches.push(format!("subscribed tally {tally:?}"));
+    }
+    let first = row(&scenarios[0]["transcriptStart"]);
+    let mut replay = Replay::from_row(&simulator, &mut stream, &transcript, first);
+    for scenario in scenarios {
+        let name = scenario["name"].as_str().expect("scenario name");
+        let trials = scenario["trials"].as_array().expect("trials");
+        for (index, trial) in trials.iter().enumerate() {
+            let label = format!("{name} trial {index}");
+            let (start, end) = (row(&trial["transcriptStart"]), row(&trial["transcriptEnd"]));
+            // The manifest lists what the rows hold: the FUNCTION written
+            // with `XML`, its reply and each line vMix pushed.
+            let captured = replay.captured(start..end);
+            assert_eq!(
+                captured_text(&transcript[start]),
+                format!("{}XML\r\n", wire_line(&trial["command"])),
+                "{label}"
+            );
+            assert_eq!(captured.replies(), [wire_line(&trial["reply"])], "{label}");
+            let pushed: Vec<String> = trial["pushed"]
+                .as_array()
+                .expect("pushed lines")
+                .iter()
+                .map(|pushed| wire_line(&pushed["line"]))
+                .collect();
+            assert_eq!(captured.pushed(), pushed, "{label}");
+            let leeway = Leeway::among(&captured.heard);
+            let mut replayed = replay.play(start..end).await;
+            let closing = replay.closing_document(end, &mut replayed.heard).await;
+            mismatches.extend(replayed.mismatches(&label, &captured, leeway));
+            let last = captured.documents.last().expect("a document of the trial");
+            if normalise_meters(&closing) != normalise_meters(last) {
+                mismatches.push(format!("{label}: the closing document differs"));
             }
         }
-        collapsed
-    };
-    let mut expected_events = Vec::new();
-    let mut expected_replies = Vec::new();
-    let mut expected_samples = Vec::new();
-    let mut actual_events = Vec::new();
-    let mut actual_replies = Vec::new();
-    let mut actual_samples = Vec::new();
-    let mut elapsed = rows[0]["elapsedNs"].as_u64().expect("row time");
-    for row in &rows[1..] {
-        let captured = String::from_utf8(captured_bytes(row)).expect("captured UTF-8");
-        match (row["direction"].as_str(), row["kind"].as_str()) {
-            (Some("received"), Some("event")) => expected_events.push(captured),
-            (Some("received"), Some("reply")) if !captured.starts_with("XML ") => {
-                expected_replies.push(captured);
-            }
-            (Some("received"), Some("xmlBody")) => expected_samples.push(captured),
-            (Some("sent"), _) => {
-                let at = row["elapsedNs"].as_u64().expect("row time");
-                simulator.advance(Duration::from_nanos(at - elapsed)).await;
-                elapsed = at;
-                stream
-                    .get_mut()
-                    .write_all(captured.as_bytes())
-                    .await
-                    .expect("restore send");
-                for line in captured.split("\r\n").filter(|line| !line.is_empty()) {
-                    let prefix = format!("{} ", line.split(' ').next().expect("command word"));
-                    let reply = receive_reply(stream, &prefix, &mut actual_events)
-                        .await
-                        .expect("restore reply");
-                    if prefix == "XML " {
-                        actual_samples.push(xml_body(&reply).to_owned());
-                    } else {
-                        actual_replies.push(String::from_utf8(reply).expect("reply UTF-8"));
+    }
+    let uncharacterised = simulator.uncharacterised().await;
+    if !uncharacterised.is_empty() {
+        mismatches.push(format!("uncharacterised {uncharacterised:?}"));
+    }
+    if simulator.xml().await != baseline {
+        mismatches.push("the baseline is not restored".to_owned());
+    }
+    assert!(
+        mismatches.is_empty(),
+        "XML push conformance failures\n{}",
+        mismatches.join("\n")
+    );
+}
+
+/// The manifest of the driving capture in `directory`, which must be of
+/// `mode`, taken on a connection subscribed to TALLY and ACTS, complete and
+/// restored.
+fn driving_manifest(directory: &std::path::Path, mode: &str) -> serde_json::Value {
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(directory.join("manifest.json")).expect("driving manifest"),
+    )
+    .expect("driving manifest JSON");
+    assert_eq!(manifest["mode"], mode);
+    assert_eq!(
+        manifest["subscriptions"],
+        serde_json::json!(["TALLY", "ACTS"])
+    );
+    assert_eq!(manifest["completed"], true);
+    assert_eq!(manifest["restored"], true);
+    manifest
+}
+
+/// The line vMix pushed as the capture subscribed to TALLY: the first line
+/// it pushed on the capture's first connection.
+fn subscription_tally(transcript: &[serde_json::Value]) -> String {
+    transcript
+        .iter()
+        .find(|row| row["connection"] == 1 && row["kind"] == "event")
+        .map(captured_text)
+        .expect("the subscription's tally")
+}
+
+/// Start a simulator from `baseline` on a manual clock and connect to it
+/// subscribed to TALLY and ACTS, as a driving capture was. Returns both with
+/// the line the simulator pushed as the connection subscribed to TALLY.
+async fn subscribed_simulator(baseline: &str) -> (SimServer, Client, String) {
+    let simulator = SimServer::builder()
+        .xml(baseline)
+        .clock(ClockMode::Manual)
+        .start()
+        .await
+        .expect("a simulator of the baseline");
+    let mut stream = connect(simulator.local_addr())
+        .await
+        .expect("a connection to the simulator");
+    let tally = subscribe_tally(&mut stream).await;
+    subscribe_acts(&mut stream).await;
+    (simulator, stream, tally)
+}
+
+/// A line a manifest lists, as it was on the wire.
+fn wire_line(line: &serde_json::Value) -> String {
+    format!("{}\r\n", line.as_str().expect("a captured line"))
+}
+
+/// The lines a manifest lists, as they were on the wire.
+fn wire_lines(lines: &serde_json::Value) -> Vec<String> {
+    lines
+        .as_array()
+        .expect("captured lines")
+        .iter()
+        .map(wire_line)
+        .collect()
+}
+
+/// The FUNCTION lines `rows` sent, in order.
+fn sent_functions(rows: &[serde_json::Value]) -> Vec<String> {
+    rows.iter()
+        .filter(|row| row["direction"] == "sent")
+        .map(captured_text)
+        .filter(|sent| sent.starts_with("FUNCTION "))
+        .collect()
+}
+
+/// When transcript row `row` was sent or received, in nanoseconds of the
+/// capture's clock.
+fn row_time(row: &serde_json::Value) -> u64 {
+    row["elapsedNs"].as_u64().expect("row time")
+}
+
+/// What vMix or the simulator sent a connection, piece by piece.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Heard {
+    /// The reply to a command other than `XML`.
+    Reply(String),
+    /// A `TALLY` or `ACTS` line that no command asked for.
+    Pushed(String),
+    /// The reply to an `XML`. Its document is the next of the span's.
+    Document,
+}
+
+/// What a replay leaves out as it compares a span, each on a capture's
+/// evidence that vMix does not keep to it. Without any of it a span is
+/// compared whole: its replies, pushed lines and documents in the order the
+/// connection was sent them, and each document, meters aside.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Leeway {
+    /// The place of a reply among the lines pushed between two documents.
+    /// [`Leeway::among`] names the lines it is for.
+    replies_apart: bool,
+    /// How many times a `TALLY` line is pushed in a row: each run of
+    /// identical `TALLY` lines counts as one line. [`Leeway::among`] names
+    /// the lines it is for.
+    tally_runs_as_one: bool,
+    /// The place of a pushed line about the first document after a reply: a
+    /// line pushed next after that document counts as pushed before it.
+    /// [`Leeway::among`] names the lines it is for.
+    first_document_apart: bool,
+    /// The documents [`Span::unsettled`] numbers, which vMix served while
+    /// it was at work, and the place of a pushed line among them.
+    ///
+    /// How long vMix is at work is not constant. In `bus-inputs-20261208`
+    /// it had pushed the lines of the cut of `cut-direct-input-zero` by the
+    /// document the capture asked for 25 ms after the reply, which shows
+    /// the cut. It pushed those of `cut-direct-input-missing` after that
+    /// document, which does not show the cut, and before the one asked for
+    /// 100 ms after the reply, which does.
+    unsettled_apart: bool,
+}
+
+impl Leeway {
+    /// The leeway the captures show the pushed lines among `heard` to need,
+    /// where `heard` is of a span in which a capture sent one function at a
+    /// time.
+    ///
+    /// vMix keeps a reply's place among the lines it pushes. Throughout
+    /// `bus-inputs-20261208` it wrote the line of a level or of a mute
+    /// before the reply and the lines of Program and Preview after it, and
+    /// in each of the 200 trials of `preview-input` in `xml-pushes-20261208`
+    /// it wrote the `TALLY` line after the reply. Two kinds of line are the
+    /// exceptions, and a span that holds one is compared with its replies
+    /// apart. vMix wrote the lines of a mix's buses after the reply seven
+    /// times in `bus-inputs-20261208` and before it once, as it restored
+    /// `preview-input-zero-mix`. It wrote the first `TALLY` line of an
+    /// overlay function before the reply as it restored
+    /// `overlay-input-minus-one` there and in 6 of the 20 trials of
+    /// `overlay` in `xml-pushes-20261208`, and after the reply in the other
+    /// 19 runs of the two captures.
+    ///
+    /// An overlay function pushes its `ACTS` line among repeats of one
+    /// `TALLY` line, and not at one place among them. In the 13 runs of
+    /// `OverlayInputAllOff` in those captures vMix wrote the `TALLY` line 17
+    /// times: with the `ACTS` line after 15 of them as it restored
+    /// `overlay-input-zero` and `overlay-input-missing`, after 16 as it
+    /// restored `overlay-input-minus-one`, and after 11 to 16 in the ten
+    /// trials of `overlay` that sent the function. Such a span is compared
+    /// with each run of identical `TALLY` lines as one line, which leaves a
+    /// `TALLY` line on either side of the `ACTS` line in each of the 26
+    /// runs.
+    ///
+    /// The captures asked for the first document after a reply with the
+    /// request or as they read the reply, and vMix served it while it could
+    /// still be pushing what the request did. Two kinds of line show it on
+    /// either side of that document, and a span that holds one is compared
+    /// without their place about it. One is the `TALLY` line vMix pushes
+    /// with no `ACTS` line, for a request that leaves each bus as it was:
+    /// in `xml-pushes-20261208` vMix wrote that of a `PreviewInput` before
+    /// the document asked for with it in 194 trials and after it in 6, and
+    /// in `bus-inputs-20261208` it wrote that of `preview-input-zero` before
+    /// the first document and that of `preview-input-missing` after it. The
+    /// other is the lines of an overlay function: in each of the 10 trials
+    /// that sent `OverlayInputAllOff` vMix wrote 4 to 8 of the `TALLY` lines
+    /// after the document asked for with it, and in 5 of them one between
+    /// the header and the document.
+    fn among(heard: &[Heard]) -> Self {
+        let pushed = |start: &str| {
+            heard
+                .iter()
+                .any(|heard| matches!(heard, Heard::Pushed(line) if line.starts_with(start)))
+        };
+        let overlay = pushed("ACTS OK Overlay");
+        Self {
+            replies_apart: overlay
+                || pushed("ACTS OK InputMix")
+                || pushed("ACTS OK InputPreviewMix"),
+            tally_runs_as_one: overlay,
+            first_document_apart: overlay || !pushed("ACTS "),
+            unsettled_apart: false,
+        }
+    }
+
+    /// `heard` as a replay compares it with this leeway, where `unsettled`
+    /// numbers the documents [`Leeway::unsettled_apart`] leaves out.
+    fn compared(self, heard: &[Heard], unsettled: &std::ops::Range<usize>) -> Vec<Heard> {
+        let mut heard = heard.to_vec();
+        if self.first_document_apart {
+            // Whether a reply has come since the last document.
+            let mut replied = false;
+            let mut at = 0;
+            while at < heard.len() {
+                match heard[at] {
+                    Heard::Reply(_) => replied = true,
+                    Heard::Document if replied => {
+                        replied = false;
+                        let pushed = heard[at + 1..]
+                            .iter()
+                            .take_while(|heard| matches!(heard, Heard::Pushed(_)))
+                            .count();
+                        heard[at..=at + pushed].rotate_left(1);
+                        at += pushed;
                     }
+                    Heard::Pushed(_) | Heard::Document => {}
+                }
+                at += 1;
+            }
+        }
+        let mut documents = 0;
+        heard.retain(|heard| {
+            if *heard != Heard::Document {
+                return true;
+            }
+            documents += 1;
+            !unsettled.contains(&(documents - 1))
+        });
+        if self.replies_apart {
+            for stretch in heard.split_mut(|heard| *heard == Heard::Document) {
+                // The sort is stable: the replies keep their order, and the
+                // pushed lines theirs.
+                stretch.sort_by_key(|heard| matches!(heard, Heard::Pushed(_)));
+            }
+        }
+        if self.tally_runs_as_one {
+            heard.dedup_by(|line, kept| {
+                line == kept && matches!(line, Heard::Pushed(line) if line.starts_with("TALLY "))
+            });
+        }
+        heard
+    }
+}
+
+/// What a connection was sent over a span of a capture's rows, or over the
+/// replay of those rows.
+#[derive(Default)]
+struct Span {
+    /// What it was sent, in the order it arrived.
+    heard: Vec<Heard>,
+    /// The document of each reply to `XML`.
+    documents: Vec<String>,
+}
+
+impl Span {
+    /// The replies to commands other than `XML`, in order.
+    fn replies(&self) -> Vec<&str> {
+        self.heard
+            .iter()
+            .filter_map(|heard| match heard {
+                Heard::Reply(line) => Some(line.as_str()),
+                Heard::Pushed(_) | Heard::Document => None,
+            })
+            .collect()
+    }
+
+    /// The pushed lines, in order.
+    fn pushed(&self) -> Vec<&str> {
+        self.heard
+            .iter()
+            .filter_map(|heard| match heard {
+                Heard::Pushed(line) => Some(line.as_str()),
+                Heard::Reply(_) | Heard::Document => None,
+            })
+            .collect()
+    }
+
+    /// The documents vMix served while it was at work on what the span
+    /// asked of it: those between the first document after the span's first
+    /// reply and the first from which each is as the last one is, meters
+    /// aside.
+    ///
+    /// The first document after the reply is none of them. A capture asks
+    /// for it as it reads the reply, and vMix served it before it began:
+    /// that document shows no cut in any of the seven spans of
+    /// `bus-inputs-20261208` in which a `CutDirect` made one.
+    fn unsettled(&self) -> std::ops::Range<usize> {
+        let before = self
+            .heard
+            .iter()
+            .take_while(|heard| !matches!(heard, Heard::Reply(_)))
+            .filter(|heard| **heard == Heard::Document)
+            .count();
+        let settled = settled_from(&self.documents);
+        (before + 1).min(settled)..settled
+    }
+
+    /// How `self`, what the simulator sent as a span was replayed, differs
+    /// from `captured`, what vMix sent in it: in its replies, pushed lines
+    /// and documents and their order, and in each document, meters aside,
+    /// but for what `leeway` leaves out.
+    fn mismatches(&self, label: &str, captured: &Self, leeway: Leeway) -> Vec<String> {
+        assert_eq!(
+            self.documents.len(),
+            captured.documents.len(),
+            "{label}: a document for each XML"
+        );
+        let unsettled = if leeway.unsettled_apart {
+            captured.unsettled()
+        } else {
+            0..0
+        };
+        let mut mismatches = Vec::new();
+        let actual = leeway.compared(&self.heard, &unsettled);
+        let expected = leeway.compared(&captured.heard, &unsettled);
+        if actual != expected {
+            mismatches.push(format!(
+                "{label}: lines differ\nactual {actual:?}\nexpected {expected:?}"
+            ));
+        }
+        let documents = self.documents.iter().zip(&captured.documents);
+        for (number, (actual, expected)) in documents.enumerate() {
+            let (actual, expected) = (normalise_meters(actual), normalise_meters(expected));
+            if actual != expected && !unsettled.contains(&number) {
+                mismatches.push(format!(
+                    "{label}: document {number} differs\n{}",
+                    first_difference(&actual, &expected)
+                ));
+            }
+        }
+        mismatches
+    }
+}
+
+/// The number of the first of `documents` from which each equals the last,
+/// meters aside.
+fn settled_from(documents: &[String]) -> usize {
+    let last = documents.last().map(|document| normalise_meters(document));
+    documents
+        .iter()
+        .rposition(|document| Some(normalise_meters(document)) != last)
+        .map_or(0, |unsettled| unsettled + 1)
+}
+
+/// Where two documents first differ: each from the start of the element
+/// that holds the place, for 80 characters.
+fn first_difference(actual: &str, expected: &str) -> String {
+    let same: usize = actual
+        .chars()
+        .zip(expected.chars())
+        .take_while(|(actual, expected)| actual == expected)
+        .map(|(shared, _)| shared.len_utf8())
+        .sum();
+    let from = actual[..same].rfind('<').unwrap_or(0);
+    let shown = |document: &str| document[from..].chars().take(80).collect::<String>();
+    format!("actual {:?}\nexpected {:?}", shown(actual), shown(expected))
+}
+
+/// `text` with each key vMix gave an input a capture created replaced by the
+/// key the simulator gave its own: as a document writes a key, and as the
+/// captures' FUNCTION lines do, with `%2D` for each hyphen.
+fn rekeyed(text: &str, keys: &[(String, String)]) -> String {
+    let escaped = |key: &str| key.replace('-', "%2D");
+    keys.iter()
+        .fold(text.to_owned(), |text, (captured, simulated)| {
+            text.replace(captured, simulated)
+                .replace(&escaped(captured), &escaped(simulated))
+        })
+}
+
+/// The replay of a capture's rows on a simulator, on the capture's clock.
+struct Replay<'a> {
+    simulator: &'a SimServer,
+    stream: &'a mut Client,
+    transcript: &'a [serde_json::Value],
+    /// The time of the capture the simulator's clock stands at, in
+    /// nanoseconds.
+    now: u64,
+    /// The key vMix gave each input the capture created, with the key the
+    /// simulator gave the input it created in its place.
+    keys: Vec<(String, String)>,
+}
+
+impl<'a> Replay<'a> {
+    /// A replay of `transcript` whose simulator's clock stands at the time
+    /// of row `row`.
+    fn from_row(
+        simulator: &'a SimServer,
+        stream: &'a mut Client,
+        transcript: &'a [serde_json::Value],
+        row: usize,
+    ) -> Self {
+        Self {
+            simulator,
+            stream,
+            transcript,
+            now: row_time(&transcript[row]),
+            keys: Vec::new(),
+        }
+    }
+
+    /// Advance the simulator's clock to the time `at` of the capture.
+    async fn advance_to(&mut self, at: u64) {
+        let ahead = at
+            .checked_sub(self.now)
+            .expect("rows in the order of their times");
+        self.simulator.advance(Duration::from_nanos(ahead)).await;
+        self.now = at;
+    }
+
+    /// What vMix sent in rows `span`, with each key it gave an input the
+    /// capture created replaced by the simulator's.
+    fn captured(&self, span: std::ops::Range<usize>) -> Span {
+        let mut captured = Span::default();
+        let received = self.transcript[span]
+            .iter()
+            .filter(|row| row["direction"] == "received");
+        for row in received {
+            let text = rekeyed(&captured_text(row), &self.keys);
+            match row["kind"].as_str() {
+                Some("event") => captured.heard.push(Heard::Pushed(text)),
+                Some("xmlBody") => {
+                    captured.heard.push(Heard::Document);
+                    captured.documents.push(text);
+                }
+                Some("reply") if !text.starts_with("XML ") => {
+                    captured.heard.push(Heard::Reply(text));
+                }
+                _ => {}
+            }
+        }
+        captured
+    }
+
+    /// Send what rows `span` sent, each row in one write, and return what
+    /// the simulator sent back.
+    ///
+    /// A FUNCTION is sent when [`function_send_time`] says. An `XML` is sent
+    /// when the capture had the document it asked for: vMix made the
+    /// document at some time after the query, which a capture cannot place,
+    /// and the simulator must serve it by the time the capture held it. A
+    /// driving capture reads its connection only as it asks for a document,
+    /// so the row of a pushed line holds the time of that read, which may
+    /// be long after vMix pushed the line. What the capture fixes is the
+    /// two documents the line came between, and between those the replay
+    /// must hear it.
+    async fn play(&mut self, span: std::ops::Range<usize>) -> Span {
+        let transcript = self.transcript;
+        let mut replayed = Span::default();
+        for index in span {
+            let row = &transcript[index];
+            if row["direction"] != "sent" {
+                continue;
+            }
+            let captured = captured_text(row);
+            let at = if captured == "XML\r\n" {
+                transcript[index..]
+                    .iter()
+                    .find(|row| row["kind"] == "xmlBody")
+                    .map(row_time)
+                    .expect("the document the capture asked for")
+            } else {
+                function_send_time(transcript, index)
+            };
+            self.advance_to(at).await;
+            let sent = rekeyed(&captured, &self.keys);
+            self.stream
+                .get_mut()
+                .write_all(sent.as_bytes())
+                .await
+                .expect("captured command");
+            for line in sent.split("\r\n").filter(|line| !line.is_empty()) {
+                let prefix = format!("{} ", line.split(' ').next().expect("command word"));
+                if let Some(document) = self.receive(&prefix, &mut replayed.heard).await {
+                    replayed.heard.push(Heard::Document);
+                    replayed.documents.push(document);
                 }
             }
-            _ => {}
         }
+        replayed
     }
-    let mut mismatches = Vec::new();
-    if actual_replies != expected_replies {
-        mismatches.push(format!(
-            "{name}: restore replies differ\nactual {actual_replies:?}\nexpected {expected_replies:?}"
-        ));
+
+    /// Read the reply that starts with `prefix`. The lines pushed before it
+    /// go to `heard`, and so does the reply, unless it is a reply to `XML`:
+    /// then its document is returned, which must be one whole document, with
+    /// no line pushed between the header and it or inside it.
+    async fn receive(&mut self, prefix: &str, heard: &mut Vec<Heard>) -> Option<String> {
+        let mut pushed = Vec::new();
+        let reply = receive_reply(self.stream, prefix, &mut pushed)
+            .await
+            .expect("a reply");
+        heard.extend(pushed.into_iter().map(Heard::Pushed));
+        if prefix != "XML " {
+            heard.push(Heard::Reply(
+                String::from_utf8(reply).expect("a UTF-8 reply"),
+            ));
+            return None;
+        }
+        let document = xml_body(&reply);
+        assert!(
+            document.starts_with("<vmix>") && document.ends_with("</vmix>\r\n"),
+            "a reply to XML is one whole document"
+        );
+        Some(document.to_owned())
     }
-    let (actual_events, expected_events) = (collapsed(actual_events), collapsed(expected_events));
-    if actual_events != expected_events {
-        mismatches.push(format!(
-            "{name}: restore events differ\nactual {actual_events:?}\nexpected {expected_events:?}"
-        ));
+
+    /// Advance the simulator's clock to the time of row `row` and return
+    /// the document it serves then, asked for with an `XML` of the replay's
+    /// own. The lines the simulator pushed by then go to `heard`.
+    async fn closing_document(&mut self, row: usize, heard: &mut Vec<Heard>) -> String {
+        self.advance_to(row_time(&self.transcript[row])).await;
+        self.stream
+            .get_mut()
+            .write_all(b"XML\r\n")
+            .await
+            .expect("closing XML");
+        self.receive("XML ", heard)
+            .await
+            .expect("the closing document")
     }
-    let normalised = |samples: &[String]| -> Vec<String> {
-        samples
-            .iter()
-            .map(|sample| normalise_meters(sample))
-            .collect()
-    };
-    if normalised(&actual_samples) != normalised(&expected_samples) {
-        mismatches.push(format!("{name}: restore XML differs"));
-    }
-    mismatches
+}
+
+/// Replay the rows with which a capture restored its project after a
+/// scenario: rows `span`, the commands the capture tool sent after the
+/// scenario's last snapshot with what vMix answered and pushed. `replay`
+/// carries on from the scenario, its clock at that snapshot. What the
+/// simulator sends must match what vMix sent, as [`Span::mismatches`]
+/// compares the two with `leeway`.
+async fn replay_restore(
+    name: &str,
+    replay: &mut Replay<'_>,
+    span: std::ops::Range<usize>,
+    leeway: Leeway,
+) -> Vec<String> {
+    let captured = replay.captured(span.clone());
+    let replayed = replay.play(span).await;
+    replayed.mismatches(&format!("{name} restore"), &captured, leeway)
 }
 
 fn input_key_for_title(xml: &str, title: &str) -> Option<String> {

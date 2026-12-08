@@ -83,6 +83,13 @@ impl Function {
     /// `ActiveInput`: put an input on Program at once, leaving Preview as it
     /// is.
     ///
+    /// In `bus-inputs-20261208`, with input 3 on Program and input 2 on
+    /// Preview, the state document read straight after the reply to
+    /// `ActiveInput Input=4` had input 4 on Program and input 2 still on
+    /// Preview (`active-input-number`). `ActiveInput Input=0` put input 2,
+    /// the input on Preview, on Program and left it on Preview as well
+    /// (`active-input-zero`).
+    ///
     /// Wire: `FUNCTION ActiveInput Input=3`
     #[must_use]
     pub fn active_input(input: impl Into<InputRef>) -> Self {

@@ -15,8 +15,10 @@
 //! transcript shows an output on an input or a mix.
 //!
 //! The model's values are checked against an independent walk of each
-//! document, and [`State::tally`] against the tally lines vMix sent with the
-//! documents in the capture transcripts.
+//! document, [`State::tally`] against the tally lines vMix sent with the
+//! documents in the capture transcripts, and [`State::find_input`] against
+//! what vMix put on output 2 for each `Input` the transcripts sent
+//! `SetOutput2 Value=Input`.
 
 // The whole crate is test code, so helpers may panic like the tests.
 #![cfg(test)]
@@ -29,8 +31,9 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
-use grafton_vmix::state::{InputKind, InputState, TitleFieldKind};
-use grafton_vmix::{State, Tally, TallyState};
+use grafton_vmix::state::{InputKind, InputState, Output, TitleFieldKind};
+use grafton_vmix::{InputRef, State, Tally, TallyState};
+use percent_encoding::percent_decode_str;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 
@@ -38,15 +41,19 @@ use quick_xml::{Reader, XmlVersion};
 const CORPUS: &str = "tests/corpus/29.0.0.47";
 
 /// Number of captured `.xml` files rooted at `<vmix>`.
-const DOCUMENTS: usize = 936;
+const DOCUMENTS: usize = 944;
 
 /// Number of documents in the capture transcripts: the body of every reply
 /// to `XML`.
-const TRANSCRIPT_DOCUMENTS: usize = 1563;
+const TRANSCRIPT_DOCUMENTS: usize = 3943;
 
 /// Number of documents in the capture transcripts that pair with a tally
 /// vMix sent (see [`tally_pairs`]).
-const TALLY_PAIRS: usize = 728;
+const TALLY_PAIRS: usize = 1168;
+
+/// Number of `SetOutput2 Value=Input` requests in the capture transcripts
+/// that sent an `Input` (see [`input_requests`]).
+const INPUT_REQUESTS: usize = 77;
 
 /// Paths the public model exposes, with the item that exposes each.
 const MODELLED: &[(&str, &str)] = &[
@@ -134,6 +141,10 @@ const MODELLED: &[(&str, &str)] = &[
     ("vmix/dynamic/value2", "Dynamic::values[1]"),
     ("vmix/dynamic/value3", "Dynamic::values[2]"),
     ("vmix/dynamic/value4", "Dynamic::values[3]"),
+    ("vmix/mix", "State::mixes"),
+    ("vmix/mix/@number", "Mix::number"),
+    ("vmix/mix/active", "Mix::program"),
+    ("vmix/mix/preview", "Mix::preview"),
 ];
 
 /// Paths the model skips on purpose, with the reason. vMix 29.0.0.47 emitted
@@ -142,10 +153,9 @@ const IGNORED: &[(&str, &str)] = &[];
 
 /// Paths the model reads that the vMix document format has but no captured
 /// document contains, with the item that exposes each. The captured
-/// productions use no auxiliary bus, image title field or extra mix; the
-/// crate's functions set them (`SetBusAVolume`, `BusXAudioOn`, `SetImage`)
-/// and the model reads them back. `{bus}` stands for each of `busA` to
-/// `busG`.
+/// productions use no auxiliary bus or image title field; the crate's
+/// functions set them (`SetBusAVolume`, `BusXAudioOn`, `SetImage`) and the
+/// model reads them back. `{bus}` stands for each of `busA` to `busG`.
 const UNCAPTURED: &[(&str, &str)] = &[
     ("vmix/audio/{bus}", "Bus and Audio::buses"),
     ("vmix/audio/{bus}/@volume", "Bus::volume"),
@@ -160,10 +170,6 @@ const UNCAPTURED: &[(&str, &str)] = &[
     ),
     ("vmix/inputs/input/image/@index", "TitleField::index"),
     ("vmix/inputs/input/image/@name", "TitleField::name"),
-    ("vmix/mix", "State::mixes"),
-    ("vmix/mix/@number", "Mix::number"),
-    ("vmix/mix/active", "Mix::program"),
-    ("vmix/mix/preview", "Mix::preview"),
 ];
 
 /// The bus letters `{bus}` stands for in [`UNCAPTURED`].
@@ -290,6 +296,19 @@ const TALLY_DIFFERENCES: &[(&str, RangeInclusive<usize>, u32, TallyState, TallyS
         TallyState::Program,
         TallyState::Off,
     ),
+];
+
+/// Documents vMix served before it pushed the tally of their state: the
+/// capture, the transcript row of the document and the row of the tally vMix
+/// pushed for it afterwards. The latest tally before such a document is that
+/// of an earlier state, and covers another number of inputs than the
+/// document lists.
+const LATE_TALLIES: &[(&str, usize, usize)] = &[
+    // The restore of `output2-removed` sent two `RemoveInput` commands, one
+    // straight after the other. vMix acknowledged each at once and removed
+    // the inputs later, one at a time: it pushed the tally of 23 inputs,
+    // served this document of 22 and pushed their tally after it.
+    ("added-inputs-20261208", 1782, 1783),
 ];
 
 /// Pairs that show vMix tallying an overlay input as Program, which must be
@@ -634,7 +653,15 @@ fn check_values(document: &Document) -> TestResult {
         assert_eq!(input.input_type, raw.attribute("type"), "{at}: type");
         assert_eq!(input.title, raw.attribute("title"), "{at}: title");
         assert_eq!(input.short_title, raw.attribute("shortTitle"), "{at}");
-        assert_eq!(input.text, raw.text, "{at}: text");
+        // Text that is only whitespace reads as empty (see `State::parse`).
+        // vMix wrote such text for the input `title-blank` titled with a
+        // single space, in `added-inputs-20261208`.
+        let blank = raw
+            .text
+            .bytes()
+            .all(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'));
+        let text = if blank { "" } else { raw.text.as_str() };
+        assert_eq!(input.text, text, "{at}: text");
         let expected_state = match raw.attribute("state") {
             "Running" => InputState::Running,
             "Paused" => InputState::Paused,
@@ -953,7 +980,9 @@ fn model_values_match_the_documents() -> TestResult {
 }
 
 /// A document with every [`UNCAPTURED`] path, in the vMix document format,
-/// around the captured paths it needs.
+/// around the captured paths it needs. It also holds two mixes, each with a
+/// bus that holds no input: a captured document holds one `<mix>` at most,
+/// with an input on both of its buses.
 fn uncaptured_document() -> Document {
     let buses: String = BUS_LETTERS
         .chars()
@@ -1106,7 +1135,9 @@ fn tally_line(text: &str) -> Option<&str> {
 /// the same state: the reply to a `TALLY` query sent right after the
 /// document on the same connection, or else, on a connection subscribed to
 /// tally, the latest `TALLY OK` line before the document with no command
-/// but `XML` or `TALLY` sent since.
+/// but `XML` or `TALLY` sent since. A document on [`LATE_TALLIES`] is paired
+/// with the tally listed there instead, once the tally this rule gives is
+/// seen to cover another number of inputs than the document lists.
 fn tally_pairs() -> TestResult<Vec<TallyPair>> {
     let mut pairs = Vec::new();
     for (capture, rows) in transcripts()? {
@@ -1152,18 +1183,34 @@ fn tally_pairs() -> TestResult<Vec<TallyPair>> {
                         .contains(&connection)
                         .then(|| latest.get(&connection).copied())
                         .flatten();
-                    let Some(tally_row) = queried.or(pushed) else {
+                    let Some(by_rule) = queried.or(pushed) else {
                         continue;
                     };
-                    let digits = tally_line(&rows[tally_row].text)
-                        .ok_or(format!("{capture} row {tally_row}: not a tally line"))?;
+                    let digits = |tally_row: usize| {
+                        tally_line(&rows[tally_row].text)
+                            .ok_or(format!("{capture} row {tally_row}: not a tally line"))
+                    };
                     let state = State::parse(&row.text)
                         .map_err(|error| format!("{capture} row {index}: {error}"))?;
+                    let late = LATE_TALLIES
+                        .iter()
+                        .find(|(name, document, _)| *name == capture && *document == index);
+                    let tally_row = match late {
+                        Some((_, _, later)) => {
+                            assert_ne!(
+                                digits(by_rule)?.len(),
+                                state.inputs.len(),
+                                "{capture} row {index}: the tally before the document covers its inputs"
+                            );
+                            *later
+                        }
+                        None => by_rule,
+                    };
                     pairs.push(TallyPair {
                         capture: capture.clone(),
                         row: index,
                         state,
-                        vmix: Tally::parse(digits)?,
+                        vmix: Tally::parse(digits(tally_row)?)?,
                     });
                 }
                 _ => {}
@@ -1243,6 +1290,14 @@ fn state_tally_matches_the_tally_vmix_sent() -> TestResult {
             );
         }
     }
+    for (capture, row, _) in LATE_TALLIES {
+        assert!(
+            pairs
+                .iter()
+                .any(|pair| pair.capture == *capture && pair.row == *row),
+            "{capture} row {row} is not a checked pair"
+        );
+    }
     for (capture, row, digits) in OVERLAY_TALLIES {
         let pair = pairs
             .iter()
@@ -1261,6 +1316,140 @@ fn state_tally_matches_the_tally_vmix_sent() -> TestResult {
         pairs.len(),
         TALLY_PAIRS,
         "the captured pairs changed; review TALLY_DIFFERENCES and update TALLY_PAIRS"
+    );
+    Ok(())
+}
+
+/// A `SetOutput2 Value=Input` request in a transcript that sent an `Input`.
+struct InputRequest {
+    /// The capture and the transcript row of the request.
+    at: String,
+    /// The `Input` it sent.
+    input: InputRef,
+    /// The document vMix served last before the request, with no command
+    /// sent in between.
+    before: State,
+    /// The document vMix served last before the next command.
+    after: State,
+}
+
+/// The `Input` of `command`, if it is a `SetOutput2 Value=Input` request
+/// that sends one. vMix reads a `+` in a request as a space: in
+/// `edges-20261123`, `PreviewInput Input=NDI+Camera3+%28Chan+1%29` put the
+/// input titled `NDI Camera3 (Chan 1)` on Preview.
+fn requested_input(command: &str) -> TestResult<Option<InputRef>> {
+    let Some(query) = command.strip_prefix("FUNCTION SetOutput2 ") else {
+        return Ok(None);
+    };
+    let parameter = |name: &str| {
+        query
+            .split('&')
+            .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+    };
+    let (Some("Input"), Some(input)) = (parameter("Value"), parameter("Input")) else {
+        return Ok(None);
+    };
+    let spaced = input.replace('+', " ");
+    let token = percent_decode_str(&spaced).decode_utf8()?;
+    Ok(Some(InputRef::Title(token.into_owned())))
+}
+
+/// Every `SetOutput2 Value=Input` request in the transcripts that sent an
+/// `Input`, with the documents vMix served on the same connection before it
+/// and after it.
+fn input_requests() -> TestResult<Vec<InputRequest>> {
+    let mut requests = Vec::new();
+    for (capture, rows) in transcripts()? {
+        for (index, row) in rows.iter().enumerate() {
+            if row.kind != "command" {
+                continue;
+            }
+            let Some(input) = requested_input(&row.text)? else {
+                continue;
+            };
+            let at = format!("{capture} row {index}");
+            let on_connection = |other: &Row| other.connection == row.connection;
+            let last_document = |span: &[Row]| {
+                span.iter()
+                    .rposition(|other| on_connection(other) && other.kind == "xmlBody")
+                    .ok_or(format!("{at}: no document"))
+            };
+            let state = |document: &Row| {
+                State::parse(&document.text).map_err(|error| format!("{at}: {error}"))
+            };
+            let earlier = &rows[..index];
+            let served = last_document(earlier)?;
+            if earlier[served + 1..]
+                .iter()
+                .any(|other| other.kind == "command")
+            {
+                return Err(format!("{at}: a command follows the document before it").into());
+            }
+            let later = &rows[index + 1..];
+            let until_next_command = later
+                .iter()
+                .position(|other| {
+                    on_connection(other) && other.kind == "command" && other.text != "XML"
+                })
+                .map_or(later, |next| &later[..next]);
+            let before = state(&earlier[served])?;
+            let after = state(&until_next_command[last_document(until_next_command)?])?;
+            requests.push(InputRequest {
+                at,
+                input,
+                before,
+                after,
+            });
+        }
+    }
+    Ok(requests)
+}
+
+/// The row of output 2 in `state`.
+fn output2(state: &State) -> TestResult<&Output> {
+    let output = state
+        .outputs
+        .iter()
+        .find(|output| output.output_type == "output" && output.number == 2)
+        .ok_or("no output 2")?;
+    Ok(output)
+}
+
+#[test]
+fn find_input_selects_the_input_vmix_selected() -> TestResult {
+    let requests = input_requests()?;
+    for request in &requests {
+        let InputRequest {
+            at,
+            input,
+            before,
+            after,
+        } = request;
+        let row = output2(after)?;
+        // vMix leaves the row as it is for an `Input` that selects none. It
+        // writes Preview for one that reads as 0, Output for one that reads
+        // as -1 and the number of any other input it selects. No captured
+        // request names what the output shows already.
+        let selected = if row == output2(before)? {
+            None
+        } else {
+            match (row.source.as_str(), row.input) {
+                ("Input", Some(number)) => Some(
+                    before
+                        .input(number)
+                        .ok_or(format!("{at}: no input {number}"))?,
+                ),
+                ("Preview", None) => before.preview_input(),
+                ("Output", None) => before.program_input(),
+                _ => return Err(format!("{at}: output 2 became {row:?}").into()),
+            }
+        };
+        assert_eq!(before.find_input(input), selected, "{at}: {input:?}");
+    }
+    assert_eq!(
+        requests.len(),
+        INPUT_REQUESTS,
+        "the captured requests changed; update INPUT_REQUESTS"
     );
     Ok(())
 }

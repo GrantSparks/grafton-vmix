@@ -138,20 +138,48 @@ impl fmt::Display for Function {
 
 /// An `Input` parameter value.
 ///
-/// vMix resolves the value in one namespace: an input number, an input key
-/// or an input title all select an input the same way. The variant records
-/// which one the caller meant; the wire token is the same either way.
+/// The variant records which of an input's names the caller means. vMix
+/// does not see it: the wire token is the same whichever variant renders
+/// it, and vMix 29.0.0.47 reads the token by what it spells.
+///
+/// - A token that is a number names an input by its number and by nothing
+///   else, so `InputRef::Title("24".into())` is input 24, and an input
+///   titled `24` cannot be named by its title. In `added-inputs-20261208`,
+///   with input 23 titled `24`, the token `24` selected input 24
+///   (`title-later-number`).
+/// - A token that is a GUID names an input by its key and by nothing else.
+///   In the same capture, with input 23 titled with the key of input 24,
+///   that key selected input 24 (`title-later-key`).
+/// - Any other token names the first input in the state document whose
+///   title or short title it is, exactly as written. With inputs 23 and 24
+///   both titled `Capture Shared`, that token selected input 23
+///   (`title-shared`).
+/// - An empty token names no input (`output2-input-empty` in
+///   `output-parameters-20261208`).
+///
+/// Two numbers name a bus and no input of their own. vMix reads `0` as the
+/// input on Preview and `-1` as the input on Program when it performs the
+/// function (`volume-input-zero` and `volume-input-minus-one` in
+/// `bus-inputs-20261208`), so `InputRef::Number(0)` names whatever Preview
+/// holds then, and a key or title of `-1` whatever Program holds.
+///
+/// [`State::find_input`](crate::State::find_input) resolves a value against
+/// a state document by the same rules. Its documentation says which tokens
+/// are numbers and which are GUIDs, and lists the captures behind each rule.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub enum InputRef {
-    /// A 1-based input number.
+    /// A 1-based input number. 0 is the input on Preview. vMix reads a
+    /// number up to 2147483647, the largest 32-bit integer; a token past it
+    /// is no number to vMix, which reads it as a title
+    /// (`title-past-largest-number` in `added-inputs-20261208`).
     Number(u32),
     /// An input key (a GUID assigned by vMix).
     Key(String),
-    /// An input title.
+    /// An input title or short title.
     Title(String),
 }
 

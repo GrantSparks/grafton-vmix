@@ -9,7 +9,10 @@ use tokio::{
 };
 
 use super::{
-    timing::{ADD_INPUT_DELAY, GT_STINGER_STOP},
+    timing::{
+        ADD_INPUT_REPLY_DELAY, GT_STINGER_STOP, REMOVE_INPUT_DELAY, REMOVE_INPUT_SPACING,
+        REMOVE_INPUT_TALLY_DELAY,
+    },
     *,
 };
 
@@ -253,7 +256,7 @@ async fn built_documents_are_served_byte_for_byte_and_resolve_decoded_titles() {
     assert_eq!(sim.xml().await, xml);
     assert_eq!(xml::program(&xml), Some(2));
     assert_eq!(xml::preview(&xml), Some(1));
-    assert_eq!(xml::resolve(&xml, "A & <B>"), Some(1));
+    assert_eq!(xml::named(&xml, "A & <B>"), Some(xml::Named::Input(1)));
     let mut stream = connect(&sim).await;
     assert_eq!(
         request(&mut stream, "FUNCTION CutDirect Input=A%20%26%20%3CB%3E").await,
@@ -605,18 +608,21 @@ async fn a_volume_fade_publishes_on_a_real_time_clock() {
     assert!(sim.uncharacterised().await.is_empty());
 }
 
-/// In real time the reply to `AddInput` waits out the delay before the
-/// input appears, so every line that adds an input replies after it. A line
-/// that does not name `AddInput` a single space after `FUNCTION` adds
-/// nothing.
+/// In real time the reply to `AddInput` and to `CreateVirtualInput` waits as
+/// long as vMix took to send it: 102 ms in `catalog-20261123`, and 118 ms to
+/// 143 ms in `added-inputs-20261208` (`added`, `virtual-created`,
+/// `later-added`). The input is listed when the reply is sent. A line that
+/// does not name its function a single space after `FUNCTION` adds nothing.
 #[tokio::test]
-async fn every_line_that_adds_an_input_replies_after_the_add_input_delay() {
+async fn every_line_that_adds_an_input_replies_after_the_reply_delay() {
     let sim = SimServer::builder()
         .xml(XML)
         .start()
         .await
         .expect("real-time simulator");
     let mut stream = connect(&sim).await;
+    // The two Colour inputs are added as inputs 3 and 4, and the Virtual
+    // input made from the first as input 5.
     let lines = [
         (
             "FUNCTIONAddInput Value=Colour|Red",
@@ -626,6 +632,8 @@ async fn every_line_that_adds_an_input_replies_after_the_add_input_delay() {
         ("FUNCTION\tAddInput Value=Colour|Red", OK),
         ("FUNCTION AddInput Value=Colour|Red", OK),
         ("FUNCTION AddInput Value=Colour%7CBlue", OK),
+        ("FUNCTION  CreateVirtualInput Input=3", OK),
+        ("FUNCTION CreateVirtualInput Input=3", OK),
     ];
     let mut waited = Vec::new();
     for (line, reply) in lines {
@@ -633,9 +641,9 @@ async fn every_line_that_adds_an_input_replies_after_the_add_input_delay() {
         assert_eq!(request(&mut stream, line).await, reply, "{line:?}");
         waited.push((line, sent.elapsed()));
     }
-    // Each input is added the delay after its reply, so once the last
-    // line's is, so is any earlier line's.
-    let last = "FUNCTION AddInput Value=Colour%7CBlue";
+    // Each input is listed when its reply is sent, so once the last line's
+    // is, so is any earlier line's.
+    let last = "FUNCTION CreateVirtualInput Input=3";
     sim.wait_for_effect(
         |effect| matches!(&effect.origin, EffectOrigin::Tcp { command, .. } if command == last),
     )
@@ -645,18 +653,30 @@ async fn every_line_that_adds_an_input_replies_after_the_add_input_delay() {
     let adding: Vec<_> = effects
         .iter()
         .filter_map(|effect| match (&effect.kind, &effect.origin) {
-            (EffectKind::AddColour { .. }, EffectOrigin::Tcp { command, .. }) => {
-                Some(command.as_str())
-            }
+            (
+                EffectKind::AddColour { input } | EffectKind::AddVirtual { input, .. },
+                EffectOrigin::Tcp { command, .. },
+            ) => Some((command.as_str(), *input)),
             _ => None,
         })
         .collect();
-    assert_eq!(adding, ["FUNCTION AddInput Value=Colour|Red", last]);
+    assert_eq!(
+        adding,
+        [
+            ("FUNCTION AddInput Value=Colour|Red", 3),
+            ("FUNCTION AddInput Value=Colour%7CBlue", 4),
+            (last, 5),
+        ]
+    );
     for (line, elapsed) in waited {
-        if adding.contains(&line) {
-            assert!(elapsed >= ADD_INPUT_DELAY, "{line:?} after {elapsed:?}");
+        if adding.iter().any(|(command, _)| *command == line) {
+            assert!(
+                elapsed >= ADD_INPUT_REPLY_DELAY,
+                "{line:?} after {elapsed:?}"
+            );
         }
     }
+    assert_eq!(xml::inputs(&sim.xml().await).len(), 5);
     assert_eq!(
         sim.uncharacterised().await,
         ["FUNCTION without a name after a single space"]
@@ -1552,6 +1572,46 @@ async fn a_replaced_document_is_served_without_an_effect_or_a_push() {
 }
 
 #[tokio::test]
+async fn a_replaced_document_does_not_say_what_its_virtual_inputs_were_made_from() {
+    // Two cameras on the buses, a Colour input, and the Virtual input made
+    // from it, which follows its source's name.
+    let built = Document::new()
+        .input("NDI", "Camera")
+        .input("NDI", "Wide")
+        .input("Colour", "Colour")
+        .to_xml();
+    let sim = manual(&built).await;
+    let mut stream = connect(&sim).await;
+    let made = [
+        "FUNCTION CreateVirtualInput Input=3",
+        "FUNCTION SetInputName Input=3&Value=Blue",
+    ];
+    acknowledged(&sim, &mut stream, &made).await;
+    assert_eq!(titles(&sim, 4).await, pair("Virtual - Blue", "Blue"));
+    assert!(sim.uncharacterised().await.is_empty());
+
+    // The same document, served anew: nothing in it says that input 4 was
+    // made from input 3, so neither is named as the captures show.
+    let served = sim.xml().await;
+    sim.replace_document(served.clone())
+        .await
+        .expect("a vMix document");
+    let renames = [
+        "FUNCTION SetInputName Input=4&Value=Close",
+        "FUNCTION SetInputName Input=3&Value=Red",
+    ];
+    acknowledged(&sim, &mut stream, &renames).await;
+    assert_eq!(sim.xml().await, served);
+    assert_eq!(
+        sim.uncharacterised().await,
+        [
+            "SetInputName of a Virtual input CreateVirtualInput did not make",
+            "SetInputName of an input a Virtual input names",
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_replaced_document_is_observed_at_once_while_effects_are_held() {
     let sim = manual(XML).await;
     let mut observer = connect(&sim).await;
@@ -1598,11 +1658,6 @@ async fn a_queued_change_of_an_input_the_replaced_document_does_not_list_changes
             "FUNCTION Fade Input=3&Duration=500",
             "a completed transition that the document cannot record",
         ),
-        // An overlay pending 1 ms after its acknowledgment.
-        (
-            "FUNCTION OverlayInput1In Input=3",
-            "an overlay change that the document cannot record",
-        ),
     ] {
         let sim = manual(&three).await;
         let mut stream = connect(&sim).await;
@@ -1633,10 +1688,9 @@ async fn a_queued_change_applies_to_a_replaced_document_that_lists_its_input() {
     // The replacement lists the same three inputs under other titles.
     let three = three_inputs(&format!("{}{}{}", ndi(1, "A"), ndi(2, "B"), ndi(3, "C")));
     let renamed = three_inputs(&format!("{}{}{}", ndi(1, "D"), ndi(2, "E"), ndi(3, "F")));
-    for (command, program, preview, overlay) in [
-        ("FUNCTION CutDirect Input=3", 3, 2, None),
-        ("FUNCTION Fade Input=3&Duration=500", 3, 1, None),
-        ("FUNCTION OverlayInput1In Input=3", 1, 2, Some(3)),
+    for (command, program, preview) in [
+        ("FUNCTION CutDirect Input=3", 3, 2),
+        ("FUNCTION Fade Input=3&Duration=500", 3, 1),
     ] {
         let sim = manual(&three).await;
         let mut stream = connect(&sim).await;
@@ -1648,7 +1702,6 @@ async fn a_queued_change_applies_to_a_replaced_document_that_lists_its_input() {
         let served = sim.xml().await;
         assert_eq!(xml::program(&served), Some(program), "{command}");
         assert_eq!(xml::preview(&served), Some(preview), "{command}");
-        assert_eq!(xml::overlay(&served, 1), overlay, "{command}");
         assert_eq!(title(&sim, 3).await, "F", "{command}");
         assert!(sim.uncharacterised().await.is_empty(), "{command}");
     }
@@ -2058,20 +2111,19 @@ async fn an_overlay_channel_with_other_attributes_holds_its_input() {
 #[tokio::test]
 async fn a_toggle_of_a_busy_overlay_channel_reads_its_input() {
     // Channel 1 shows input 3, and Preview is input 2.
-    let xml = three_inputs(&format!("{}{}{}", ndi(1, "A"), ndi(2, "B"), ndi(3, "C"))).replace(
-        "<overlay number=\"1\" />",
-        "<overlay number=\"1\">3</overlay>",
-    );
+    let busy = "<overlay number=\"1\">3</overlay>";
+    let xml = three_inputs(&format!("{}{}{}", ndi(1, "A"), ndi(2, "B"), ndi(3, "C")))
+        .replace("<overlay number=\"1\" />", busy);
     let sim = manual(&xml).await;
     let mut stream = connect(&sim).await;
-    // Another input; an `Input` written as no capture writes one, of which
-    // vMix documents 0 as Preview and -1 as the active input; one that names
-    // no input; and none.
+    // Another input, by its number, as 0 for Preview, as -1 for Program,
+    // which is input 1, and behind a zero; an `Input` that names no input;
+    // and none.
     let toggles = [
         "FUNCTION OverlayInput1 Input=2",
         "FUNCTION OverlayInput1 Input=0",
         "FUNCTION OverlayInput1 Input=-1",
-        "FUNCTION OverlayInput1 Input=03",
+        "FUNCTION OverlayInput1 Input=02",
         "FUNCTION OverlayInput1 Input=",
         "FUNCTION OverlayInput1 Input=9",
         "FUNCTION OverlayInput1",
@@ -2083,23 +2135,27 @@ async fn a_toggle_of_a_busy_overlay_channel_reads_its_input() {
         sim.uncharacterised().await,
         [
             "OverlayInput toggle of a channel showing another input",
-            "OverlayInput1 with an Input that is empty, 0 or not a plain number",
             "OverlayInput1 with an Input that names no input",
             "OverlayInput1 without Input",
         ]
     );
 
     // The input the channel shows toggles it off (`overlay-toggle` in
-    // `events-20261123`).
-    acknowledged(&sim, &mut stream, &["FUNCTION OverlayInput1 Input=3"]).await;
-    assert_eq!(
-        sim.xml().await,
-        xml.replace(
-            "<overlay number=\"1\">3</overlay>",
-            "<overlay number=\"1\" />"
-        )
-    );
-    assert_eq!(sim.uncharacterised().await.len(), 4);
+    // `events-20261123`): by its number, and by its number behind a tab,
+    // which reads as the number (`output2-input-leading-tab` in
+    // `output-parameters-20261208`).
+    for input in ["3", "%093"] {
+        let sim = manual(&xml).await;
+        let mut stream = connect(&sim).await;
+        let toggle = format!("FUNCTION OverlayInput1 Input={input}");
+        acknowledged(&sim, &mut stream, &[&toggle]).await;
+        assert_eq!(
+            sim.xml().await,
+            xml.replace(busy, "<overlay number=\"1\" />"),
+            "{input}"
+        );
+        assert!(sim.uncharacterised().await.is_empty(), "{input}");
+    }
 }
 
 #[tokio::test]
@@ -2345,79 +2401,109 @@ async fn removing_an_input_on_a_bus_changes_nothing_and_is_uncharacterised() {
 }
 
 #[tokio::test]
-async fn a_removal_that_removes_or_renumbers_an_input_an_output_shows_is_uncharacterised() {
-    // Program is input 1, Preview input 4, and output 2 shows input 5.
+async fn a_removal_leaves_an_output_row_the_input_number_it_has() {
+    // `output2-renumbered` and `output2-removed` in `added-inputs-20261208`:
+    // output 2 showed input 24 when input 23 was removed, and then input 23
+    // when that input was removed. Both times its row kept its
+    // `inputNumber`, which then named the input after the one it had shown.
+    let row = "<output type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"20\" />";
     let sim = manual(BASELINE_XML).await;
     let mut host = connect(&sim).await;
-    let show = "FUNCTION SetOutput2 Value=Input&Input=5";
+    let show = "FUNCTION SetOutput2 Value=Input&Input=20";
     acknowledged(&sim, &mut host, &[show]).await;
-    let before = sim.xml().await;
-    for input in [3, 5] {
-        let command = format!("FUNCTION RemoveInput Input={input}");
-        acknowledged(&sim, &mut host, &[&command]).await;
-        sim.operate(OperatorAction::Remove(input)).await;
-        assert_eq!(sim.xml().await, before, "input {input}");
-    }
-    assert_eq!(sim.applied_effects().await.len(), 1);
+    assert!(sim.xml().await.contains(row));
+    assert_eq!(title(&sim, 20).await, "PTZ - NDI Camera4 (Chan 1)");
+
+    // An input before the one the output shows: that one becomes input 19,
+    // and the row names what was input 21.
+    acknowledged(&sim, &mut host, &["FUNCTION RemoveInput Input=19"]).await;
+    let renumbered = sim.xml().await;
+    assert_eq!(xml::inputs(&renumbered).len(), 20);
+    assert!(renumbered.contains(row));
+    assert_eq!(title(&sim, 19).await, "PTZ - NDI Camera4 (Chan 1)");
+    assert_eq!(title(&sim, 20).await, "PTZ - NDI Camera5 (Chan 1)");
+
+    // The input the row names: the row then names no input of the document.
+    acknowledged(&sim, &mut host, &["FUNCTION RemoveInput Input=20"]).await;
+    let removed = sim.xml().await;
+    assert_eq!(xml::inputs(&removed).len(), 19);
+    assert!(removed.contains(row));
+
+    // An operator's removal leaves the row as a function's does.
+    sim.operate(OperatorAction::Remove(18)).await;
+    let fewer = sim.xml().await;
+    assert_eq!(xml::inputs(&fewer).len(), 18);
+    assert!(fewer.contains(row));
+    assert_eq!(xml::output_inputs(&fewer), [20]);
+    assert!(sim.uncharacterised().await.is_empty());
+
+    // The output is set again as any other, as the restore steps of both
+    // scenarios set it.
+    acknowledged(&sim, &mut host, &["FUNCTION SetOutput2 Value=Output"]).await;
+    assert!(xml::output_inputs(&sim.xml().await).is_empty());
+    let output = |source: &str, input| EffectKind::Output {
+        output_type: "output".to_owned(),
+        number: 2,
+        source: source.to_owned(),
+        input,
+        mix: None,
+    };
+    let kinds: Vec<_> = sim
+        .applied_effects()
+        .await
+        .into_iter()
+        .map(|effect| effect.kind)
+        .collect();
     assert_eq!(
-        sim.uncharacterised().await,
+        kinds,
         [
-            "RemoveInput of an input an output shows or one whose removal renumbers it",
-            "an operator's removal of an input an output shows or one whose removal renumbers it"
+            output("Input", Some(20)),
+            EffectKind::Remove { input: 19 },
+            EffectKind::Remove { input: 20 },
+            EffectKind::Remove { input: 18 },
+            output("Output", None),
         ]
     );
-
-    // An input after it is removed as any other, and the output keeps its
-    // input.
-    acknowledged(&sim, &mut host, &["FUNCTION RemoveInput Input=21"]).await;
-    assert_eq!(xml::inputs(&sim.xml().await).len(), 20);
-    assert_eq!(xml::output_inputs(&sim.xml().await), [5]);
-    // So is the input itself once the output shows no input.
-    let restore = [
-        "FUNCTION SetOutput2 Value=Output",
-        "FUNCTION RemoveInput Input=5",
-    ];
-    acknowledged(&sim, &mut host, &restore).await;
-    assert_eq!(xml::inputs(&sim.xml().await).len(), 19);
-    assert_eq!(title(&sim, 5).await, "PTZ - NDI Camera1 (Chan 1)");
-    assert_eq!(sim.uncharacterised().await.len(), 2);
+    assert!(sim.uncharacterised().await.is_empty());
 }
 
 #[tokio::test]
-async fn an_output_request_for_a_virtual_input_changes_nothing() {
-    // Input 6 of the baseline is a Virtual input, a view of input 1.
+async fn an_output_request_shows_a_virtual_input_as_any_other() {
+    // `output2-virtual` in `added-inputs-20261208`: output 2 showed a
+    // Virtual input named by its key and by its title. Input 6 of the
+    // baseline is a Virtual input, a view of input 1.
     let sim = manual(BASELINE_XML).await;
     let mut stream = connect(&sim).await;
     assert_eq!(
         xml::input_attr(BASELINE_XML, 6, "type").as_deref(),
         Some("Virtual")
     );
-    let virtual_input = [
-        "FUNCTION SetOutput2 Value=Input&Input=6",
-        "FUNCTION SetOutput2 Value=Input&Input=226608ac%2D4e0b%2D4b18%2D8b1c%2D4a91e8004104",
-        "FUNCTION SetOutput2 Value=Input&Input=PTZ%20%2D%20NDI%20Camera1%20%28Chan%201%29",
+    let row = |source: &str| format!("<output type=\"output\" number=\"2\" {source} />");
+    // The Virtual input by number, key and title, and then the camera it is
+    // a view of. The camera's title is also the Virtual input's short
+    // title: it names the first input in the document with that title or
+    // short title (`title-earlier-short-title`, `title-earlier-long-title`),
+    // the camera.
+    let names = [
+        ("6", 6),
+        ("226608ac%2D4e0b%2D4b18%2D8b1c%2D4a91e8004104", 6),
+        ("PTZ%20%2D%20NDI%20Camera1%20%28Chan%201%29", 6),
+        ("1", 1),
+        ("4d08c3c4%2Ddfd4%2D49db%2D9cf0%2D6712760c87f8", 1),
+        ("NDI%20Camera1%20%28Chan%201%29", 1),
     ];
-    acknowledged(&sim, &mut stream, &virtual_input).await;
-    assert_eq!(sim.xml().await, BASELINE_XML);
-    assert!(sim.applied_effects().await.is_empty());
-    assert_eq!(
-        sim.uncharacterised().await,
-        ["SetOutput2 of a Virtual input"]
-    );
-
-    // The NDI camera it is a view of is shown, by number, key and title.
-    for input in [
-        "1",
-        "4d08c3c4%2Ddfd4%2D49db%2D9cf0%2D6712760c87f8",
-        "NDI%20Camera1%20%28Chan%201%29",
-    ] {
+    for (input, number) in names {
         let show = format!("FUNCTION SetOutput2 Value=Input&Input={input}");
-        acknowledged(
-            &sim,
-            &mut stream,
-            &[&show, "FUNCTION SetOutput2 Value=Output"],
-        )
-        .await;
+        assert_eq!(request(&mut stream, &show).await, OK, "{input}");
+        let shown = row(&format!("source=\"Input\" inputNumber=\"{number}\""));
+        assert_eq!(
+            sim.xml().await,
+            BASELINE_XML.replace(&row("source=\"Output\""), &shown),
+            "{input}"
+        );
+        let restore = "FUNCTION SetOutput2 Value=Output";
+        assert_eq!(request(&mut stream, restore).await, OK, "{input}");
+        assert_eq!(sim.xml().await, BASELINE_XML, "{input}");
     }
     let shown: Vec<_> = sim
         .applied_effects()
@@ -2428,9 +2514,8 @@ async fn an_output_request_for_a_virtual_input_changes_nothing() {
             _ => None,
         })
         .collect();
-    assert_eq!(shown, [1, 1, 1]);
-    assert_eq!(sim.xml().await, BASELINE_XML);
-    assert_eq!(sim.uncharacterised().await.len(), 1);
+    assert_eq!(shown, [6, 6, 6, 1, 1, 1]);
+    assert!(sim.uncharacterised().await.is_empty());
 }
 
 #[tokio::test]
@@ -2449,38 +2534,30 @@ async fn a_removal_renumbers_an_earlier_input_of_a_document_not_numbered_in_orde
     );
     let sim = manual(&xml).await;
     let mut stream = connect(&sim).await;
-    // Output 2 shows input 3: removing input 5 or 7 would number it 2.
+    // Output 2 shows input 3. Removing input 5 numbers that input 2, and
+    // the row keeps the number it has (`output2-renumbered` in
+    // `added-inputs-20261208`), which is then the number of what was
+    // input 7.
     let show = "FUNCTION SetOutput2 Value=Input&Input=3";
     acknowledged(&sim, &mut stream, &[show]).await;
-    let shown = sim.xml().await;
-    assert_eq!(xml::output_inputs(&shown), [3]);
-    for input in [5, 7] {
-        let command = format!("FUNCTION RemoveInput Input={input}");
-        acknowledged(&sim, &mut stream, &[&command]).await;
-        sim.operate(OperatorAction::Remove(input)).await;
-        assert_eq!(sim.xml().await, shown, "input {input}");
-    }
-    assert_eq!(sim.applied_effects().await.len(), 1);
-    assert_eq!(
-        sim.uncharacterised().await,
-        [
-            "RemoveInput of an input an output shows or one whose removal renumbers it",
-            "an operator's removal of an input an output shows or one whose removal renumbers it"
-        ]
-    );
-
-    // Input 1 keeps its number whichever other input is removed.
-    let removal = [
-        "FUNCTION SetOutput2 Value=Input&Input=1",
-        "FUNCTION RemoveInput Input=5",
-    ];
-    acknowledged(&sim, &mut stream, &removal).await;
+    assert_eq!(xml::output_inputs(&sim.xml().await), [3]);
+    acknowledged(&sim, &mut stream, &["FUNCTION RemoveInput Input=5"]).await;
     let removed = sim.xml().await;
     assert_eq!(xml::inputs(&removed).len(), 3);
-    assert_eq!(xml::output_inputs(&removed), [1]);
+    assert_eq!(xml::output_inputs(&removed), [3]);
+    assert_eq!(title(&sim, 1).await, "Camera 1");
     assert_eq!(title(&sim, 2).await, "Camera 3");
     assert_eq!(title(&sim, 3).await, "Camera 7");
-    assert_eq!(sim.uncharacterised().await.len(), 2);
+
+    // An operator's removal of an input before the one the row names leaves
+    // the row as well, and it then names no input.
+    sim.operate(OperatorAction::Remove(2)).await;
+    let fewer = sim.xml().await;
+    assert_eq!(xml::inputs(&fewer).len(), 2);
+    assert_eq!(xml::output_inputs(&fewer), [3]);
+    assert_eq!(title(&sim, 2).await, "Camera 7");
+    assert_eq!(sim.applied_effects().await.len(), 3);
+    assert!(sim.uncharacterised().await.is_empty());
 }
 
 #[tokio::test]
@@ -2536,8 +2613,8 @@ async fn a_fade_begun_before_a_removal_takes_effect_stops_the_removal() {
     let sim = manual(&xml).await;
     let mut stream = connect(&sim).await;
     // The removal of input 2 is acknowledged while no fade runs and takes
-    // effect 1 ms later. The fade of input 3, which the removal would
-    // number 2, begins in between.
+    // effect `REMOVE_INPUT_DELAY` later. The fade of input 3, which the
+    // removal would number 2, begins in between.
     let removal = "FUNCTION RemoveInput Input=2";
     assert_eq!(request(&mut stream, removal).await, OK);
     let fade = "FUNCTION SetVolumeFade Input=3&Value=0%2C2000";
@@ -2572,27 +2649,22 @@ async fn an_added_input_does_not_replace_a_blank_input_an_output_shows() {
     let sim = manual(&built).await;
     let mut stream = connect(&sim).await;
     let add = "FUNCTION AddInput Value=Colour|Red";
-    // An output starts showing the Blank input after the request, before
-    // the input is added 160 ms later.
-    assert_eq!(request(&mut stream, add).await, OK);
+    // While an output shows the Blank input, neither a request nor the
+    // operator adds an input.
     let show = "FUNCTION SetOutput2 Value=Input&Input=2";
     assert_eq!(request(&mut stream, show).await, OK);
     let shown = sim.xml().await;
     assert_eq!(xml::output_inputs(&shown), [2]);
-    assert!(sim.uncharacterised().await.is_empty());
-    sim.advance(ADD_INPUT_DELAY).await;
-    assert_eq!(sim.xml().await, shown);
     assert_eq!(kind(&shown).as_deref(), Some("Blank"));
+    assert!(sim.uncharacterised().await.is_empty());
+    assert_eq!(request(&mut stream, add).await, OK);
+    assert_eq!(sim.xml().await, shown);
     assert_eq!(
         sim.uncharacterised().await,
         ["AddInput replacing a Blank input an output shows"]
     );
-
-    // A request sent while the output shows the Blank input, and the
-    // operator's.
-    assert_eq!(request(&mut stream, add).await, OK);
     sim.operate(OperatorAction::AddColour).await;
-    sim.advance(ADD_INPUT_DELAY).await;
+    sim.advance(Duration::from_secs(1)).await;
     assert_eq!(sim.xml().await, shown);
     assert_eq!(sim.applied_effects().await.len(), 1);
     assert_eq!(
@@ -2603,15 +2675,83 @@ async fn an_added_input_does_not_replace_a_blank_input_an_output_shows() {
         ]
     );
 
-    // Once no output shows it, the Blank input is replaced.
+    // Once no output shows it, the Blank input is replaced, and the input
+    // is listed when its request is acknowledged (`added` in
+    // `added-inputs-20261208`): no later request finds the Blank input in
+    // its place, and one that names input 2 shows the Colour input.
     let restore = "FUNCTION SetOutput2 Value=Output";
     assert_eq!(request(&mut stream, restore).await, OK);
     assert_eq!(request(&mut stream, add).await, OK);
-    sim.advance(ADD_INPUT_DELAY).await;
     let added = sim.xml().await;
     assert_eq!(kind(&added).as_deref(), Some("Colour"));
     assert_eq!(xml::inputs(&added).len(), 2);
+    assert_eq!(request(&mut stream, show).await, OK);
+    let shown = sim.xml().await;
+    assert_eq!(xml::output_inputs(&shown), [2]);
+    assert_eq!(kind(&shown).as_deref(), Some("Colour"));
     assert_eq!(sim.uncharacterised().await.len(), 2);
+}
+
+/// `added` and `later-added` in `added-inputs-20261208`, as `catalog-20261123`
+/// before them, and `virtual-created`: the TALLY push came with the reply to
+/// `AddInput` and to `CreateVirtualInput`, and the document read 1 ms to 2 ms
+/// later listed the new input.
+#[tokio::test]
+async fn an_added_input_is_listed_when_its_request_is_acknowledged() {
+    let built = Document::new()
+        .input("Colour", "Colour")
+        .input("Colour", "Capture Source")
+        .to_xml();
+    let (sim, mut stream) = subscribed(&built).await;
+    let add = "FUNCTION AddInput Value=Colour|Red";
+    assert_eq!(request(&mut stream, add).await, OK);
+    // The clock has not moved.
+    assert_eq!(pushes(&mut stream).await, ["TALLY OK 120\r\n"]);
+    let added = sim.xml().await;
+    assert_eq!(xml::inputs(&added).len(), 3);
+    assert_eq!(
+        xml::input_attr(&added, 3, "type").as_deref(),
+        Some("Colour")
+    );
+
+    // The Virtual input is listed after the last input, named after the
+    // Colour input it is made from, as vMix writes one.
+    let create = "FUNCTION CreateVirtualInput Input=2";
+    assert_eq!(request(&mut stream, create).await, OK);
+    assert_eq!(pushes(&mut stream).await, ["TALLY OK 1200\r\n"]);
+    let made = sim.xml().await;
+    let key = xml::input_attr(&made, 4, "key").expect("the key of the new input");
+    assert!(!added.contains(&key), "a key of its own");
+    let element = format!(
+        "<input key=\"{key}\" number=\"4\" type=\"Virtual\" title=\"Virtual - Capture Source\" \
+         shortTitle=\"Capture Source\" state=\"Paused\" position=\"0\" duration=\"0\" \
+         loop=\"False\">Virtual - Capture Source</input></inputs>"
+    );
+    assert!(made.contains(&element), "{made}");
+    assert_eq!(xml::inputs(&made).len(), 4);
+
+    let effects: Vec<_> = sim
+        .applied_effects()
+        .await
+        .into_iter()
+        .map(|effect| (effect.elapsed, effect.kind))
+        .collect();
+    let virtual_input = EffectKind::AddVirtual {
+        input: 4,
+        source: 2,
+    };
+    assert_eq!(
+        effects,
+        [
+            (Duration::ZERO, EffectKind::AddColour { input: 3 }),
+            (Duration::ZERO, virtual_input),
+        ]
+    );
+    // Nothing follows later.
+    sim.advance(Duration::from_secs(1)).await;
+    assert!(pushes(&mut stream).await.is_empty());
+    assert_eq!(sim.xml().await, made);
+    assert!(sim.uncharacterised().await.is_empty());
 }
 
 #[tokio::test]
@@ -2729,6 +2869,47 @@ async fn the_output_functions_change_a_built_document_as_a_captured_one() {
     assert!(sim.uncharacterised().await.is_empty());
 }
 
+/// `output2-mix-sweep`, `output2-mix-negative-sweep`, `output2-mix-text` and
+/// `output2-mix-largest` in `output-parameters-20261208`: with `Value=Mix`
+/// the `Mix` is a mix from 0 to 59, an input from 60 on, listed or not, and
+/// a numbered source below 0; a text is mix 0, and the largest number is
+/// refused.
+#[tokio::test]
+async fn the_mix_of_an_output_request_is_a_mix_an_input_or_a_numbered_source() {
+    let (sim, mut stream) = subscribed(BASELINE_XML).await;
+    let row = |source: &str| format!("<output type=\"output\" number=\"2\" {source} />");
+    let showing = |source: &str| BASELINE_XML.replace(&row("source=\"Output\""), &row(source));
+    for (mix, source) in [
+        ("59", "source=\"Mix\" mix=\"59\""),
+        ("60", "source=\"Input\" inputNumber=\"1\""),
+        ("1000", "source=\"Input\" inputNumber=\"941\""),
+        ("-1", "source=\"39\""),
+        ("-8", "source=\"32\""),
+        ("CaptureProbe", "source=\"Mix\" mix=\"0\""),
+    ] {
+        let command = format!("FUNCTION SetOutput2 Value=Mix&Mix={mix}");
+        assert_eq!(request(&mut stream, &command).await, OK, "{command}");
+        // Nothing was pushed: the next line is the header of the query's
+        // reply.
+        assert_eq!(
+            xml_query(&mut stream).await,
+            showing(source).into_bytes(),
+            "{command}"
+        );
+    }
+    // The request vMix refuses leaves the row as it is.
+    assert_eq!(
+        request(&mut stream, "FUNCTION SetOutput2 Value=Mix&Mix=2147483647").await,
+        "FUNCTION ER Arithmetic operation resulted in an overflow.\r\n"
+    );
+    assert_eq!(
+        xml_query(&mut stream).await,
+        showing("source=\"Mix\" mix=\"0\"").into_bytes()
+    );
+    assert_eq!(sim.applied_effects().await.len(), 6);
+    assert!(sim.uncharacterised().await.is_empty());
+}
+
 #[tokio::test]
 async fn only_the_captured_removal_of_the_program_input_is_modelled() {
     let original =
@@ -2780,23 +2961,131 @@ async fn a_removal_that_moves_a_bus_records_its_notifications_for_a_subscriber()
     let mut host = connect(&sim).await;
     subscribe(&mut host).await;
 
-    // On no bus and before no bus: the pushes the capture shows.
+    // On no bus and before no bus: the pushes the capture shows, the event
+    // when the input goes and the TALLY push later (`output2-removed` in
+    // `added-inputs-20261208`).
     assert_eq!(
         request(&mut host, "FUNCTION RemoveInput Input=21").await,
         OK
     );
-    sim.advance(ms(100)).await;
+    sim.advance(REMOVE_INPUT_DELAY).await;
     assert_eq!(line(&mut host).await, "ACTS OK InputPlaying 21 0\r\n");
-    assert!(line(&mut host).await.starts_with("TALLY OK "));
+    sim.advance(REMOVE_INPUT_TALLY_DELAY).await;
+    assert_eq!(
+        line(&mut host).await,
+        format!("TALLY OK {:0<20}\r\n", "1002")
+    );
     assert!(sim.uncharacterised().await.is_empty());
 
+    // Asked for as the TALLY push of the first removal goes, this one keeps
+    // `REMOVE_INPUT_SPACING` from it.
     assert_eq!(request(&mut host, "FUNCTION RemoveInput Input=2").await, OK);
-    sim.advance(ms(100)).await;
+    let apart = REMOVE_INPUT_SPACING - REMOVE_INPUT_TALLY_DELAY;
+    sim.advance(apart - ms(1)).await;
+    assert_eq!(preview(&sim).await, Some(4));
+    sim.advance(ms(1)).await;
     assert_eq!(preview(&sim).await, Some(3));
     assert_eq!(
         sim.uncharacterised().await,
         ["notifications of an input removal that renumbers a bus or an overlay"]
     );
+}
+
+/// `output2-renumbered` and `output2-removed` in `added-inputs-20261208`: the
+/// documents read just after the reply to `RemoveInput` still list the input
+/// and the next ones do not. `ACTS OK InputPlaying <n> 0` comes when the
+/// input goes, and the TALLY push later.
+#[tokio::test]
+async fn a_removed_input_goes_after_the_removal_delay_and_its_tally_push_follows() {
+    let moment = ms(1);
+    let tally = |inputs: usize| format!("TALLY OK {:0<inputs$}\r\n", "1002");
+    let (sim, mut stream) = subscribed(BASELINE_XML).await;
+    let remove = "FUNCTION RemoveInput Input=21";
+    assert_eq!(request(&mut stream, remove).await, OK);
+    sim.advance(REMOVE_INPUT_DELAY - moment).await;
+    assert!(pushes(&mut stream).await.is_empty());
+    assert_eq!(sim.xml().await, BASELINE_XML, "still listed");
+    sim.advance(moment).await;
+    assert_eq!(pushes(&mut stream).await, ["ACTS OK InputPlaying 21 0\r\n"]);
+    assert_eq!(xml::inputs(&sim.xml().await).len(), 20);
+    sim.advance(REMOVE_INPUT_TALLY_DELAY - moment).await;
+    assert!(pushes(&mut stream).await.is_empty(), "no TALLY push yet");
+    sim.advance(moment).await;
+    assert_eq!(pushes(&mut stream).await, [tally(20)]);
+    let effects = sim.applied_effects().await;
+    let [effect] = &effects[..] else {
+        panic!("one effect: {effects:?}");
+    };
+    assert_eq!(effect.kind, EffectKind::Remove { input: 21 });
+    assert_eq!(effect.elapsed, REMOVE_INPUT_DELAY);
+    assert!(
+        matches!(&effect.origin, EffectOrigin::Tcp { command, .. } if command == remove),
+        "{effect:?}"
+    );
+
+    // An operator's removal is immediate, and its TALLY push follows as
+    // late.
+    sim.operate(OperatorAction::Remove(20)).await;
+    assert_eq!(pushes(&mut stream).await, ["ACTS OK InputPlaying 20 0\r\n"]);
+    assert_eq!(xml::inputs(&sim.xml().await).len(), 19);
+    sim.advance(REMOVE_INPUT_TALLY_DELAY - moment).await;
+    assert!(pushes(&mut stream).await.is_empty(), "no TALLY push yet");
+    sim.advance(moment).await;
+    assert_eq!(pushes(&mut stream).await, [tally(19)]);
+    assert!(sim.uncharacterised().await.is_empty());
+}
+
+/// The restore steps of `output2-removed` in `added-inputs-20261208` sent two
+/// `RemoveInput` together: the first input went, then its TALLY push came,
+/// then the second input went, then its TALLY push.
+#[tokio::test]
+async fn removals_sent_together_take_effect_one_after_the_other() {
+    let moment = ms(1);
+    let tally = |inputs: usize| format!("TALLY OK {:0<inputs$}\r\n", "1002");
+    let event = |input: u32| format!("ACTS OK InputPlaying {input} 0\r\n");
+    let last_key = xml::input_attr(BASELINE_XML, 21, "key").expect("the key of input 21");
+    let second = REMOVE_INPUT_DELAY + REMOVE_INPUT_SPACING;
+    // In the order of the capture, the later input first; and the earlier
+    // one first, whose removal gives the other its number.
+    let orders = [("21", "20", [21, 20]), ("20", last_key.as_str(), [20, 20])];
+    for (first_input, second_input, numbers) in orders {
+        let (sim, mut stream) = subscribed(BASELINE_XML).await;
+        for input in [first_input, second_input] {
+            let remove = format!("FUNCTION RemoveInput Input={input}");
+            assert_eq!(request(&mut stream, &remove).await, OK, "{remove}");
+        }
+        let timeline = [
+            (REMOVE_INPUT_DELAY, event(numbers[0]), 20),
+            (REMOVE_INPUT_DELAY + REMOVE_INPUT_TALLY_DELAY, tally(20), 20),
+            (second, event(numbers[1]), 19),
+            (second + REMOVE_INPUT_TALLY_DELAY, tally(19), 19),
+        ];
+        let mut now = Duration::ZERO;
+        for (at, push, listed) in timeline {
+            sim.advance(at - now - moment).await;
+            assert!(pushes(&mut stream).await.is_empty(), "before {at:?}");
+            sim.advance(moment).await;
+            now = at;
+            assert_eq!(pushes(&mut stream).await, [push], "at {at:?}");
+            assert_eq!(xml::inputs(&sim.xml().await).len(), listed, "at {at:?}");
+        }
+        // The inputs left are the first 19 of the baseline.
+        assert_eq!(title(&sim, 19).await, "PTZ - NDI Camera3 (Chan 1)");
+        let effects: Vec<_> = sim
+            .applied_effects()
+            .await
+            .into_iter()
+            .map(|effect| (effect.elapsed, effect.kind))
+            .collect();
+        assert_eq!(
+            effects,
+            [
+                (REMOVE_INPUT_DELAY, EffectKind::Remove { input: numbers[0] }),
+                (second, EffectKind::Remove { input: numbers[1] }),
+            ]
+        );
+        assert!(sim.uncharacterised().await.is_empty());
+    }
 }
 
 #[tokio::test]
@@ -2842,7 +3131,10 @@ fn plain_inputs() -> String {
 #[tokio::test]
 async fn a_rename_of_a_virtual_input_or_its_source_is_uncharacterised() {
     // Input 8 is the virtual input of input 2 in the baseline: its short
-    // title names input 2, and the tally rule follows that title.
+    // title names input 2, and the tally rule follows that title. A document
+    // does not say what its Virtual inputs were made from, and the only
+    // names a capture shows are those of a Colour input and of the Virtual
+    // input made from it (`virtual-title` in `added-inputs-20261208`).
     let sim = manual(BASELINE_XML).await;
     let mut stream = connect(&sim).await;
     acknowledged(&sim, &mut stream, &["FUNCTION PreviewInput Input=8"]).await;
@@ -2857,6 +3149,7 @@ async fn a_rename_of_a_virtual_input_or_its_source_is_uncharacterised() {
             "FUNCTION SetInputName Input=2&Value=Cam+Two",
             "FUNCTION SetInputName Input=8&Value=Wide",
             "FUNCTION SetInputName Input=3&Value=Cam+Three",
+            "FUNCTION SetInputName Input=8&Value=",
         ],
     )
     .await;
@@ -2868,22 +3161,189 @@ async fn a_rename_of_a_virtual_input_or_its_source_is_uncharacterised() {
     assert_eq!(
         records,
         [
-            "SetInputName of a Virtual input",
+            "SetInputName of a Virtual input CreateVirtualInput did not make",
             "SetInputName of an input a Virtual input names",
         ]
     );
 }
 
+/// The title and the short title of input `number`.
+async fn titles(sim: &SimServer, number: u32) -> (String, String) {
+    let xml = sim.xml().await;
+    let attribute = |key| xml::input_attr(&xml, number, key).unwrap_or_default();
+    (attribute("title"), attribute("shortTitle"))
+}
+
+/// A title and a short title, as `titles` returns them.
+fn pair(title: &str, short_title: &str) -> (String, String) {
+    (title.to_owned(), short_title.to_owned())
+}
+
+/// Send `SetInputName` for input `input` with `Value=<value>`, which must be
+/// acknowledged. The name changes at the reply.
+async fn rename(stream: &mut BufReader<TcpStream>, input: u32, value: &str) {
+    let command = format!("FUNCTION SetInputName Input={input}&Value={value}");
+    assert_eq!(request(stream, &command).await, OK, "{command}");
+}
+
 #[tokio::test]
-async fn a_rename_to_an_empty_title_is_uncharacterised() {
+async fn a_rename_to_an_empty_title_of_an_input_of_another_type_is_uncharacterised() {
+    // An empty `Value` takes an input's own name away, and vMix then names
+    // it as it names an input of its type: `Colour` for a Colour input
+    // (`title-reset` in `added-inputs-20261208`). No capture shows the name
+    // it gives an NDI input.
     let sim = manual(&plain_inputs()).await;
     let mut stream = connect(&sim).await;
     acknowledged(&sim, &mut stream, &["FUNCTION SetInputName Input=2&Value="]).await;
     assert_eq!(sim.xml().await, plain_inputs());
     assert_eq!(
         sim.uncharacterised().await,
-        ["SetInputName with an empty Value"]
+        [
+            "SetInputName with an empty Value of an input that is neither a Colour input nor a \
+             Virtual input"
+        ]
     );
+    // Any other name is given to it, as its title and its short title.
+    rename(&mut stream, 2, "Wide").await;
+    assert_eq!(titles(&sim, 2).await, pair("Wide", "Wide"));
+    assert_eq!(sim.uncharacterised().await.len(), 1);
+}
+
+/// `title-shared`, `title-blank` and `title-reset` in `added-inputs-20261208`:
+/// a Colour input takes any name, also one another input has and a single
+/// space; `Colour`, the name vMix gives it, is none of its own; and an empty
+/// `Value` gives it that name back. No rename pushed anything.
+#[tokio::test]
+async fn a_colour_input_takes_a_name_and_an_empty_value_takes_it_away() {
+    let built = Document::new()
+        .input("Colour", "Colour")
+        .input("Colour", "Colour")
+        .to_xml();
+    let (sim, mut stream) = subscribed(&built).await;
+    let shared = pair("Capture Shared", "Capture Shared");
+    let colour = pair("Colour", "Colour");
+    // `title-shared`: the name is in the document at the reply, and a second
+    // input may take it.
+    let command = "FUNCTION SetInputName Input=1&Value=Capture+Shared";
+    assert_eq!(request(&mut stream, command).await, OK);
+    assert_eq!(titles(&sim, 1).await, shared);
+    rename(&mut stream, 2, "Capture+Shared").await;
+    assert_eq!(titles(&sim, 2).await, shared);
+    // `title-reset`: `Colour` changes nothing, and an empty `Value` takes
+    // the input's own name away.
+    rename(&mut stream, 1, "Colour").await;
+    assert_eq!(titles(&sim, 1).await, shared);
+    rename(&mut stream, 1, "").await;
+    assert_eq!(titles(&sim, 1).await, colour);
+    // `title-blank`: a single space is a name.
+    rename(&mut stream, 2, "%20").await;
+    assert_eq!(titles(&sim, 2).await, pair(" ", " "));
+    rename(&mut stream, 2, "").await;
+    assert_eq!(titles(&sim, 2).await, colour);
+
+    // Each change records the title the input has after it, a moment after
+    // its request.
+    let renames: Vec<_> = sim
+        .applied_effects()
+        .await
+        .into_iter()
+        .map(|effect| match effect.kind {
+            EffectKind::Rename { input, title } => (input, title),
+            other => panic!("not a rename: {other:?}"),
+        })
+        .collect();
+    let expected = [
+        (1, "Capture Shared"),
+        (2, "Capture Shared"),
+        (1, "Colour"),
+        (2, " "),
+        (2, "Colour"),
+    ]
+    .map(|(input, title)| (input, title.to_owned()));
+    assert_eq!(renames, expected);
+    assert!(pushes(&mut stream).await.is_empty());
+    assert!(sim.uncharacterised().await.is_empty());
+}
+
+/// `virtual-created` and `virtual-title` in `added-inputs-20261208`: a Virtual
+/// input made from a Colour input is named after it and follows its name
+/// until it has one of its own, which is its short title, with its title
+/// that name behind `Virtual - `. `virtual-preview` and `virtual-program`: on
+/// a bus it has a tally digit of its own, and its source's stays 0.
+#[tokio::test]
+async fn a_virtual_input_made_from_a_colour_input_is_named_as_the_capture_shows() {
+    // Two cameras on the buses, the Colour input 3, and the Virtual input
+    // made from it, input 4.
+    let built = Document::new()
+        .input("NDI", "Camera")
+        .input("NDI", "Wide")
+        .input("Colour", "Colour")
+        .to_xml();
+    let (sim, mut stream) = subscribed(&built).await;
+    rename(&mut stream, 3, "Capture+Source").await;
+    let create = "FUNCTION CreateVirtualInput Input=3";
+    assert_eq!(request(&mut stream, create).await, OK);
+    assert_eq!(pushes(&mut stream).await, ["TALLY OK 1200\r\n"]);
+    let after_its_source = pair("Virtual - Capture Source", "Capture Source");
+    assert_eq!(titles(&sim, 4).await, after_its_source);
+    // Its source's name is taken away, and it follows.
+    rename(&mut stream, 3, "").await;
+    assert_eq!(titles(&sim, 4).await, pair("Virtual - Colour", "Colour"));
+    // A name of its own, which it keeps when its source is renamed.
+    let shared = pair("Virtual - Capture Shared", "Capture Shared");
+    rename(&mut stream, 4, "Capture+Shared").await;
+    assert_eq!(titles(&sim, 4).await, shared);
+    rename(&mut stream, 3, "Capture+Source").await;
+    assert_eq!(
+        titles(&sim, 3).await,
+        pair("Capture Source", "Capture Source")
+    );
+    assert_eq!(titles(&sim, 4).await, shared);
+    // Its source's title, the name vMix gives it, is none of its own, and
+    // the request changes nothing.
+    rename(&mut stream, 4, "Capture+Source").await;
+    assert_eq!(titles(&sim, 4).await, shared);
+    // The title it would have without a name is a name like any other.
+    rename(&mut stream, 4, "Virtual+-+Capture+Source").await;
+    assert_eq!(
+        titles(&sim, 4).await,
+        pair(
+            "Virtual - Virtual - Capture Source",
+            "Virtual - Capture Source"
+        )
+    );
+    // Without a name it follows its source again.
+    rename(&mut stream, 4, "").await;
+    assert_eq!(titles(&sim, 4).await, after_its_source);
+    rename(&mut stream, 3, "Capture+Shared").await;
+    assert_eq!(titles(&sim, 4).await, shared);
+    // No rename pushed anything.
+    assert!(pushes(&mut stream).await.is_empty());
+
+    // On Preview and then on Program, the Virtual input has its digit and
+    // the Colour input, input 3, none.
+    for (request_line, lines) in [
+        (
+            "FUNCTION PreviewInput Input=4",
+            [
+                "ACTS OK InputPreview 2 0\r\n",
+                "ACTS OK InputPreview 4 1\r\n",
+                "TALLY OK 1002\r\n",
+            ],
+        ),
+        (
+            "FUNCTION ActiveInput Input=4",
+            [
+                "ACTS OK Input 1 0\r\n",
+                "ACTS OK Input 4 1\r\n",
+                "TALLY OK 0001\r\n",
+            ],
+        ),
+    ] {
+        assert_eq!(request(&mut stream, request_line).await, OK);
+        assert_eq!(pushes(&mut stream).await, lines, "{request_line}");
+    }
+    assert!(sim.uncharacterised().await.is_empty());
 }
 
 #[tokio::test]
@@ -2892,16 +3352,16 @@ async fn an_empty_input_selects_no_input_even_when_a_title_is_empty() {
     let xml = three_inputs(&format!("{}{}{}", ndi(1, "A"), ndi(2, "B"), ndi(3, "")));
     let sim = manual(&xml).await;
     let mut stream = connect(&sim).await;
-    assert_eq!(xml::resolve(&xml, ""), None);
-    assert_eq!(xml::resolve(&xml, "B"), Some(2));
+    assert_eq!(xml::named(&xml, ""), None);
+    assert_eq!(xml::named(&xml, "B"), Some(xml::Named::Input(2)));
+    // `preview-input-empty` in `bus-inputs-20261208`, as
+    // `output2-input-empty` in `output-parameters-20261208`: an empty `Input`
+    // names no input, which `PreviewInput` ignores, as it does `Input=99` in
+    // `missing-preview-input`.
     acknowledged(&sim, &mut stream, &["FUNCTION PreviewInput Input="]).await;
     assert_eq!(sim.xml().await, xml);
     assert!(sim.applied_effects().await.is_empty());
-    // No capture sends an empty `Input`, so the request is listed.
-    assert_eq!(
-        sim.uncharacterised().await,
-        ["PreviewInput with an Input that is empty, 0 or not a plain number"]
-    );
+    assert_eq!(sim.uncharacterised().await, Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -3184,6 +3644,144 @@ async fn previewing_another_input_still_pushes_the_pair() {
             "ACTS OK InputPreview 1 1\r\n",
             "TALLY OK 10\r\n"
         ]
+    );
+}
+
+/// `active-input-number` in `bus-inputs-20261208`: `ActiveInput` cuts to its
+/// input at the reply, with the `Input` events and the TALLY push of a cut,
+/// and leaves Preview where it is.
+#[tokio::test]
+async fn active_input_cuts_at_the_reply_and_leaves_preview() {
+    let (sim, mut stream) = subscribed(&buses(1, 2)).await;
+    assert_eq!(
+        request(&mut stream, "FUNCTION ActiveInput Input=3").await,
+        OK
+    );
+    // The clock has not moved.
+    assert_eq!(
+        pushes(&mut stream).await,
+        [
+            "ACTS OK Input 1 0\r\n",
+            "ACTS OK Input 3 1\r\n",
+            "TALLY OK 021\r\n"
+        ]
+    );
+    assert_eq!(
+        (program(&sim).await, preview(&sim).await),
+        (Some(3), Some(2))
+    );
+    // `active-input-minus-one`: the input on Program stays there, with one
+    // TALLY push and no event.
+    assert_eq!(
+        request(&mut stream, "FUNCTION ActiveInput Input=-1").await,
+        OK
+    );
+    assert_eq!(pushes(&mut stream).await, ["TALLY OK 021\r\n"]);
+    // `active-input-empty` and `active-input-unlisted`: nothing.
+    for input in ["", "9"] {
+        let request_line = format!("FUNCTION ActiveInput Input={input}");
+        assert_eq!(request(&mut stream, &request_line).await, OK);
+        assert!(pushes(&mut stream).await.is_empty(), "{request_line}");
+    }
+    // `active-input-missing`: the input on Preview.
+    assert_eq!(request(&mut stream, "FUNCTION ActiveInput").await, OK);
+    assert_eq!(
+        pushes(&mut stream).await,
+        [
+            "ACTS OK Input 3 0\r\n",
+            "ACTS OK Input 2 1\r\n",
+            "TALLY OK 010\r\n"
+        ]
+    );
+    let effects: Vec<_> = sim
+        .applied_effects()
+        .await
+        .into_iter()
+        .map(|effect| (effect.elapsed, effect.kind))
+        .collect();
+    assert_eq!(
+        effects,
+        [
+            (Duration::ZERO, EffectKind::Cut { input: 3 }),
+            (Duration::ZERO, EffectKind::Cut { input: 2 }),
+        ]
+    );
+    assert!(sim.uncharacterised().await.is_empty());
+}
+
+/// The baseline document as `bus-inputs-20261208` found its project:
+/// Program on input 3, Preview on input 2, and a second mix, numbered 2,
+/// with input 1 on its Preview and input 2 on its Program.
+fn with_a_second_mix() -> String {
+    let main = "<preview>4</preview><active>1</active>";
+    let mix = "<mix number=\"2\"><preview>1</preview><active>2</active></mix><audio>";
+    assert!(BASELINE_XML.contains(main) && BASELINE_XML.contains("<audio>"));
+    BASELINE_XML
+        .replacen(main, "<preview>2</preview><active>3</active>", 1)
+        .replacen("<audio>", mix, 1)
+}
+
+/// `preview-input-mix` and `active-input-mix` in `bus-inputs-20261208`: with
+/// `Mix=1`, the mix the document numbers 2, each sent the events of its bus
+/// under that number and a TALLY push of the main mix's digits, unchanged.
+#[tokio::test]
+async fn a_take_on_another_mix_pushes_the_events_of_that_mix() {
+    let fixture = with_a_second_mix();
+    let (sim, mut stream) = subscribed(&fixture).await;
+    let tally = format!("TALLY OK {:0<21}\r\n", "021");
+    for (request_line, off, on) in [
+        (
+            "PreviewInput Input=4&Mix=1",
+            "InputPreviewMix2 1 0",
+            "InputPreviewMix2 4 1",
+        ),
+        (
+            "ActiveInput Input=4&Mix=1",
+            "InputMix2 2 0",
+            "InputMix2 4 1",
+        ),
+    ] {
+        let reply = request(&mut stream, &format!("FUNCTION {request_line}")).await;
+        assert_eq!(reply, OK, "{request_line}");
+        let lines = [
+            format!("ACTS OK {off}\r\n"),
+            format!("ACTS OK {on}\r\n"),
+            tally.clone(),
+        ];
+        assert_eq!(pushes(&mut stream).await, lines, "{request_line}");
+    }
+    // Only the buses of that mix moved.
+    let before = "<mix number=\"2\"><preview>1</preview><active>2</active></mix>";
+    let after = "<mix number=\"2\"><preview>4</preview><active>4</active></mix>";
+    let served = sim.xml().await;
+    assert_eq!(served, fixture.replace(before, after));
+    let kinds: Vec<_> = sim
+        .applied_effects()
+        .await
+        .into_iter()
+        .map(|effect| effect.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            EffectKind::MixPreview { mix: 2, input: 4 },
+            EffectKind::MixProgram { mix: 2, input: 4 },
+        ]
+    );
+
+    // `preview-input-mix-number`: `Mix=2` is no mix of this document, and
+    // `PreviewInput` for it is acknowledged and ignored. No capture sends
+    // `ActiveInput` for such a mix.
+    for name in ["PreviewInput", "ActiveInput"] {
+        let request_line = format!("FUNCTION {name} Input=5&Mix=2");
+        assert_eq!(request(&mut stream, &request_line).await, OK);
+        assert!(pushes(&mut stream).await.is_empty(), "{request_line}");
+    }
+    assert_eq!(sim.xml().await, served);
+    assert_eq!(sim.applied_effects().await.len(), 2);
+    assert_eq!(
+        sim.uncharacterised().await,
+        ["ActiveInput for a mix the document does not list"]
     );
 }
 

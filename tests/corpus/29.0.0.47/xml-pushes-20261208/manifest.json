@@ -1,0 +1,3529 @@
+{
+  "schemaVersion": 1,
+  "mode": "driveXmlPushes",
+  "host": "vmix.example",
+  "port": 8099,
+  "subscriptions": [
+    "TALLY",
+    "ACTS"
+  ],
+  "input": 2,
+  "scenarios": [
+    {
+      "name": "preview-input",
+      "trials": [
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 9,
+          "transcriptEnd": 14
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            }
+          ],
+          "transcriptStart": 14,
+          "transcriptEnd": 19
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 19,
+          "transcriptEnd": 24
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 24,
+          "transcriptEnd": 29
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 29,
+          "transcriptEnd": 34
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 34,
+          "transcriptEnd": 39
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 39,
+          "transcriptEnd": 44
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 44,
+          "transcriptEnd": 49
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 49,
+          "transcriptEnd": 54
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 54,
+          "transcriptEnd": 59
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 59,
+          "transcriptEnd": 64
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 64,
+          "transcriptEnd": 69
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 69,
+          "transcriptEnd": 74
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 74,
+          "transcriptEnd": 79
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 79,
+          "transcriptEnd": 84
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 84,
+          "transcriptEnd": 89
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 89,
+          "transcriptEnd": 94
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 94,
+          "transcriptEnd": 99
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 99,
+          "transcriptEnd": 104
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 104,
+          "transcriptEnd": 109
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 109,
+          "transcriptEnd": 114
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 114,
+          "transcriptEnd": 119
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 119,
+          "transcriptEnd": 124
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 124,
+          "transcriptEnd": 129
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 129,
+          "transcriptEnd": 134
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 134,
+          "transcriptEnd": 139
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 139,
+          "transcriptEnd": 144
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 144,
+          "transcriptEnd": 149
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 149,
+          "transcriptEnd": 154
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 154,
+          "transcriptEnd": 159
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 159,
+          "transcriptEnd": 164
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 164,
+          "transcriptEnd": 169
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 169,
+          "transcriptEnd": 174
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 174,
+          "transcriptEnd": 179
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 179,
+          "transcriptEnd": 184
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 184,
+          "transcriptEnd": 189
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 189,
+          "transcriptEnd": 194
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 194,
+          "transcriptEnd": 199
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 199,
+          "transcriptEnd": 204
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 204,
+          "transcriptEnd": 209
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 209,
+          "transcriptEnd": 214
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 214,
+          "transcriptEnd": 219
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 219,
+          "transcriptEnd": 224
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 224,
+          "transcriptEnd": 229
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 229,
+          "transcriptEnd": 234
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 234,
+          "transcriptEnd": 239
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 239,
+          "transcriptEnd": 244
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 244,
+          "transcriptEnd": 249
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 249,
+          "transcriptEnd": 254
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 254,
+          "transcriptEnd": 259
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 259,
+          "transcriptEnd": 264
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 264,
+          "transcriptEnd": 269
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 269,
+          "transcriptEnd": 274
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 274,
+          "transcriptEnd": 279
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 279,
+          "transcriptEnd": 284
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 284,
+          "transcriptEnd": 289
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 289,
+          "transcriptEnd": 294
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            }
+          ],
+          "transcriptStart": 294,
+          "transcriptEnd": 299
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 299,
+          "transcriptEnd": 304
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 304,
+          "transcriptEnd": 309
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 309,
+          "transcriptEnd": 314
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 314,
+          "transcriptEnd": 319
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 319,
+          "transcriptEnd": 324
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 324,
+          "transcriptEnd": 329
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 329,
+          "transcriptEnd": 334
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 334,
+          "transcriptEnd": 339
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            }
+          ],
+          "transcriptStart": 339,
+          "transcriptEnd": 344
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 344,
+          "transcriptEnd": 349
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 349,
+          "transcriptEnd": 354
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 354,
+          "transcriptEnd": 359
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 359,
+          "transcriptEnd": 364
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 364,
+          "transcriptEnd": 369
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 369,
+          "transcriptEnd": 374
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 374,
+          "transcriptEnd": 379
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 379,
+          "transcriptEnd": 384
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 384,
+          "transcriptEnd": 389
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 389,
+          "transcriptEnd": 394
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 394,
+          "transcriptEnd": 399
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 399,
+          "transcriptEnd": 404
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 404,
+          "transcriptEnd": 409
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 409,
+          "transcriptEnd": 414
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 414,
+          "transcriptEnd": 419
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 419,
+          "transcriptEnd": 424
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 424,
+          "transcriptEnd": 429
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 429,
+          "transcriptEnd": 434
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 434,
+          "transcriptEnd": 439
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 439,
+          "transcriptEnd": 444
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 444,
+          "transcriptEnd": 449
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 449,
+          "transcriptEnd": 454
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 454,
+          "transcriptEnd": 459
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 459,
+          "transcriptEnd": 464
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 464,
+          "transcriptEnd": 469
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 469,
+          "transcriptEnd": 474
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 474,
+          "transcriptEnd": 479
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 479,
+          "transcriptEnd": 484
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 484,
+          "transcriptEnd": 489
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 489,
+          "transcriptEnd": 494
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 494,
+          "transcriptEnd": 499
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 499,
+          "transcriptEnd": 504
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 504,
+          "transcriptEnd": 509
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 509,
+          "transcriptEnd": 514
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            }
+          ],
+          "transcriptStart": 514,
+          "transcriptEnd": 519
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 519,
+          "transcriptEnd": 524
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 524,
+          "transcriptEnd": 529
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 529,
+          "transcriptEnd": 534
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 534,
+          "transcriptEnd": 539
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 539,
+          "transcriptEnd": 544
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 544,
+          "transcriptEnd": 549
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 549,
+          "transcriptEnd": 554
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 554,
+          "transcriptEnd": 559
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 559,
+          "transcriptEnd": 564
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 564,
+          "transcriptEnd": 569
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 569,
+          "transcriptEnd": 574
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 574,
+          "transcriptEnd": 579
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 579,
+          "transcriptEnd": 584
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 584,
+          "transcriptEnd": 589
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 589,
+          "transcriptEnd": 594
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 594,
+          "transcriptEnd": 599
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 599,
+          "transcriptEnd": 604
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 604,
+          "transcriptEnd": 609
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 609,
+          "transcriptEnd": 614
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 614,
+          "transcriptEnd": 619
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 619,
+          "transcriptEnd": 624
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 624,
+          "transcriptEnd": 629
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 629,
+          "transcriptEnd": 634
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 634,
+          "transcriptEnd": 639
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 639,
+          "transcriptEnd": 644
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 644,
+          "transcriptEnd": 649
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 649,
+          "transcriptEnd": 654
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 654,
+          "transcriptEnd": 659
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 659,
+          "transcriptEnd": 664
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 664,
+          "transcriptEnd": 669
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            }
+          ],
+          "transcriptStart": 669,
+          "transcriptEnd": 674
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 674,
+          "transcriptEnd": 679
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 679,
+          "transcriptEnd": 684
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 684,
+          "transcriptEnd": 689
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 689,
+          "transcriptEnd": 694
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 694,
+          "transcriptEnd": 699
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 699,
+          "transcriptEnd": 704
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 704,
+          "transcriptEnd": 709
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 709,
+          "transcriptEnd": 714
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 714,
+          "transcriptEnd": 719
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 719,
+          "transcriptEnd": 724
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 724,
+          "transcriptEnd": 729
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 729,
+          "transcriptEnd": 734
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 734,
+          "transcriptEnd": 739
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            }
+          ],
+          "transcriptStart": 739,
+          "transcriptEnd": 744
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 744,
+          "transcriptEnd": 749
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 749,
+          "transcriptEnd": 754
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 754,
+          "transcriptEnd": 759
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 759,
+          "transcriptEnd": 764
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 764,
+          "transcriptEnd": 769
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 769,
+          "transcriptEnd": 774
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 774,
+          "transcriptEnd": 779
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 779,
+          "transcriptEnd": 784
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 784,
+          "transcriptEnd": 789
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 789,
+          "transcriptEnd": 794
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 794,
+          "transcriptEnd": 799
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 799,
+          "transcriptEnd": 804
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 804,
+          "transcriptEnd": 809
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 809,
+          "transcriptEnd": 814
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 814,
+          "transcriptEnd": 819
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 819,
+          "transcriptEnd": 824
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 824,
+          "transcriptEnd": 829
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 829,
+          "transcriptEnd": 834
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 834,
+          "transcriptEnd": 839
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 839,
+          "transcriptEnd": 844
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 844,
+          "transcriptEnd": 849
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 849,
+          "transcriptEnd": 854
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 854,
+          "transcriptEnd": 859
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 859,
+          "transcriptEnd": 864
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 864,
+          "transcriptEnd": 869
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 869,
+          "transcriptEnd": 874
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 874,
+          "transcriptEnd": 879
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 879,
+          "transcriptEnd": 884
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 884,
+          "transcriptEnd": 889
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 889,
+          "transcriptEnd": 894
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 894,
+          "transcriptEnd": 899
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 899,
+          "transcriptEnd": 904
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 904,
+          "transcriptEnd": 909
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 909,
+          "transcriptEnd": 914
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 914,
+          "transcriptEnd": 919
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 919,
+          "transcriptEnd": 924
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 924,
+          "transcriptEnd": 929
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 929,
+          "transcriptEnd": 934
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 934,
+          "transcriptEnd": 939
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 939,
+          "transcriptEnd": 944
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 944,
+          "transcriptEnd": 949
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 949,
+          "transcriptEnd": 954
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 954,
+          "transcriptEnd": 959
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 959,
+          "transcriptEnd": 964
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 964,
+          "transcriptEnd": 969
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 969,
+          "transcriptEnd": 974
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 974,
+          "transcriptEnd": 979
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 979,
+          "transcriptEnd": 984
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 984,
+          "transcriptEnd": 989
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 989,
+          "transcriptEnd": 994
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 994,
+          "transcriptEnd": 999
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 999,
+          "transcriptEnd": 1004
+        },
+        {
+          "command": "FUNCTION PreviewInput Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 1004,
+          "transcriptEnd": 1009
+        }
+      ],
+      "transcriptStart": 9,
+      "transcriptEnd": 1009
+    },
+    {
+      "name": "overlay",
+      "trials": [
+        {
+          "command": "FUNCTION OverlayInput1In Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "ACTS OK Overlay1 2 1",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 1009,
+          "transcriptEnd": 1021,
+          "settledRow": 1020
+        },
+        {
+          "command": "FUNCTION OverlayInputAllOff",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeReply"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "insideXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "ACTS OK Overlay1 2 0",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            }
+          ],
+          "transcriptStart": 1021,
+          "transcriptEnd": 1046,
+          "settledRow": 1045
+        },
+        {
+          "command": "FUNCTION OverlayInput1In Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "ACTS OK Overlay1 2 1",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 1046,
+          "transcriptEnd": 1058,
+          "settledRow": 1057
+        },
+        {
+          "command": "FUNCTION OverlayInputAllOff",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeReply"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "ACTS OK Overlay1 2 0",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            }
+          ],
+          "transcriptStart": 1058,
+          "transcriptEnd": 1083,
+          "settledRow": 1082
+        },
+        {
+          "command": "FUNCTION OverlayInput1In Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "ACTS OK Overlay1 2 1",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 1083,
+          "transcriptEnd": 1095,
+          "settledRow": 1094
+        },
+        {
+          "command": "FUNCTION OverlayInputAllOff",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "insideXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "ACTS OK Overlay1 2 0",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            }
+          ],
+          "transcriptStart": 1095,
+          "transcriptEnd": 1120,
+          "settledRow": 1119
+        },
+        {
+          "command": "FUNCTION OverlayInput1In Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeReply"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "ACTS OK Overlay1 2 1",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 1120,
+          "transcriptEnd": 1132,
+          "settledRow": 1131
+        },
+        {
+          "command": "FUNCTION OverlayInputAllOff",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "insideXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "ACTS OK Overlay1 2 0",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            }
+          ],
+          "transcriptStart": 1132,
+          "transcriptEnd": 1157,
+          "settledRow": 1156
+        },
+        {
+          "command": "FUNCTION OverlayInput1In Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "ACTS OK Overlay1 2 1",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 1157,
+          "transcriptEnd": 1169,
+          "settledRow": 1168
+        },
+        {
+          "command": "FUNCTION OverlayInputAllOff",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeReply"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "ACTS OK Overlay1 2 0",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            }
+          ],
+          "transcriptStart": 1169,
+          "transcriptEnd": 1194,
+          "settledRow": 1193
+        },
+        {
+          "command": "FUNCTION OverlayInput1In Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "ACTS OK Overlay1 2 1",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 1194,
+          "transcriptEnd": 1206,
+          "settledRow": 1205
+        },
+        {
+          "command": "FUNCTION OverlayInputAllOff",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "ACTS OK Overlay1 2 0",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            }
+          ],
+          "transcriptStart": 1206,
+          "transcriptEnd": 1231,
+          "settledRow": 1230
+        },
+        {
+          "command": "FUNCTION OverlayInput1In Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "ACTS OK Overlay1 2 1",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 1231,
+          "transcriptEnd": 1243,
+          "settledRow": 1242
+        },
+        {
+          "command": "FUNCTION OverlayInputAllOff",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "ACTS OK Overlay1 2 0",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            }
+          ],
+          "transcriptStart": 1243,
+          "transcriptEnd": 1268,
+          "settledRow": 1267
+        },
+        {
+          "command": "FUNCTION OverlayInput1In Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "ACTS OK Overlay1 2 1",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "afterXml"
+            }
+          ],
+          "transcriptStart": 1268,
+          "transcriptEnd": 1280,
+          "settledRow": 1279
+        },
+        {
+          "command": "FUNCTION OverlayInputAllOff",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeReply"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "insideXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "ACTS OK Overlay1 2 0",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            }
+          ],
+          "transcriptStart": 1280,
+          "transcriptEnd": 1305,
+          "settledRow": 1304
+        },
+        {
+          "command": "FUNCTION OverlayInput1In Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "ACTS OK Overlay1 2 1",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 1305,
+          "transcriptEnd": 1317,
+          "settledRow": 1316
+        },
+        {
+          "command": "FUNCTION OverlayInputAllOff",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "insideXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "ACTS OK Overlay1 2 0",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            }
+          ],
+          "transcriptStart": 1317,
+          "transcriptEnd": 1342,
+          "settledRow": 1341
+        },
+        {
+          "command": "FUNCTION OverlayInput1In Input=2",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "ACTS OK Overlay1 2 1",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0110000000000000000000",
+              "where": "beforeXml"
+            }
+          ],
+          "transcriptStart": 1342,
+          "transcriptEnd": 1354,
+          "settledRow": 1353
+        },
+        {
+          "command": "FUNCTION OverlayInputAllOff",
+          "reply": "FUNCTION OK Completed",
+          "pushed": [
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeReply"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "beforeXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "ACTS OK Overlay1 2 0",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            },
+            {
+              "line": "TALLY OK 0210000000000000000000",
+              "where": "afterXml"
+            }
+          ],
+          "transcriptStart": 1354,
+          "transcriptEnd": 1379,
+          "settledRow": 1378
+        }
+      ],
+      "transcriptStart": 1009,
+      "transcriptEnd": 1379
+    }
+  ],
+  "completed": true,
+  "restored": true
+}

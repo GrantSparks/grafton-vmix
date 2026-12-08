@@ -1174,6 +1174,31 @@ async fn xml_length_counts_utf8_bytes_and_survives_fragmented_writes() {
 }
 
 #[tokio::test]
+async fn pushes_between_the_xml_header_and_the_document_are_delivered() {
+    let (sim, client, mut events) = connected(builder()).await;
+    let document = sim.xml().await;
+    // vMix writes the header and the document apart, and what it pushes
+    // meanwhile lands between them: the header counts the document alone.
+    let reply = |between: &str| format!("XML {}\r\n{between}{document}", document.len());
+    reply_next_with(&sim, reply("TALLY OK 0210\r\nACTS OK Overlay1 2 0\r\n")).await;
+    assert_eq!(
+        client.xml().await.unwrap(),
+        document.strip_suffix("\r\n").unwrap()
+    );
+    assert_eq!(next_tally(&mut events).await, "0210");
+    assert_eq!(next_activator(&mut events).await, "Overlay1 2 0");
+    // The connection reads on from the end of the document.
+    assert_eq!(client.version().await.unwrap(), "29.0.0.47");
+    // A line there that is no push is not one to read on from.
+    reply_next_with(&sim, reply("VERSION OK 29.0.0.47\r\n")).await;
+    let error = failure(lost(client.xml().await));
+    assert!(
+        matches!(&*error, ConnectionError::UnexpectedLine(line) if line == "VERSION OK 29.0.0.47"),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_truncated_body_loses_the_connection() {
     let (sim, client, mut events) = connected(builder()).await;
     let mut faults = Faults::default();
@@ -1264,8 +1289,12 @@ async fn function_replies() {
 }
 
 /// A function with a `Mix` other than `0` addresses another mix:
-/// [`Function::bus_effect`] does not classify it, and the simulator, which
-/// no capture shows taking `Mix=1`, moves neither main bus and records it.
+/// [`Function::bus_effect`] does not classify it, and the simulator moves
+/// neither main bus. Its default document lists no other mix. `PreviewInput`
+/// for such a mix changes nothing, as captured (`missing-mix` in
+/// `edges-20261123`, `preview-input-mix-number` in `bus-inputs-20261208`);
+/// no capture sends any other of these functions for one, so the simulator
+/// records each.
 #[tokio::test]
 async fn a_switching_function_on_another_mix_moves_neither_main_bus() {
     let sim = SimServer::builder()
@@ -1309,17 +1338,206 @@ async fn a_switching_function_on_another_mix_moves_neither_main_bus() {
         assert_eq!(function.bus_effect(), None, "{sent}");
         assert_eq!(client.function(function).await.unwrap(), "Completed");
         let recorded = sim.uncharacterised().await;
-        assert!(
-            recorded
-                .iter()
-                .any(|record| record == &name || record.starts_with(&format!("{name} "))),
-            "{sent}: {recorded:?}"
-        );
+        let is_recorded = recorded
+            .iter()
+            .any(|record| record == &name || record.starts_with(&format!("{name} ")));
+        assert_eq!(is_recorded, name != "PreviewInput", "{sent}: {recorded:?}");
     }
     sim.advance(Duration::from_secs(10)).await;
     assert!(sim.applied_effects().await.is_empty());
     let state = client.state().await.unwrap();
     assert_eq!((state.program, state.preview), (Some(1), Some(4)));
+}
+
+/// `PreviewInput` and `ActiveInput` with `Mix=1` move the buses of the mix
+/// the document numbers 2, and neither main bus (`preview-input-mix` and
+/// `active-input-mix` in `bus-inputs-20261208`).
+#[tokio::test]
+async fn preview_and_active_input_move_the_buses_of_a_listed_mix() {
+    let document = grafton_vmix::sim::BASELINE_XML.replace(
+        "</vmix>",
+        r#"<mix number="2"><preview>1</preview><active>2</active></mix></vmix>"#,
+    );
+    let sim = SimServer::builder()
+        .xml(document)
+        .clock(ClockMode::Manual)
+        .start()
+        .await
+        .unwrap();
+    let client = builder().build();
+    client.connect(sim.local_addr()).await.unwrap();
+    let before = client.state().await.unwrap();
+    let mix = before.mix(2).expect("the mix");
+    assert_eq!((mix.preview, mix.program), (Some(1), Some(2)));
+    for function in [
+        Function::preview_input(4).param("Mix", 1),
+        Function::active_input(5).param("Mix", 1),
+    ] {
+        assert_eq!(client.function(function).await.unwrap(), "Completed");
+    }
+    let after = client.state().await.unwrap();
+    let mix = after.mix(2).expect("the mix");
+    assert_eq!((mix.preview, mix.program), (Some(4), Some(5)));
+    assert_eq!(
+        (after.program, after.preview),
+        (before.program, before.preview)
+    );
+    assert!(sim.uncharacterised().await.is_empty());
+}
+
+/// The simulator and [`State::find_input`] read an `Input` by the same
+/// rules, each in code of its own. For every token here, the row
+/// `SetOutput2 Value=Input` leaves in the simulator shows what `find_input`
+/// selects in the document the simulator serves: that input, the bus where
+/// the token names one, or the row as it was where it names none.
+#[tokio::test]
+async fn the_simulator_and_find_input_read_an_input_alike() {
+    use grafton_vmix::function::{OutputSlot, OutputSource};
+    use grafton_vmix::{InputRef, State};
+
+    // Inputs titled as a later input's number, as a later input's key, as
+    // each other, as the two numbers that name a bus, and as texts that
+    // are no number.
+    let fourth_key = "00000000-0000-4000-8000-000000000004";
+    let document = sim::Document::new()
+        .input("Colour", "3")
+        .input("Colour", fourth_key)
+        .input("Colour", "Shared")
+        .input("Colour", "Shared")
+        .input("Colour", "0")
+        .input("Colour", "-1")
+        .input("Colour", " ")
+        .input("Colour", "2147483648")
+        .input("Colour", "1.0")
+        .program(3)
+        .preview(4)
+        .to_xml();
+    let sim = SimServer::builder()
+        .xml(document)
+        .clock(ClockMode::Manual)
+        .start()
+        .await
+        .unwrap();
+    let client = builder().build();
+    client.connect(sim.local_addr()).await.unwrap();
+    let state = client.state().await.unwrap();
+    assert_eq!(state.input(4).unwrap().key, fourth_key);
+    // The same inputs with others on the two buses: a token whose input
+    // moves with a bus names that bus.
+    let mut moved = state.clone();
+    (moved.program, moved.preview) = (Some(2), Some(1));
+
+    let numbers = [
+        "",
+        "0",
+        "-0",
+        "+0",
+        "00",
+        "-1",
+        "-01",
+        " -1 ",
+        "1",
+        "+1",
+        "01",
+        " 1",
+        "1 ",
+        "\t1",
+        "\n1",
+        "\u{b}1",
+        "\u{c}1",
+        "\r1",
+        "1\t",
+        "1\n",
+        " +01 ",
+        "3",
+        "03",
+        "9",
+        "10",
+        "-3",
+        "2147483647",
+        "2147483648",
+        "-2147483648",
+        "-2147483649",
+        "99999999999999999999",
+        "+ 1",
+        "--1",
+        "1 1",
+        "\u{a0}1",
+        "1.0",
+        "1.5",
+        "1e0",
+        "0x1",
+        "&H1",
+        "(1)",
+        "\u{ff11}",
+        "1x",
+    ];
+    let texts = ["Shared", "shared", " Shared", "Shared ", " ", "  ", "Other"];
+    let keys = [
+        "00000000-0000-4000-8000-000000000004",
+        "00000000-0000-4000-8000-00000000000A",
+        "00000000000040008000000000000004",
+        "{00000000-0000-4000-8000-000000000004}",
+        "(00000000-0000-4000-8000-000000000004)",
+        "{0x00000000,0x0000,0x4000,{0x80,0x00,0x00,0x00,0x00,0x00,0x00,0x04}}",
+        " 00000000-0000-4000-8000-000000000004",
+        "00000000-0000-4000-8000-000000000004 ",
+        "\t00000000-0000-4000-8000-000000000004",
+        "\u{a0}{00000000-0000-4000-8000-000000000004}\u{3000}",
+        "0a1b2c3d-0000-4000-8000-00000000cafe",
+        "{00000000-0000-4000-8000-000000000004",
+        "{00000000000040008000000000000004}",
+        "00000000-0000-4000-8000-00000000000",
+        "00000000-0000-4000-8000-00000000000g",
+    ];
+    let output2 = |state: &State| {
+        let row = state
+            .outputs
+            .iter()
+            .find(|output| output.output_type == "output" && output.number == 2)
+            .expect("output 2");
+        (row.source.clone(), row.input)
+    };
+    let mut rows = std::collections::BTreeMap::new();
+    for token in numbers.into_iter().chain(texts).chain(keys) {
+        let named = InputRef::Title(token.to_owned());
+        let selected = |state: &State| state.find_input(&named).map(|input| input.number);
+        let expected = match (selected(&state), selected(&moved)) {
+            (here, there) if here == there => match here {
+                Some(input) => ("Input".to_owned(), Some(input)),
+                None => ("MultiView".to_owned(), None),
+            },
+            buses if buses == (state.preview, moved.preview) => ("Preview".to_owned(), None),
+            buses if buses == (state.program, moved.program) => ("Output".to_owned(), None),
+            other => panic!("{token:?} selects {other:?}"),
+        };
+        for source in [OutputSource::MultiView, OutputSource::Input(named.clone())] {
+            let function = Function::set_output(OutputSlot::Output2, source);
+            assert_eq!(client.function(function).await.unwrap(), "Completed");
+        }
+        let shown = output2(&client.state().await.unwrap());
+        assert_eq!(shown, expected, "{token:?}");
+        rows.insert(token, shown);
+    }
+    assert!(sim.uncharacterised().await.is_empty());
+    // What the two agree on is what the captures show: a number and a key
+    // are never a title, 0 and -1 are the buses, and a text is the first
+    // input titled so.
+    let input = |number| ("Input".to_owned(), Some(number));
+    for (token, row) in [
+        ("3", input(3)),
+        (fourth_key, input(4)),
+        ("Shared", input(3)),
+        (" ", input(7)),
+        ("2147483648", input(8)),
+        ("1.0", input(9)),
+        ("0", ("Preview".to_owned(), None)),
+        ("-1", ("Output".to_owned(), None)),
+        ("", ("MultiView".to_owned(), None)),
+        ("shared", ("MultiView".to_owned(), None)),
+    ] {
+        assert_eq!(rows[token], row, "{token:?}");
+    }
 }
 
 #[tokio::test]

@@ -25,8 +25,8 @@ use super::{
 /// As vMix keeps two inputs listed, a document with fewer than two inputs is
 /// written with Blank placeholders, numbered after the inputs added, so the
 /// default buses always name listed inputs. The simulator refuses a document
-/// whose Program, Preview, an overlay or an output names an input the
-/// document does not list, so [`program`](Document::program) and
+/// whose Program, Preview or an overlay names an input the document does not
+/// list, so [`program`](Document::program) and
 /// [`preview`](Document::preview) must name a listed input or a placeholder.
 ///
 /// ```
@@ -98,14 +98,24 @@ impl Document {
             String::from("<vmix><version>29.0.0.47</version><edition>Max</edition><inputs>");
         for (number, (input_type, title)) in (1_u32..).zip(&self.inputs) {
             let key = xml::generated_key(number.into());
-            document.push_str(&xml::input_element(&key, number, input_type, title));
+            document.push_str(&xml::input_element(
+                &key,
+                number,
+                input_type,
+                &xml::Titles::same(title),
+            ));
         }
         // vMix keeps two inputs listed: the placeholders are Blank inputs
         // titled as the captured baseline titles them.
         let listed = u32::try_from(self.inputs.len()).unwrap_or(u32::MAX);
         for number in listed.saturating_add(1)..=MINIMUM_INPUTS {
             let key = xml::generated_key(number.into());
-            document.push_str(&xml::input_element(&key, number, "Blank", "Blank"));
+            document.push_str(&xml::input_element(
+                &key,
+                number,
+                "Blank",
+                &xml::Titles::same("Blank"),
+            ));
         }
         document.push_str("</inputs>");
         document.push_str(xml::OUTPUTS);

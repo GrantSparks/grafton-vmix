@@ -216,12 +216,17 @@ fn first_duplicate<T: Eq + Hash>(mut keys: impl Iterator<Item = T>) -> Option<T>
 }
 
 /// An input key as [`super::State::find_input`] matches it: two keys that
-/// differ only in ASCII case are one key.
+/// spell one GUID are one key, in whichever form and case each is written,
+/// and so are two keys that are no GUID and differ only in ASCII case.
 struct InputKey<'a>(&'a str);
 
 impl PartialEq for InputKey<'_> {
     fn eq(&self, other: &Self) -> bool {
-        self.0.eq_ignore_ascii_case(other.0)
+        match (super::guid(self.0), super::guid(other.0)) {
+            (Some(one), Some(other)) => one == other,
+            (None, None) => self.0.eq_ignore_ascii_case(other.0),
+            _ => false,
+        }
     }
 }
 
@@ -229,8 +234,13 @@ impl Eq for InputKey<'_> {}
 
 impl Hash for InputKey<'_> {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        for byte in self.0.bytes() {
-            state.write_u8(byte.to_ascii_lowercase());
+        match super::guid(self.0) {
+            Some(guid) => state.write_u128(guid),
+            None => {
+                for byte in self.0.bytes() {
+                    state.write_u8(byte.to_ascii_lowercase());
+                }
+            }
         }
     }
 }

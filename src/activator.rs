@@ -5,16 +5,30 @@
 //! captured corpus shows both shapes:
 //!
 //! ```text
-//! ACTS OK Input 4 1          activator, input number, value
+//! ACTS OK Input 4 1              activator, input number, value
 //! ACTS OK InputPreview 3 0
+//! ACTS OK InputPreviewMix2 4 1
 //! ACTS OK Overlay1 5 0
-//! ACTS OK FadeToBlack 1      activator, value
+//! ACTS OK InputVolume 2 0.0625
+//! ACTS OK FadeToBlack 1          activator, value
 //! ACTS OK MasterVolume 1
 //! ```
 //!
-//! Every value in the corpus is `0` or `1`, the level activators
-//! `MasterVolume` and `MasterHeadphones` included. [`Activator::is_on`]
-//! reads a value as on or off, and [`Activator::level`] as a number.
+//! The value of an on/off activator is `0` or `1`, which
+//! [`Activator::is_on`] reads. The level activators `InputVolume`,
+//! `MasterVolume` and `MasterHeadphones` carry a number from 0 to 1, which
+//! [`Activator::level`] reads: one hundredth of the gain the state document
+//! reports as `volume` (see the [state model](crate::state#volumes)). In the
+//! `bus-inputs-20261208` capture `SetVolume` with `Value=50` pushed
+//! `InputVolume 2 0.0625`, and the document read next had `volume="6.25"`
+//! for input 2.
+//!
+//! `Input` and `InputPreview` report the Program and the Preview of the main
+//! mix. Another mix has activators of its own, named with the number the
+//! state document gives it. In the same capture, `PreviewInput` and
+//! `ActiveInput` with `Mix=1` moved the buses of `<mix number="2">`, and
+//! vMix pushed `InputPreviewMix2` and `InputMix2` lines for the inputs that
+//! left and joined them.
 
 use std::fmt;
 use std::str::FromStr;
@@ -64,8 +78,8 @@ impl Activator {
         })
     }
 
-    /// The activator name, such as `Input`, `InputPreview`, `Overlay1` or
-    /// `FadeToBlack`.
+    /// The activator name, such as `Input`, `InputPreview`, `InputMix2`,
+    /// `Overlay1` or `FadeToBlack`.
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
@@ -94,8 +108,11 @@ impl Activator {
         }
     }
 
-    /// The value as a number, for level activators such as `MasterVolume`;
-    /// `None` when it is not a finite number.
+    /// The value as a number, for the level activators `InputVolume`,
+    /// `MasterVolume` and `MasterHeadphones`; `None` when it is not a finite
+    /// number. Their value runs from 0 to 1 and is one hundredth of the
+    /// gain, so [`gain_to_level`](crate::state::gain_to_level) of 100 times
+    /// it is the fader position.
     #[must_use]
     pub fn level(&self) -> Option<f64> {
         self.value
