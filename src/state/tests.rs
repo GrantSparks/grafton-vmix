@@ -2388,3 +2388,105 @@ fn outputs_expose_routable_slots_and_typed_sources() {
     );
     assert_eq!(Output::default().id(), None);
 }
+
+/// A `<vmix>` document in which the element at `path` (segments joined by
+/// `/`) holds `element`.
+fn document_with(path: &str, element: &str) -> String {
+    let mut segments = path.rsplit('/');
+    let name = segments.next().unwrap();
+    let mut xml = element.replace("{}", name);
+    for parent in segments {
+        xml = format!("<{parent}>{xml}</{parent}>");
+    }
+    format!("<vmix>{xml}</vmix>")
+}
+
+#[test]
+fn strict_state_checks_every_declared_element() {
+    let text = [
+        xml::RawState::TEXT_PATHS,
+        xml::RawDynamic::TEXT_PATHS,
+        xml::RawMix::TEXT_PATHS,
+    ]
+    .concat();
+    let nested = [
+        xml::RawState::NESTED_PATHS,
+        xml::RawDynamic::NESTED_PATHS,
+        xml::RawMix::NESTED_PATHS,
+    ]
+    .concat();
+    // 12 elements read for their text and 6 that hold others at the root,
+    // the 8 slots of `<dynamic>` and the 2 buses of `<mix>`.
+    assert_eq!((text.len(), nested.len()), (22, 6));
+    for path in text.iter().chain(&nested) {
+        let duplicate = document_with(path, "<{}/><{}/>");
+        assert!(State::parse(&duplicate).is_ok(), "{path}");
+        assert_eq!(
+            State::parse_strict(&duplicate).unwrap_err(),
+            StateError::Structure(StructureError::DuplicateElement((*path).to_owned())),
+            "{path}"
+        );
+    }
+    for path in &text {
+        let child = document_with(path, "<{}><child/></{}>");
+        assert!(State::parse(&child).is_ok(), "{path}");
+        assert_eq!(
+            State::parse_strict(&child).unwrap_err(),
+            StateError::Structure(StructureError::ChildElement((*path).to_owned())),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn an_input_carries_audio_with_any_one_audio_attribute() {
+    let names: Vec<&str> = xml::RawInput::AUDIO_ATTRIBUTES
+        .iter()
+        .map(|name| name.strip_prefix('@').unwrap())
+        .collect();
+    assert_eq!(names.len(), 9);
+    for name in &names {
+        let state = State::parse(&format!(
+            r#"<vmix><inputs><input key="k" number="1" {name}="x"/></inputs></vmix>"#
+        ))
+        .unwrap();
+        assert!(state.inputs[0].audio.is_some(), "{name}");
+    }
+    let state =
+        State::parse(r#"<vmix><inputs><input key="k" number="1" title="t"/></inputs></vmix>"#)
+            .unwrap();
+    assert_eq!(state.inputs[0].audio, None);
+}
+
+#[test]
+fn the_input_audio_docs_list_the_audio_attributes() {
+    let source = include_str!("mod.rs");
+    let start = source.find("any of the audio attributes").unwrap();
+    let end = start + source[start..].find("even one").unwrap();
+    let listed: Vec<&str> = source[start..end].split('`').skip(1).step_by(2).collect();
+    let declared: Vec<&str> = xml::RawInput::AUDIO_ATTRIBUTES
+        .iter()
+        .map(|name| name.strip_prefix('@').unwrap())
+        .collect();
+    assert_eq!(listed, declared);
+}
+
+#[test]
+fn an_output_row_reads_back_as_its_slot() {
+    for slot in OutputSlot::ALL {
+        let id = OutputId::from(slot);
+        let output = Output {
+            kind: Some(id.kind),
+            number: id.number,
+            ..Output::default()
+        };
+        assert_eq!(output.slot(), Some(slot));
+    }
+    let output_1 = Output {
+        kind: Some(OutputKind::Output),
+        number: 1,
+        ..Output::default()
+    };
+    assert_eq!(output_1.slot(), None);
+    assert_eq!(Output::default().slot(), None);
+}
