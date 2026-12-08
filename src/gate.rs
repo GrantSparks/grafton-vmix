@@ -33,8 +33,8 @@
 //!    is read, [`SendGate::written`] runs; a write that fails or times out
 //!    skips it. `FUNCTION OK` is [`Delivery::Acknowledged`]. `FUNCTION ER`
 //!    and `ER` are [`Delivery::Rejected`] and the connection stays open.
-//!    Anything else is [`Delivery::Unknown`], and the connection is closed
-//!    because the reply stream can no longer be trusted.
+//!    Anything else is [`Delivery::OutcomeUnknown`], and the connection is
+//!    closed because the reply stream can no longer be trusted.
 //! 6. [`SendGate::settle`] runs exactly once with the final [`Disposition`],
 //!    before the caller sees the result. It runs even if the caller stopped
 //!    waiting, so a gate can account for every send it admitted.
@@ -128,7 +128,10 @@ pub enum Delivery<R> {
     Acknowledged(String),
     /// vMix replied `FUNCTION ER` or `ER`, with the text that followed.
     Rejected(String),
-    /// Written, or possibly written, with no reply that says what vMix did.
+    /// Written, or possibly written, with no reply that says what vMix did:
+    /// vMix may or may not have run the function, as with
+    /// [`Error::OutcomeUnknown`].
+    ///
     /// That always ends the connection, so the reason is why it ended:
     /// [`DisconnectReason::Requested`] when the client closed it by
     /// [`Client::disconnect`](crate::Client::disconnect) or being dropped,
@@ -136,7 +139,7 @@ pub enum Delivery<R> {
     /// [`Client::connect`](crate::Client::connect) replaced it,
     /// [`DisconnectReason::Closed`] when vMix closed it, and
     /// [`DisconnectReason::Failed`] with what went wrong otherwise.
-    Unknown(DisconnectReason),
+    OutcomeUnknown(DisconnectReason),
 }
 
 impl<R> Delivery<R> {
@@ -147,7 +150,7 @@ impl<R> Delivery<R> {
             Self::Unsent(_) => Disposition::Unsent,
             Self::Acknowledged(_) => Disposition::Acknowledged,
             Self::Rejected(_) => Disposition::Rejected,
-            Self::Unknown(_) => Disposition::Unknown,
+            Self::OutcomeUnknown(_) => Disposition::OutcomeUnknown,
         }
     }
 }
@@ -157,12 +160,14 @@ impl Delivery<Infallible> {
     ///
     /// # Errors
     ///
-    /// Returns an error for an unsent, rejected or unknown delivery.
+    /// [`Error::NotConnected`] or [`Error::ConnectionEnded`] for an unsent
+    /// delivery, [`Error::Rejected`] for a rejected one, and
+    /// [`Error::OutcomeUnknown`] when the outcome is unknown.
     pub fn into_result(self) -> Result<String, Error> {
         match self {
             Self::Acknowledged(text) => Ok(text),
             Self::Rejected(text) => Err(Error::Rejected(text)),
-            Self::Unknown(reason) => Err(Error::OutcomeUnknown(reason)),
+            Self::OutcomeUnknown(reason) => Err(Error::OutcomeUnknown(reason)),
             Self::Unsent(Unsent::NotConnected) => Err(Error::NotConnected),
             Self::Unsent(Unsent::ConnectionEnded) => Err(Error::ConnectionEnded),
             Self::Unsent(Unsent::Refused(never)) => match never {},
@@ -198,13 +203,16 @@ pub enum Disposition {
     Acknowledged,
     /// Rejected by vMix.
     Rejected,
-    /// Possibly executed; the outcome is unknown.
-    Unknown,
+    /// Written, or possibly written, with no reply that says what vMix did:
+    /// [`Delivery::OutcomeUnknown`].
+    OutcomeUnknown,
 }
 
-/// A gate from a closure called as [`SendGate::admit`], which does nothing
-/// when [written](SendGate::written) or [settled](SendGate::settle).
-/// Implement [`SendGate`] for a gate that needs either.
+/// A [`SendGate`] whose [`admit`](SendGate::admit) calls `admit`: `Ok`
+/// writes the function, and `Err` leaves it unsent with the error as the
+/// refusal. It does nothing when [written](SendGate::written) or
+/// [settled](SendGate::settle); implement [`SendGate`] for a gate that
+/// needs either.
 ///
 /// ```
 /// use grafton_vmix::gate;

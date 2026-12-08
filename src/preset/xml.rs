@@ -6,17 +6,17 @@
 //! quick-xml's `@name` convention. Root children other than `<Version>` and
 //! `<Input>`, attributes the model does not know, and every child element of
 //! an `<Input>` are skipped, so a child's own `Key` attribute can never stand
-//! in for its input's. `<Version>` is read once, for its direct text, so a
-//! repeated or marked-up one never fails the preset.
+//! in for its input's. `<Version>` is read for the direct text of its first
+//! occurrence, recording whether it was repeated for strict parsing.
 
 use serde::Deserialize;
 
-use crate::xml::first_text;
+use crate::xml::First;
 
 #[derive(Deserialize)]
 pub(super) struct RawPreset {
-    #[serde(rename = "Version", default, deserialize_with = "first_text")]
-    pub(super) version: Option<String>,
+    #[serde(rename = "Version", default, deserialize_with = "First::text")]
+    pub(super) version: First<Option<String>>,
     #[serde(rename = "Input", default)]
     pub(super) inputs: Vec<RawInput>,
 }
@@ -26,7 +26,7 @@ pub(super) struct RawInput {
     #[serde(rename = "@Key")]
     pub(super) key: Option<String>,
     #[serde(rename = "@Type")]
-    pub(super) input_type: Option<String>,
+    pub(super) kind: Option<String>,
     #[serde(rename = "@Title")]
     pub(super) title: Option<String>,
     #[serde(rename = "@OriginalTitle")]

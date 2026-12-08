@@ -7,15 +7,16 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use grafton_vmix::client::ArgumentError;
 use grafton_vmix::client::{
     Backoff, Client, ClientBuilder, ConnectionError, Event, Events, MAX_BODY, MAX_LINE,
     Subscription,
 };
 use grafton_vmix::endpoint::EndpointError;
-use grafton_vmix::function::{CommandError, Stinger, TransitionButton};
+use grafton_vmix::function::{EffectTake, MixNumber, Stinger, TransitionButton};
 use grafton_vmix::gate::{Delivery, Disposition, SendGate, Unsent};
 use grafton_vmix::sim::{
-    self, ClockMode, ConnectFaults, Direction, Faults, OperatorAction, SimServer,
+    self, AcceptFaults, Banner, ClockMode, Direction, Faults, OperatorAction, SimServer,
 };
 use grafton_vmix::{
     ConnectError, ConnectionId, ConnectionInfo, DisconnectReason, Endpoint, Error, Function,
@@ -23,7 +24,6 @@ use grafton_vmix::{
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
-use tokio::time::Instant;
 
 /// Helpers shared by the tests. They panic on failure, as tests do.
 #[cfg(test)]
@@ -263,14 +263,12 @@ mod support {
 
     /// Make the current connection close at its next command.
     pub(crate) async fn close_at_next_command(sim: &SimServer, client: &Client) {
-        let mut faults = Faults::default();
-        faults.close_after_commands = Some(0);
         assert!(
-            sim.set_connection_faults(
+            sim.update_connection_faults(
                 sim.connection_from(client.connection().unwrap().local)
                     .await
                     .unwrap(),
-                faults
+                |faults| faults.close_after_commands = Some(0),
             )
             .await
         );
@@ -279,16 +277,15 @@ mod support {
     /// Make the simulator answer the next command of every connection
     /// without its own faults with `reply`, instead of performing it.
     pub(crate) async fn reply_next_with(sim: &SimServer, reply: impl Into<Vec<u8>>) {
-        let mut faults = Faults::default();
-        faults.raw_replies.push_back(reply.into());
-        sim.set_faults(faults).await;
+        let reply = reply.into();
+        sim.update_faults(|faults| faults.next_raw_replies.push_back(reply))
+            .await;
     }
 
     /// Make the simulator close each connection it accepts from now on.
     pub(crate) async fn close_on_accept(sim: &SimServer) {
-        let mut faults = ConnectFaults::default();
-        faults.close_on_accept = true;
-        sim.set_connect_faults(faults).await;
+        sim.update_accept_faults(|faults| faults.close_on_accept = true)
+            .await;
     }
 
     /// Lose connection 1 to a simulator that now closes every connection it
@@ -537,16 +534,14 @@ async fn connect_times_out_when_the_peer_never_answers() {
 async fn a_missing_or_foreign_greeting_leaves_the_version_unknown() {
     let sim = sim().await;
     let client = builder().build();
-    let mut faults = ConnectFaults::default();
-    faults.suppress_banner = true;
-    sim.set_connect_faults(faults).await;
+    sim.update_accept_faults(|faults| faults.banner = Banner::Omitted)
+        .await;
     assert_eq!(
         client.connect(sim.local_addr()).await.unwrap().version,
         None
     );
-    let mut faults = ConnectFaults::default();
-    faults.banner = Some(b"HELLO\r\n".to_vec());
-    sim.set_connect_faults(faults).await;
+    sim.update_accept_faults(|faults| faults.banner = Banner::Custom(b"HELLO\r\n".to_vec()))
+        .await;
     assert_eq!(
         client.connect(sim.local_addr()).await.unwrap().version,
         None
@@ -557,9 +552,8 @@ async fn a_missing_or_foreign_greeting_leaves_the_version_unknown() {
 #[tokio::test]
 async fn version_is_answered_on_a_connection_without_a_greeting() {
     let sim = sim().await;
-    let mut faults = ConnectFaults::default();
-    faults.suppress_banner = true;
-    sim.set_connect_faults(faults).await;
+    sim.update_accept_faults(|faults| faults.banner = Banner::Omitted)
+        .await;
     let client = builder().greeting_timeout(ms(50)).build();
     assert_eq!(
         client.connect(sim.local_addr()).await.unwrap().version,
@@ -577,9 +571,8 @@ async fn version_is_answered_on_a_connection_without_a_greeting() {
 #[tokio::test]
 async fn a_late_greeting_is_dropped() {
     let sim = sim().await;
-    let mut faults = ConnectFaults::default();
-    faults.banner_delay = ms(300);
-    sim.set_connect_faults(faults).await;
+    sim.update_accept_faults(|faults| faults.banner_delay = ms(300))
+        .await;
     let client = builder()
         .greeting_timeout(ms(100))
         .command_timeout(ms(1000))
@@ -888,7 +881,8 @@ async fn a_dropped_retrying_connect_resumes_reconnecting_to_the_previous_endpoin
             .await
             .is_err()
     );
-    sim.set_connect_faults(ConnectFaults::default()).await;
+    sim.update_accept_faults(|faults| *faults = AcceptFaults::default())
+        .await;
     let reconnected = next_connected(&mut events).await;
     assert_eq!(
         (reconnected.connection.get(), reconnected.endpoint),
@@ -941,13 +935,13 @@ async fn wait_for_state_observes_a_take_after_acknowledgment() {
         .start()
         .await
         .unwrap();
-    let client = builder().build();
+    let client = builder().poll_interval(Duration::ZERO).build();
     client.connect(sim.local_addr()).await.unwrap();
     client.function(Function::cut_direct(3)).await.unwrap();
 
     let (saw_initial, observed) = oneshot::channel();
     let mut saw_initial = Some(saw_initial);
-    let waiting = client.wait_for_state(Instant::now() + WAIT, Duration::ZERO, |state| {
+    let waiting = client.wait_for_state(WAIT, |state| {
         if let Some(saw_initial) = saw_initial.take() {
             assert_eq!(state.program, Some(1));
             saw_initial.send(()).unwrap();
@@ -965,10 +959,11 @@ async fn wait_for_state_observes_a_take_after_acknowledgment() {
 
 #[tokio::test]
 async fn wait_for_state_keeps_the_last_state_when_a_read_runs_out_of_time() {
-    let (sim, client, _events) = connected(builder().command_timeout(WAIT)).await;
+    let builder = builder().command_timeout(WAIT).poll_interval(ms(20));
+    let (sim, client, _events) = connected(builder).await;
     let (saw_initial, observed) = oneshot::channel();
     let mut saw_initial = Some(saw_initial);
-    let waiting = client.wait_for_state(Instant::now() + ms(300), ms(20), |_| {
+    let waiting = client.wait_for_state(ms(300), |_| {
         saw_initial
             .take()
             .expect("only the first state")
@@ -983,7 +978,8 @@ async fn wait_for_state_keeps_the_last_state_when_a_read_runs_out_of_time() {
     let (result, hold) = tokio::join!(waiting, hold_read);
     assert!(matches!(
         result,
-        Err(Error::WaitTimedOut { last: Some(last), skipped: None }) if last.program == Some(1)
+        Err(Error::WaitTimedOut { timeout, last: Some(last), skipped: None })
+            if timeout == ms(300) && last.program == Some(1)
     ));
     assert_eq!(sim.commands().await, ["XML", "XML"]);
     hold.release();
@@ -992,19 +988,20 @@ async fn wait_for_state_keeps_the_last_state_when_a_read_runs_out_of_time() {
 
 #[tokio::test]
 async fn wait_for_state_skips_rejected_and_ambiguous_replies() {
-    let (sim, client, _events) = connected(builder()).await;
-    let mut faults = Faults::default();
-    faults.raw_replies.push_back(b"XML ER Busy\r\n".to_vec());
+    let (sim, client, _events) = connected(builder().poll_interval(ms(5))).await;
     let ambiguous = "<vmix><active>2</active><active>1</active></vmix>\r\n";
-    faults
-        .raw_replies
-        .push_back(format!("XML {}\r\n{ambiguous}", ambiguous.len()).into_bytes());
-    sim.set_faults(faults).await;
+    sim.update_faults(|faults| {
+        faults
+            .next_raw_replies
+            .push_back(b"XML ER Busy\r\n".to_vec());
+        faults
+            .next_raw_replies
+            .push_back(format!("XML {}\r\n{ambiguous}", ambiguous.len()).into_bytes());
+    })
+    .await;
 
     let matched = client
-        .wait_for_state(Instant::now() + WAIT, ms(5), |state| {
-            state.program.is_some()
-        })
+        .wait_for_state(WAIT, |state| state.program.is_some())
         .await
         .unwrap();
     assert_eq!(matched.program, Some(1));
@@ -1013,15 +1010,14 @@ async fn wait_for_state_skips_rejected_and_ambiguous_replies() {
 
 #[tokio::test]
 async fn wait_for_state_rejects_replacement_during_a_read() {
-    let (original, client, _events) = connected(builder().command_timeout(WAIT)).await;
+    let builder = builder().command_timeout(WAIT).poll_interval(ms(30));
+    let (original, client, _events) = connected(builder).await;
     let connection = client.connection().unwrap().connection;
     let _hold = original.hold_next_xml_reply().await;
     let replacement = sim().await;
     replacement.operate(OperatorAction::Cut { input: 3 }).await;
 
-    let waiting = client.wait_for_state(Instant::now() + WAIT, ms(30), |state| {
-        state.program == Some(3)
-    });
+    let waiting = client.wait_for_state(WAIT, |state| state.program == Some(3));
     let replace = async {
         original
             .wait_for_command(|line| line == "XML")
@@ -1042,10 +1038,9 @@ async fn wait_for_state_rejects_replacement_during_a_read() {
 async fn wait_for_state_does_not_query_without_a_connection_or_time() {
     let (sim, client, _events) = connected(builder()).await;
     assert!(matches!(
-        client
-            .wait_for_state(Instant::now(), ms(20), |_| true)
-            .await,
+        client.wait_for_state(Duration::ZERO, |_| true).await,
         Err(Error::WaitTimedOut {
+            timeout: Duration::ZERO,
             last: None,
             skipped: None
         })
@@ -1053,11 +1048,20 @@ async fn wait_for_state_does_not_query_without_a_connection_or_time() {
     assert!(sim.commands().await.is_empty());
     client.disconnect().await;
     assert!(matches!(
-        client
-            .wait_for_state(Instant::now() + WAIT, ms(20), |_| true)
-            .await,
+        client.wait_for_state(WAIT, |_| true).await,
         Err(Error::NotConnected)
     ));
+}
+
+#[tokio::test]
+async fn timeouts_too_long_for_the_clock_wait_without_end() {
+    let (_sim, client, _events) = connected(builder().command_timeout(Duration::MAX)).await;
+    assert_eq!(client.version().await.unwrap(), "29.0.0.47");
+    let state = client
+        .wait_for_state(Duration::MAX, |_| true)
+        .await
+        .unwrap();
+    assert_eq!(state.program, Some(1));
 }
 
 #[tokio::test]
@@ -1123,22 +1127,51 @@ async fn a_length_prefixed_xmltext_reply_is_read_as_a_body() {
 #[tokio::test]
 async fn arguments_are_checked_before_anything_is_sent() {
     let disconnected = builder().build();
-    assert!(matches!(
-        disconnected.xml_text("vmix/version\r\nFUNCTION Cut").await,
-        Err(Error::Command(CommandError::LineBreak("XMLTEXT path")))
-    ));
-    assert!(matches!(
-        disconnected.activator("Input Preview").await,
-        Err(Error::Command(CommandError::NotSingleToken(
-            "activator name"
-        )))
-    ));
+    let refused = disconnected
+        .xml_text("vmix/version\r\nFUNCTION Cut")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            Error::Argument(ArgumentError::LineBreak {
+                argument: "XMLTEXT path"
+            })
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(refused.disposition(), Some(Disposition::Unsent));
+    assert_eq!(
+        refused.to_string(),
+        "XMLTEXT path must not contain CR or LF"
+    );
+    let refused = disconnected.activator("Input Preview").await.unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            Error::Argument(ArgumentError::NotSingleToken {
+                argument: "activator name"
+            })
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(
+        refused.to_string(),
+        "activator name must be one non-empty token without white space"
+    );
     let (sim, client, _events) = connected(builder()).await;
     assert!(matches!(
         client.xml_text("vmix\npreset").await,
-        Err(Error::Command(_))
+        Err(Error::Argument(ArgumentError::LineBreak { .. }))
     ));
-    assert!(matches!(client.activator("").await, Err(Error::Command(_))));
+    assert!(matches!(
+        client.activator("").await,
+        Err(Error::Argument(ArgumentError::NotSingleToken { .. }))
+    ));
+    assert!(matches!(
+        client.activator("Input\r\n").await,
+        Err(Error::Argument(ArgumentError::LineBreak { .. }))
+    ));
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
     assert_eq!(sim.commands().await, ["VERSION"]);
 }
@@ -1156,9 +1189,8 @@ async fn xml_length_counts_utf8_bytes_and_survives_fragmented_writes() {
     // Split the XML reply inside the two-byte "é" of the title.
     let header = format!("XML {}\r\n", document.len());
     let split = header.len() + document.find('é').unwrap() + 1;
-    let mut faults = Faults::default();
-    faults.split_write_at = Some(split);
-    sim.set_faults(faults).await;
+    sim.update_faults(|faults| faults.split_write_at = Some(split))
+        .await;
     let client = builder().build();
     client.connect(sim.local_addr()).await.unwrap();
     let xml = client.xml().await.unwrap();
@@ -1203,9 +1235,8 @@ async fn pushes_between_the_xml_header_and_the_document_are_delivered() {
 #[tokio::test]
 async fn a_truncated_body_loses_the_connection() {
     let (sim, client, mut events) = connected(builder()).await;
-    let mut faults = Faults::default();
-    faults.xml_body_limit = Some(100);
-    sim.set_faults(faults).await;
+    sim.update_faults(|faults| faults.xml_body_limit = Some(100))
+        .await;
     assert!(matches!(lost(client.xml().await), DisconnectReason::Closed));
     assert!(matches!(
         disconnected(next(&mut events).await),
@@ -1269,9 +1300,8 @@ async fn function_replies() {
         client.function(Function::preview_input(2)).await.unwrap(),
         "Completed"
     );
-    let mut faults = Faults::default();
-    faults.next_function_error = Some("Invalid Parameters.".to_owned());
-    sim.set_faults(faults).await;
+    sim.update_faults(|faults| faults.next_function_error = Some("Invalid Parameters.".to_owned()))
+        .await;
     assert!(matches!(
         client.function(Function::preview_input(99)).await,
         Err(Error::Rejected(message)) if message == "Invalid Parameters."
@@ -1309,17 +1339,17 @@ async fn a_switching_function_on_another_mix_moves_neither_main_bus() {
         .unwrap();
     let client = builder().build();
     client.connect(sim.local_addr()).await.unwrap();
-    let mut functions = vec![
-        Function::preview_input(3),
+    let mut functions: Vec<Function> = vec![
+        Function::preview_input(3).into(),
         Function::preview_input_next(),
         Function::preview_input_previous(),
         Function::cut_direct(3),
-        Function::active_input(3),
-        Function::cut(),
-        Function::cut().input(3),
+        Function::active_input(3).into(),
+        Function::cut().into(),
+        Function::cut().input(3).into(),
         Function::fade_to_black(),
     ];
-    let named: [fn() -> Function; 5] = [
+    let named: [fn() -> EffectTake; 5] = [
         Function::fade,
         Function::zoom,
         Function::wipe,
@@ -1327,13 +1357,15 @@ async fn a_switching_function_on_another_mix_moves_neither_main_bus() {
         Function::merge,
     ];
     for transition in named {
-        functions.push(transition());
-        functions.push(transition().input(3).duration(ms(100)));
+        functions.push(transition().into());
+        functions.push(transition().input(3).duration(ms(100)).into());
     }
-    functions.extend(TransitionButton::ALL.map(Function::transition));
+    for button in TransitionButton::ALL {
+        functions.push(Function::transition(button));
+    }
     for stinger in Stinger::ALL {
-        functions.push(Function::stinger(stinger));
-        functions.push(Function::stinger(stinger).input(3));
+        functions.push(Function::stinger(stinger).into());
+        functions.push(Function::stinger(stinger).input(3).into());
     }
     for function in functions {
         assert!(function.bus_effect().is_some(), "{function}");
@@ -1372,16 +1404,17 @@ async fn preview_and_active_input_move_the_buses_of_a_listed_mix() {
     let client = builder().build();
     client.connect(sim.local_addr()).await.unwrap();
     let before = client.state().await.unwrap();
-    let mix = before.mix(2).expect("the mix");
+    let second = MixNumber::try_from(2).unwrap();
+    let mix = before.mix(second).expect("the mix");
     assert_eq!((mix.preview, mix.program), (Some(1), Some(2)));
     for function in [
-        Function::preview_input(4).param("Mix", 1),
-        Function::active_input(5).param("Mix", 1),
+        Function::preview_input(4).mix(second),
+        Function::active_input(5).mix(second),
     ] {
         assert_eq!(client.function(function).await.unwrap(), "Completed");
     }
     let after = client.state().await.unwrap();
-    let mix = after.mix(2).expect("the mix");
+    let mix = after.mix(second).expect("the mix");
     assert_eq!((mix.preview, mix.program), (Some(4), Some(5)));
     assert_eq!(
         (after.program, after.preview),
@@ -1390,13 +1423,13 @@ async fn preview_and_active_input_move_the_buses_of_a_listed_mix() {
     assert!(sim.uncharacterised().await.is_empty());
 }
 
-/// The simulator and [`State::find_input`] read an `Input` by the same
+/// The simulator and [`State::input`] read an `Input` by the same
 /// rules, each in code of its own. For every token here, the row
-/// `SetOutput2 Value=Input` leaves in the simulator shows what `find_input`
+/// `SetOutput2 Value=Input` leaves in the simulator shows what `State::input`
 /// selects in the document the simulator serves: that input, the bus where
 /// the token names one, or the row as it was where it names none.
 #[tokio::test]
-async fn the_simulator_and_find_input_read_an_input_alike() {
+async fn the_simulator_and_state_input_read_an_input_alike() {
     use grafton_vmix::function::{OutputSlot, OutputSource};
     use grafton_vmix::{InputRef, State};
 
@@ -1496,24 +1529,20 @@ async fn the_simulator_and_find_input_read_an_input_alike() {
         "00000000-0000-4000-8000-00000000000g",
     ];
     let output2 = |state: &State| {
-        let row = state
-            .outputs
-            .iter()
-            .find(|output| output.output_type == "output" && output.number == 2)
-            .expect("output 2");
-        (row.source.clone(), row.input)
+        let row = state.output(OutputSlot::Output2).expect("output 2");
+        row.source.clone().expect("a source")
     };
     let mut rows = std::collections::BTreeMap::new();
     for token in numbers.into_iter().chain(texts).chain(keys) {
         let named = InputRef::Title(token.to_owned());
-        let selected = |state: &State| state.find_input(&named).map(|input| input.number);
+        let selected = |state: &State| state.input(named.clone()).map(|input| input.number);
         let expected = match (selected(&state), selected(&moved)) {
             (here, there) if here == there => match here {
-                Some(input) => ("Input".to_owned(), Some(input)),
-                None => ("MultiView".to_owned(), None),
+                Some(input) => OutputSource::Input(InputRef::from(input)),
+                None => OutputSource::MultiView,
             },
-            buses if buses == (state.preview, moved.preview) => ("Preview".to_owned(), None),
-            buses if buses == (state.program, moved.program) => ("Output".to_owned(), None),
+            buses if buses == (state.preview, moved.preview) => OutputSource::Preview,
+            buses if buses == (state.program, moved.program) => OutputSource::Output,
             other => panic!("{token:?} selects {other:?}"),
         };
         for source in [OutputSource::MultiView, OutputSource::Input(named.clone())] {
@@ -1528,7 +1557,7 @@ async fn the_simulator_and_find_input_read_an_input_alike() {
     // What the two agree on is what the captures show: a number and a key
     // are never a title, 0 and -1 are the buses, and a text is the first
     // input titled so.
-    let input = |number| ("Input".to_owned(), Some(number));
+    let input = |number: u32| OutputSource::Input(InputRef::from(number));
     for (token, row) in [
         ("3", input(3)),
         (fourth_key, input(4)),
@@ -1536,10 +1565,10 @@ async fn the_simulator_and_find_input_read_an_input_alike() {
         (" ", input(7)),
         ("2147483648", input(8)),
         ("1.0", input(9)),
-        ("0", ("Preview".to_owned(), None)),
-        ("-1", ("Output".to_owned(), None)),
-        ("", ("MultiView".to_owned(), None)),
-        ("shared", ("MultiView".to_owned(), None)),
+        ("0", OutputSource::Preview),
+        ("-1", OutputSource::Output),
+        ("", OutputSource::MultiView),
+        ("shared", OutputSource::MultiView),
     ] {
         assert_eq!(rows[token], row, "{token:?}");
     }
@@ -1548,17 +1577,19 @@ async fn the_simulator_and_find_input_read_an_input_alike() {
 #[tokio::test]
 async fn a_reply_timeout_ends_the_connection() {
     let (sim, client, mut events) = connected(builder().command_timeout(ms(150))).await;
-    let mut faults = Faults::default();
-    faults.reply_delay = ms(600);
-    sim.set_faults(faults).await;
+    sim.update_faults(|faults| faults.reply_delay = ms(600))
+        .await;
     let error = failure(lost(client.version().await));
     assert!(
-        matches!(*error, ConnectionError::ReplyTimedOut),
+        matches!(*error, ConnectionError::ReplyTimedOut { timeout } if timeout == ms(150)),
         "{error:?}"
     );
     let (id, reason) = disconnected(next(&mut events).await);
     assert_eq!(id, 1);
-    assert!(matches!(*failure(reason), ConnectionError::ReplyTimedOut));
+    assert!(matches!(
+        *failure(reason),
+        ConnectionError::ReplyTimedOut { timeout } if timeout == ms(150)
+    ));
     assert!(client.connection().is_none());
 }
 
@@ -1637,24 +1668,27 @@ async fn a_write_that_cannot_finish_times_out() {
     let function = Function::new("SetText").unwrap().param("Value", &text);
     let gate = Recorder::default();
     match client.function_gated(function, gate.clone()).await {
-        Delivery::Unknown(reason) => {
+        Delivery::OutcomeUnknown(reason) => {
             let error = failure(reason);
             assert!(
-                matches!(*error, ConnectionError::WriteTimedOut),
+                matches!(*error, ConnectionError::WriteTimedOut { timeout } if timeout == ms(200)),
                 "{error:?}"
             );
         }
         other => panic!("expected an unknown outcome, got {other:?}"),
     }
-    assert_eq!(gate.settled(), [Disposition::Unknown]);
+    assert_eq!(gate.settled(), [Disposition::OutcomeUnknown]);
     // The write never finished, so the gate was never told it had.
     assert_eq!(
         gate.steps(),
-        [Step::Admit, Step::Settle(Disposition::Unknown)]
+        [Step::Admit, Step::Settle(Disposition::OutcomeUnknown)]
     );
     assert_eq!(connection_id(next(&mut events).await), 1);
     let (_, reason) = disconnected(next(&mut events).await);
-    assert!(matches!(*failure(reason), ConnectionError::WriteTimedOut));
+    assert!(matches!(
+        *failure(reason),
+        ConnectionError::WriteTimedOut { timeout } if timeout == ms(200)
+    ));
     peer.abort();
 }
 
@@ -1681,14 +1715,14 @@ async fn disconnecting_answers_the_pending_and_queued_sends() {
     client.disconnect().await;
     assert!(matches!(
         held.await.unwrap(),
-        Delivery::Unknown(DisconnectReason::Requested)
+        Delivery::OutcomeUnknown(DisconnectReason::Requested)
     ));
     assert!(matches!(
         queued.await,
         Delivery::Unsent(Unsent::ConnectionEnded)
     ));
     assert!(matches!(plain.await, Err(Error::ConnectionEnded)));
-    assert_eq!(held_gate.settled(), [Disposition::Unknown]);
+    assert_eq!(held_gate.settled(), [Disposition::OutcomeUnknown]);
     assert_eq!(queued_gate.settled(), [Disposition::Unsent]);
     assert!(queued_gate.admitted().is_empty());
     assert!(matches!(
@@ -1701,7 +1735,7 @@ async fn disconnecting_answers_the_pending_and_queued_sends() {
         .unwrap();
     assert_eq!(
         sim.functions().await,
-        [Function::preview_input(2).to_string()]
+        [Function::from(Function::preview_input(2)).to_string()]
     );
 }
 
@@ -2141,9 +2175,8 @@ async fn every_outcome_settles_the_gate_once() {
     ));
     assert_eq!(acknowledged.settled(), [Disposition::Acknowledged]);
 
-    let mut faults = Faults::default();
-    faults.next_function_error = Some("Invalid Parameters.".to_owned());
-    sim.set_faults(faults).await;
+    sim.update_faults(|faults| faults.next_function_error = Some("Invalid Parameters.".to_owned()))
+        .await;
     let rejected = Recorder::default();
     assert!(matches!(
         client
@@ -2159,12 +2192,12 @@ async fn every_outcome_settles_the_gate_once() {
         .function_gated(Function::preview_input(3), unknown.clone())
         .await
     {
-        Delivery::Unknown(reason) => assert!(
+        Delivery::OutcomeUnknown(reason) => assert!(
             matches!(&*failure(reason), ConnectionError::UnexpectedLine(line) if line == "NONSENSE")
         ),
         other => panic!("expected an unknown outcome, got {other:?}"),
     }
-    assert_eq!(unknown.settled(), [Disposition::Unknown]);
+    assert_eq!(unknown.settled(), [Disposition::OutcomeUnknown]);
 
     // That reply ended the connection.
     let unsent = Recorder::default();
@@ -2215,9 +2248,8 @@ async fn written_runs_between_admit_and_settle() {
         ]
     );
 
-    let mut faults = Faults::default();
-    faults.next_function_error = Some("Invalid Parameters.".to_owned());
-    sim.set_faults(faults).await;
+    sim.update_faults(|faults| faults.next_function_error = Some("Invalid Parameters.".to_owned()))
+        .await;
     let rejected = Recorder::default();
     assert!(matches!(
         client
@@ -2241,14 +2273,14 @@ async fn written_runs_between_admit_and_settle() {
         client
             .function_gated(Function::preview_input(3), unknown.clone())
             .await,
-        Delivery::Unknown(_)
+        Delivery::OutcomeUnknown(_)
     ));
     assert_eq!(
         unknown.steps(),
         [
             Step::Admit,
             Step::Written,
-            Step::Settle(Disposition::Unknown)
+            Step::Settle(Disposition::OutcomeUnknown)
         ]
     );
 }
@@ -2333,14 +2365,14 @@ async fn an_unsent_gate_is_never_told_written() {
     // The held send was written, so it was told so before it settled.
     assert!(matches!(
         held.await.unwrap(),
-        Delivery::Unknown(DisconnectReason::Requested)
+        Delivery::OutcomeUnknown(DisconnectReason::Requested)
     ));
     assert_eq!(
         held_gate.steps(),
         [
             Step::Admit,
             Step::Written,
-            Step::Settle(Disposition::Unknown)
+            Step::Settle(Disposition::OutcomeUnknown)
         ]
     );
     drop(hold);
@@ -2354,7 +2386,10 @@ async fn a_lagging_receiver_is_told_how_many_events_it_missed() {
     client.connect(sim.local_addr()).await.unwrap();
     client.disconnect().await;
     client.connect(sim.local_addr()).await.unwrap();
-    assert!(matches!(next(&mut events).await, Event::Lagged(2)));
+    assert!(matches!(
+        next(&mut events).await,
+        Event::Lagged { missed: 2 }
+    ));
     assert_eq!(connection_id(next(&mut events).await), 2);
 }
 
@@ -2363,14 +2398,12 @@ async fn a_lost_connection_is_reestablished_with_its_subscriptions() {
     let (sim, client, mut events) = connected(reconnecting()).await;
     client.subscribe(Subscription::Activators).await.unwrap();
     client.subscribe(Subscription::Tally).await.unwrap();
-    let mut faults = Faults::default();
-    faults.close_after_commands = Some(2);
     assert!(
-        sim.set_connection_faults(
+        sim.update_connection_faults(
             sim.connection_from(client.connection().unwrap().local)
                 .await
                 .unwrap(),
-            faults
+            |faults| faults.close_after_commands = Some(2),
         )
         .await
     );
@@ -2438,7 +2471,8 @@ async fn failed_attempts_are_reported_with_their_backoff() {
             other => panic!("expected Retrying, got {other:?}"),
         }
     }
-    sim.set_connect_faults(ConnectFaults::default()).await;
+    sim.update_accept_faults(|faults| *faults = AcceptFaults::default())
+        .await;
     assert_eq!(next_connected(&mut events).await.connection.get(), 2);
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
 }
@@ -2459,7 +2493,8 @@ async fn disconnect_stops_reconnecting() {
         Event::Retrying { attempt: 1, .. }
     ));
     client.disconnect().await;
-    sim.set_connect_faults(ConnectFaults::default()).await;
+    sim.update_accept_faults(|faults| *faults = AcceptFaults::default())
+        .await;
     assert!(quiet(&mut events, ms(400)).await);
     assert!(client.connection().is_none());
 }
@@ -2498,9 +2533,8 @@ async fn a_pending_tally_is_answered_by_its_reply_after_an_earlier_push() {
     let (sim, client, mut events) = connected(builder().command_timeout(ms(2000))).await;
     client.subscribe(Subscription::Tally).await.unwrap();
     let current = next_tally(&mut events).await;
-    let mut faults = Faults::default();
-    faults.reply_delay = ms(500);
-    sim.set_faults(faults).await;
+    sim.update_faults(|faults| faults.reply_delay = ms(500))
+        .await;
     let pending = tokio::spawn({
         let client = client.clone();
         async move { client.tally().await }
@@ -2529,9 +2563,8 @@ async fn a_pending_tally_is_answered_by_its_reply_after_an_earlier_push() {
 async fn a_pending_activator_takes_only_its_own_line() {
     let (sim, client, mut events) = connected(builder().command_timeout(ms(2000))).await;
     client.subscribe(Subscription::Activators).await.unwrap();
-    let mut faults = Faults::default();
-    faults.reply_delay = ms(300);
-    sim.set_faults(faults).await;
+    sim.update_faults(|faults| faults.reply_delay = ms(300))
+        .await;
     let pending = tokio::spawn({
         let client = client.clone();
         async move { client.activator("Input").await }
@@ -2721,9 +2754,8 @@ async fn a_query_racing_unsubscribe_follows_its_connections_subscription() {
     // Unsubscribing while a fenced query waits for its reply: the query was
     // written subscribed, so it is answered through its fence, and its
     // reply is an event.
-    let mut faults = Faults::default();
-    faults.reply_delay = ms(300);
-    sim.set_faults(faults).await;
+    sim.update_faults(|faults| faults.reply_delay = ms(300))
+        .await;
     let pending = tokio::spawn({
         let client = client.clone();
         async move { client.tally().await }
@@ -2733,7 +2765,8 @@ async fn a_query_racing_unsubscribe_follows_its_connections_subscription() {
     assert_eq!(pending.await.unwrap().unwrap().to_string(), current);
     assert_eq!(next_tally(&mut events).await, current);
     assert_eq!(pushes(&client), (2, 0));
-    sim.set_faults(Faults::default()).await;
+    sim.update_faults(|faults| *faults = Faults::default())
+        .await;
     // A query issued after an unsubscribe is written once vMix has
     // acknowledged it, so it is no longer fenced, though the client forgot
     // the subscription before either was written.
@@ -2818,9 +2851,8 @@ async fn a_tally_query_racing_two_cuts_delivers_every_line_and_answers_the_lates
     client.subscribe(Subscription::Tally).await.unwrap();
     assert!(next_tally(&mut events).await.starts_with("1002"));
     let before = client.pushes(Subscription::Tally);
-    let mut faults = Faults::default();
-    faults.reply_delay = ms(500);
-    sim.set_faults(faults).await;
+    sim.update_faults(|faults| faults.reply_delay = ms(500))
+        .await;
     let pending = tokio::spawn({
         let client = client.clone();
         async move { client.tally().await }
@@ -2840,7 +2872,8 @@ async fn a_tally_query_racing_two_cuts_delivers_every_line_and_answers_the_lates
     // The reply answers: the tally with input 4 on Program.
     assert_eq!(answer, delivered[2]);
     // Nothing else follows: a round trip reads every line sent before it.
-    sim.set_faults(Faults::default()).await;
+    sim.update_faults(|faults| *faults = Faults::default())
+        .await;
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
     assert_eq!(client.pushes(Subscription::Tally), before + 3);
     assert!(quiet(&mut events, ms(50)).await);
@@ -2853,9 +2886,8 @@ async fn an_activator_query_racing_a_cut_delivers_both_edges_and_answers_the_act
     let (sim, client, mut events) = connected(builder().command_timeout(ms(2000))).await;
     client.subscribe(Subscription::Activators).await.unwrap();
     let before = client.pushes(Subscription::Activators);
-    let mut faults = Faults::default();
-    faults.reply_delay = ms(500);
-    sim.set_faults(faults).await;
+    sim.update_faults(|faults| faults.reply_delay = ms(500))
+        .await;
     let pending = tokio::spawn({
         let client = client.clone();
         async move { client.activator("Input").await }
@@ -2878,7 +2910,8 @@ async fn an_activator_query_racing_a_cut_delivers_both_edges_and_answers_the_act
         ("Input", Some(3), "1")
     );
     // Nothing else follows: a round trip reads every line sent before it.
-    sim.set_faults(Faults::default()).await;
+    sim.update_faults(|faults| *faults = Faults::default())
+        .await;
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
     assert_eq!(client.pushes(Subscription::Activators), before + 3);
     assert!(quiet(&mut events, ms(50)).await);
@@ -2939,9 +2972,8 @@ async fn a_new_connection_takes_its_topics_from_the_subscriptions_it_sends() {
     client.subscribe(Subscription::Activators).await.unwrap();
     // A query issued while vMix holds its acknowledgement of the re-sent
     // subscription is written after it, so it is fenced.
-    let mut faults = Faults::default();
-    faults.reply_delay = ms(300);
-    sim.set_next_connection_faults(faults).await;
+    sim.update_next_connection_faults(|faults| faults.reply_delay = ms(300))
+        .await;
     lose(&sim, &client).await;
     assert_eq!(next_connected(&mut events).await.connection.get(), 2);
     sim.wait_for_exchange(|exchange| {
@@ -3131,13 +3163,16 @@ async fn a_fenced_query_whose_fence_is_never_answered_times_out() {
     // The reply alone does not answer: the fence's reply must follow.
     let error = failure(lost(client.tally().await));
     assert!(
-        matches!(*error, ConnectionError::ReplyTimedOut),
+        matches!(*error, ConnectionError::ReplyTimedOut { timeout } if timeout == ms(150)),
         "{error:?}"
     );
     assert_eq!(next_tally(&mut events).await, "01");
     let (id, reason) = disconnected(next_change(&mut events).await);
     assert_eq!(id, 1);
-    assert!(matches!(*failure(reason), ConnectionError::ReplyTimedOut));
+    assert!(matches!(
+        *failure(reason),
+        ConnectionError::ReplyTimedOut { timeout } if timeout == ms(150)
+    ));
     assert!(client.connection().is_none());
     assert_eq!(pushes(&client), (2, 0));
     peer.await.unwrap();
@@ -3148,9 +3183,8 @@ async fn disconnecting_during_a_fenced_query_answers_it() {
     let (sim, client, mut events) = connected(builder().command_timeout(ms(2000))).await;
     client.subscribe(Subscription::Tally).await.unwrap();
     next_tally(&mut events).await;
-    let mut faults = Faults::default();
-    faults.reply_delay = ms(500);
-    sim.set_faults(faults).await;
+    sim.update_faults(|faults| faults.reply_delay = ms(500))
+        .await;
     let pending = tokio::spawn({
         let client = client.clone();
         async move { client.tally().await }
@@ -3175,14 +3209,15 @@ async fn a_fence_reply_between_the_edges_of_a_cut_answers_the_deactivation() {
     let before = client.pushes(Subscription::Activators);
     // vMix replies, sends the first edge of a cut, answers the fence, and
     // only then sends the second edge.
-    let mut faults = Faults::default();
-    faults
-        .raw_replies
-        .push_back(b"ACTS OK Input 1 1\r\nACTS OK Input 1 0\r\n".to_vec());
-    faults
-        .raw_replies
-        .push_back(b"VERSION OK 29.0.0.47\r\nACTS OK Input 3 1\r\n".to_vec());
-    sim.set_faults(faults).await;
+    sim.update_faults(|faults| {
+        faults
+            .next_raw_replies
+            .push_back(b"ACTS OK Input 1 1\r\nACTS OK Input 1 0\r\n".to_vec());
+        faults
+            .next_raw_replies
+            .push_back(b"VERSION OK 29.0.0.47\r\nACTS OK Input 3 1\r\n".to_vec());
+    })
+    .await;
     let program = client.activator("Input").await.unwrap();
     // The last line of the reply's shape before the fence answers: input 1
     // leaving Program, which the event stream reports too.
@@ -3262,9 +3297,8 @@ async fn pushes_around_a_fenced_reply_are_events_and_the_last_before_the_fence_a
             ("ACTS Input", "ACTS OK", "Input 1 1".to_owned())
         };
         let before = client.pushes(subscription);
-        let mut faults = Faults::default();
-        faults.reply_delay = ms(150);
-        sim.set_faults(faults).await;
+        sim.update_faults(|faults| faults.reply_delay = ms(150))
+            .await;
         let pending = tokio::spawn({
             let client = client.clone();
             async move {
@@ -3449,9 +3483,8 @@ async fn an_unsubscribe_during_a_reconnect_is_not_undone() {
     next_tally(&mut events).await;
     // Slow replies on the next connections keep their re-sent subscriptions
     // in flight while the caller unsubscribes.
-    let mut faults = Faults::default();
-    faults.reply_delay = ms(100);
-    sim.set_faults(faults).await;
+    sim.update_faults(|faults| faults.reply_delay = ms(100))
+        .await;
     lose(&sim, &client).await;
     assert_eq!(next_connected(&mut events).await.connection.get(), 2);
     client.unsubscribe(Subscription::Tally).await.unwrap();
@@ -3558,7 +3591,10 @@ async fn a_lagging_receiver_resynchronises_from_the_next_push() {
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
     assert_eq!(client.pushes(Subscription::Activators), 12);
     // The disconnect, the connect and twelve pushes overflow eight places.
-    assert!(matches!(next(&mut events).await, Event::Lagged(6)));
+    assert!(matches!(
+        next(&mut events).await,
+        Event::Lagged { missed: 6 }
+    ));
     let Event::Activator {
         connection,
         ordinal,
@@ -3590,12 +3626,12 @@ async fn queued_reads_whose_callers_stopped_waiting_are_never_written() {
             "the read waits behind the held function"
         );
     }
-    let deadline = Instant::now() + ms(60);
     assert!(matches!(
-        client.wait_for_state(deadline, ms(5), |_| false).await,
+        client.wait_for_state(ms(60), |_| false).await,
         Err(Error::WaitTimedOut {
             last: None,
-            skipped: None
+            skipped: None,
+            ..
         })
     ));
     hold.release();
@@ -3736,7 +3772,7 @@ async fn a_title_that_names_an_attribute_leaves_the_attribute_to_its_setter() {
         ("Mic volume=", "Mic volume=", "Mic volume=")
     );
     assert_eq!(
-        input.audio.as_ref().and_then(|audio| audio.volume),
+        input.audio.as_ref().and_then(|audio| audio.amplitude),
         Some(6.25)
     );
     assert!(sim.uncharacterised().await.is_empty());
@@ -3818,54 +3854,54 @@ async fn a_title_with_a_control_character_parses_back_as_it_was_set() {
 }
 
 #[tokio::test]
-async fn strict_reads_and_waits_report_duplicate_keys() -> Result<(), Error> {
-    use grafton_vmix::state::{StateError, StructureError};
+async fn strict_reads_and_waits_report_a_repeated_key() -> Result<(), Error> {
+    use grafton_vmix::StructureError;
+    use grafton_vmix::state::StateError;
 
     let (sim, client, _events) = connected(builder()).await;
     sim.replace_document(r#"<vmix><inputs><input number="1" key="Cam-1" /><input number="2" key="cam-1" /></inputs></vmix>"#)
         .await.unwrap();
     assert!(client.state().await.is_ok());
     assert!(matches!(
-        client.state_unique().await,
+        client.state_strict().await,
         Err(Error::State(StateError::Structure(StructureError::DuplicateInputKey(key)))) if key == "Cam-1"
     ));
     assert!(matches!(
-        client.wait_for_state(Instant::now() + ms(100), ms(5), |_| true).await,
-        Err(Error::WaitTimedOut { last: None, skipped: Some(error) })
+        client.wait_for_state(ms(100), |_| true).await,
+        Err(Error::WaitTimedOut { last: None, skipped: Some(error), .. })
             if matches!(*error, Error::State(StateError::Structure(StructureError::DuplicateInputKey(_))))
     ));
     sim.replace_document(grafton_vmix::sim::BASELINE_XML)
         .await
         .unwrap();
-    client
-        .wait_for_state(Instant::now() + WAIT, ms(5), |_| true)
-        .await?;
+    client.wait_for_state(WAIT, |_| true).await?;
     Ok(())
 }
 
 #[tokio::test]
 async fn wait_timeout_reports_a_rejected_read_and_clears_it_after_a_valid_read() {
     for valid_after_rejection in [false, true] {
-        let (sim, client, _events) = connected(builder()).await;
-        let mut faults = Faults::default();
-        faults.raw_replies.push_back(b"XML ER Busy\r\n".to_vec());
-        sim.set_faults(faults).await;
         let interval = if valid_after_rejection { ms(5) } else { WAIT };
-        let error = client
-            .wait_for_state(Instant::now() + ms(100), interval, |_| false)
-            .await
-            .unwrap_err();
+        let (sim, client, _events) = connected(builder().poll_interval(interval)).await;
+        sim.update_faults(|faults| {
+            faults
+                .next_raw_replies
+                .push_back(b"XML ER Busy\r\n".to_vec())
+        })
+        .await;
+        let error = client.wait_for_state(ms(100), |_| false).await.unwrap_err();
         if valid_after_rejection {
             assert!(matches!(
                 error,
                 Error::WaitTimedOut {
                     last: Some(_),
-                    skipped: None
+                    skipped: None,
+                    ..
                 }
             ));
         } else {
             assert!(
-                matches!(error, Error::WaitTimedOut { last: None, skipped: Some(error) } if matches!(error.as_ref(), Error::Rejected(text) if text == "Busy"))
+                matches!(error, Error::WaitTimedOut { last: None, skipped: Some(error), .. } if matches!(error.as_ref(), Error::Rejected(text) if text == "Busy"))
             );
         }
     }
@@ -3873,11 +3909,11 @@ async fn wait_timeout_reports_a_rejected_read_and_clears_it_after_a_valid_read()
 
 #[tokio::test]
 async fn wait_reports_connection_ended_when_replaced_between_reads() {
-    let (_original, client, _events) = connected(builder()).await;
+    let (_original, client, _events) = connected(builder().poll_interval(WAIT)).await;
     let replacement = sim().await;
     let (read, observed) = oneshot::channel();
     let mut read = Some(read);
-    let waiting = client.wait_for_state(Instant::now() + WAIT, WAIT, |_| {
+    let waiting = client.wait_for_state(WAIT, |_| {
         read.take().unwrap().send(()).unwrap();
         false
     });
@@ -3951,7 +3987,10 @@ async fn simulator_wait_predicates_can_mutate_captured_state() {
         })
         .await
         .unwrap();
-    assert_eq!(command, Function::preview_input(3).line().trim_end());
+    assert_eq!(
+        command,
+        Function::from(Function::preview_input(3)).line().trim_end()
+    );
     assert_eq!(commands, 1);
 
     let mut exchanges = 0;
@@ -3976,7 +4015,7 @@ async fn simulator_wait_predicates_can_mutate_captured_state() {
 #[tokio::test]
 async fn ungated_functions_report_each_delivery_outcome() {
     let client = builder().build();
-    let function = Function::preview_input(2);
+    let function = Function::from(Function::preview_input(2));
     assert!(matches!(
         client.function_gated(function.clone(), ()).await,
         Delivery::Unsent(Unsent::NotConnected)
@@ -3998,9 +4037,8 @@ async fn ungated_functions_report_each_delivery_outcome() {
     );
 
     for gated in [true, false] {
-        let mut faults = Faults::default();
-        faults.next_function_error = Some("Busy".into());
-        sim.set_faults(faults).await;
+        sim.update_faults(|faults| faults.next_function_error = Some("Busy".into()))
+            .await;
         if gated {
             assert!(matches!(client.function_gated(function.clone(), ()).await,
                 Delivery::Rejected(text) if text == "Busy"));
@@ -4011,13 +4049,12 @@ async fn ungated_functions_report_each_delivery_outcome() {
     }
 
     for gated in [true, false] {
-        let mut faults = Faults::default();
-        faults.drop_next_function_reply = true;
-        sim.set_faults(faults).await;
+        sim.update_faults(|faults| faults.drop_next_function_reply = true)
+            .await;
         if gated {
             assert!(matches!(
                 client.function_gated(function.clone(), ()).await,
-                Delivery::Unknown(DisconnectReason::Closed)
+                Delivery::OutcomeUnknown(DisconnectReason::Closed)
             ));
         } else {
             assert!(matches!(

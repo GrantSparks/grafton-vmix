@@ -12,6 +12,7 @@ use tokio::{
 use super::{
     clock::ClockMode,
     command::{Argument, Command, Function},
+    faults::Banner,
     functions,
     observation::Push,
     records::{Direction, EffectOrigin, Sequence, SimConnectionId},
@@ -54,7 +55,7 @@ pub(super) async fn serve(
     let (read, write) = stream.into_split();
     let mut reader = BufReader::new(read);
     let mut pushes = inner.signals.pushes.subscribe();
-    let faults = inner.state.lock().await.faults.connect.clone();
+    let faults = inner.state.lock().await.faults.accept.clone();
     if faults.close_on_accept {
         return Ok(());
     }
@@ -66,9 +67,10 @@ pub(super) async fn serve(
         acts: false,
     };
     tokio::time::sleep(faults.banner_delay).await;
-    if !faults.suppress_banner {
-        let banner = faults.banner.as_deref().unwrap_or(VERSION_REPLY.as_bytes());
-        connection.send(banner).await?;
+    match &faults.banner {
+        Banner::Standard => connection.send(VERSION_REPLY.as_bytes()).await?,
+        Banner::Custom(banner) => connection.send(banner).await?,
+        Banner::Omitted => {}
     }
     let mut count = 0;
     loop {
@@ -144,7 +146,7 @@ impl Connection {
             .await
             .faults
             .of_mut(self.id)
-            .raw_replies
+            .next_raw_replies
             .pop_front();
         if let Some(reply) = raw_reply {
             self.drain(pushes).await?;
@@ -291,9 +293,9 @@ impl Connection {
         let faults = state.faults.of_mut(self.id);
         let mut drop_reply = mem::take(&mut faults.drop_next_function_reply);
         if let Some(name) = name
-            && faults.drop_function_reply_named.as_deref() == Some(name)
+            && faults.drop_next_function_reply_named.as_deref() == Some(name)
         {
-            faults.drop_function_reply_named = None;
+            faults.drop_next_function_reply_named = None;
             drop_reply = true;
         }
         if let Some(reply_hold) = state.function_reply_hold.take() {
@@ -374,9 +376,9 @@ impl Connection {
             return format!("FUNCTION ER {message}\r\n");
         }
         if let Some(function) = function
-            && faults.ignore_function_named.as_deref() == Some(function.name)
+            && faults.ignore_next_function_named.as_deref() == Some(function.name)
         {
-            faults.ignore_function_named = None;
+            faults.ignore_next_function_named = None;
             return functions::COMPLETED.to_owned();
         }
         let origin = EffectOrigin::Tcp {

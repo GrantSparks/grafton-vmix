@@ -48,24 +48,45 @@
 //!   [`Function`] have `parse`, `FromStr`, `TryFrom<&str>`,
 //!   `TryFrom<String>`, `Display` and `From<T> for String`. Their JSON is
 //!   their display text, which parses back to the value.
-//! - State and preset documents have `parse`, `FromStr`, structured JSON,
+//! - State and preset documents have `parse`, which reads what it can, and
+//!   `parse_strict`, which also refuses an ambiguous document with a
+//!   [`StructureError`]. They have `FromStr` (as `parse`), structured JSON,
 //!   and `Default` for construction by field assignment.
+//! - Text vMix writes from an open set, such as an input's type or a
+//!   transition's effect, is an enum with a variant for each name this crate
+//!   recognises and `Other(`[`Unrecognised`]`)` for any other text, kept as
+//!   written. Reading text, through `From<&str>`, `From<String>` or JSON, is
+//!   the only way to build an `Other`, and a recognised name in any ASCII
+//!   case reads as its own variant.
+//! - Text vMix always writes is an empty string when absent. Numbers, flags
+//!   and times it may leave out are `Option`.
+//! - Lookups take what the functions take: [`State::input`] an
+//!   [`InputRef`] or anything that converts to one, such as a number or an
+//!   input; [`State::output`] an [`OutputSlot`](function::OutputSlot) or an
+//!   [`OutputId`](state::OutputId); and [`State::overlay`],
+//!   [`State::transition`] and [`State::mix`] the number the document
+//!   writes or the typed number the functions take.
+//! - Required function parameters are constructor arguments. The switching
+//!   functions return a builder whose methods set their optional `Input`,
+//!   `Duration` and `Mix`; any other optional parameter has a sibling
+//!   constructor (see [`function`]).
+//! - Numbered families count from 1, as vMix names them: overlay channels,
+//!   stingers, transition buttons, streams and mixes. A function parameter
+//!   that counts from 0 is sent one less.
+//! - Selectors are sent as given. Quantities saturate to their documented
+//!   range: a fader level is an `f64` on the 0 to 100 scale the state reads
+//!   back, sent as the nearest whole number because vMix refuses decimals.
+//!   Times are [`Duration`](std::time::Duration)s, sent in whole
+//!   milliseconds.
 //! - Identifiers have a private representation, `get() -> u64`, `Display`,
 //!   `Copy`, `Ord` and `Hash`. JSON represents them as numbers. Public
 //!   fields holding a connection id are named `connection`.
-//! - Public values have JSON, schema and TypeScript forms. Handles, errors,
-//!   and values carrying errors or caller-defined refusals are exceptions.
 //! - Errors use names ending in `Error` and are non-exhaustive.
 //!   [`Client`] uses one error type. A gated send also reports whether a
 //!   command was unsent, acknowledged, rejected or its outcome is unknown.
-//! - Open text fields keep vMix's spelling. Typed views return `Option`,
-//!   using an `of(&str)` classifier when one text determines the view.
-//!   Always-written text defaults to an empty string when absent. Unreported
-//!   numbers, flags and times use `Option`.
-//! - Lookups use the type of the field they match, or a typed view of the
-//!   fields that jointly identify a value.
-//! - Selectors are sent as given. Quantities saturate to their documented
-//!   range. Numbered function families share one set of conversions.
+//! - Public values have JSON, schema and TypeScript forms, and so do client
+//!   events and the connection errors they carry. Handles, builders, other
+//!   errors and values carrying caller-defined refusals have none.
 //! - Public enums and structs with public fields are non-exhaustive unless
 //!   the API defines a closed set.
 //! - The simulator is independent. It connects through protocol text or
@@ -75,8 +96,9 @@
 //! # JSON
 //!
 //! With `serde`, each public value type has a JSON form, described by the
-//! `schemars` JSON Schema and the `ts-rs` TypeScript type. Handles, errors
-//! and types carrying errors or caller-defined refusals have no JSON form.
+//! `schemars` JSON Schema and the `ts-rs` TypeScript type, and so do client
+//! events and the connection errors they carry. Handles, builders, other
+//! errors and types carrying caller-defined refusals have no JSON form.
 //!
 //! The JSON follows these conventions:
 //!
@@ -86,9 +108,14 @@
 //! - An absent optional value is `null`.
 //! - Durations are whole milliseconds, the unit vMix uses; a sub-millisecond
 //!   part is dropped.
-//! - Values vMix writes as a letter or number stay one: bus letters (`"M"`,
-//!   `"A"` to `"G"`), overlay channels, stingers and transition buttons
-//!   (numbers), and tally digits, activators, endpoints and functions (strings).
+//! - Values vMix writes as a letter, number or name stay one: bus letters
+//!   (`"M"`, `"A"` to `"G"`), overlay channels, stingers, transition
+//!   buttons, streams and mixes (numbers), open vocabularies such as an
+//!   input's type (their text), and tally digits, activators, endpoints and
+//!   functions (strings).
+//! - An I/O error in a client event is `{ "kind", "message" }`: the
+//!   [`ErrorKind`](std::io::ErrorKind) variant's name in camelCase and the
+//!   error's message.
 //!
 //! TypeScript declares millisecond fields as `number`, or `number | null`
 //! for optional values. Serde and JSON Schema retain the `u64` range, so
@@ -188,6 +215,7 @@ macro_rules! wire_text {
 pub mod activator;
 #[cfg(feature = "client")]
 pub mod client;
+mod command_text;
 pub mod endpoint;
 #[cfg(feature = "client")]
 mod error;
@@ -203,6 +231,7 @@ pub mod sim;
 pub mod state;
 pub mod switcher;
 pub mod tally;
+mod vocabulary;
 mod xml;
 
 pub use activator::Activator;
@@ -213,11 +242,12 @@ pub use client::{
 };
 pub use endpoint::{DEFAULT_PORT, Endpoint};
 #[cfg(feature = "client")]
-pub use error::{ConnectError, ConnectionError, Error};
+pub use error::{ArgumentError, ConnectError, ConnectionError, Error};
 pub use function::{Function, InputRef};
 pub use state::State;
 pub use tally::{Tally, TallyState};
-pub use xml::XmlError;
+pub use vocabulary::Unrecognised;
+pub use xml::{StructureError, XmlError};
 
 // Compile and run the README's examples as doctests so they track the API.
 #[cfg(all(doctest, feature = "client", feature = "sim"))]

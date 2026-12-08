@@ -19,7 +19,7 @@ use super::{
     clock::{self, ClockMode},
     command::Command,
     connection,
-    faults::{ConnectFaults, Faults},
+    faults::{AcceptFaults, Faults},
     observation::ObservationDelay,
     operator::{OperatorAction, ScheduleId, ScheduledOperatorAction},
     records::{AppliedEffect, Exchange, SimConnectionId},
@@ -28,7 +28,7 @@ use super::{
 };
 
 /// How long the `wait_for_*` methods wait unless
-/// [`SimBuilder::wait_timeout`] sets another limit.
+/// [`SimServerBuilder::wait_timeout`] sets another limit.
 pub const DEFAULT_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How long the server waits before accepting again after a failed accept,
@@ -118,12 +118,15 @@ impl fmt::Display for DocumentError {
 
 impl std::error::Error for DocumentError {}
 
-/// Configures and starts a [`SimServer`].
+/// Configures and starts a [`SimServer`]; [`SimServer::builder`] returns
+/// one. Unless a method changes it, the simulator serves [`BASELINE_XML`]
+/// on `127.0.0.1` at a port the system chooses, with a
+/// [`ClockMode::RealTime`] clock whose epoch is the moment it starts, the
+/// default [`Variants`], a recorded transcript, and a
+/// [`DEFAULT_WAIT_TIMEOUT`].
 ///
-/// By default the simulator serves [`BASELINE_XML`] on `127.0.0.1` at a port
-/// the system chooses, with a [`ClockMode::RealTime`] clock whose epoch is
-/// the moment it starts, the default [`Variants`], a recorded transcript,
-/// and a [`DEFAULT_WAIT_TIMEOUT`].
+/// [`start`](Self::start) starts it, inside a Tokio runtime, and fails on a
+/// document the simulator refuses or an address it cannot listen on.
 ///
 /// ```
 /// use std::time::Duration;
@@ -149,7 +152,7 @@ impl std::error::Error for DocumentError {}
 /// ```
 #[derive(Clone)]
 #[must_use = "a builder does nothing until it is started"]
-pub struct SimBuilder {
+pub struct SimServerBuilder {
     /// The document to serve; [`BASELINE_XML`] when `None`.
     xml: Option<String>,
     bind: SocketAddr,
@@ -161,7 +164,7 @@ pub struct SimBuilder {
     on_exchange: Option<ExchangeHook>,
 }
 
-impl Default for SimBuilder {
+impl Default for SimServerBuilder {
     fn default() -> Self {
         Self {
             xml: None,
@@ -176,9 +179,9 @@ impl Default for SimBuilder {
     }
 }
 
-impl fmt::Debug for SimBuilder {
+impl fmt::Debug for SimServerBuilder {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SimBuilder")
+        f.debug_struct("SimServerBuilder")
             .field("xml", &self.xml.as_ref().map(String::len))
             .field("bind", &self.bind)
             .field("clock", &self.clock)
@@ -191,7 +194,7 @@ impl fmt::Debug for SimBuilder {
     }
 }
 
-impl SimBuilder {
+impl SimServerBuilder {
     /// Serve `xml`, a vMix state document, instead of [`BASELINE_XML`].
     ///
     /// The document is stored as vMix sends it: a leading UTF-8 byte order
@@ -504,12 +507,12 @@ impl Drop for SimServer {
 impl SimServer {
     /// A builder that chooses the document, the address, the clock, the
     /// variants and the records.
-    pub fn builder() -> SimBuilder {
-        SimBuilder::default()
+    pub fn builder() -> SimServerBuilder {
+        SimServerBuilder::default()
     }
 
-    /// Start a simulator with the defaults of [`SimBuilder`]: shorthand for
-    /// `SimServer::builder().start()`.
+    /// Start a simulator with the defaults of [`SimServerBuilder`]: shorthand
+    /// for `SimServer::builder().start()`.
     ///
     /// # Errors
     ///
@@ -573,8 +576,8 @@ impl SimServer {
     }
 
     /// Every byte received and sent, in order, one row per command line or
-    /// write. Empty when [`SimBuilder::record_transcript`] turned recording
-    /// off.
+    /// write. Empty when [`SimServerBuilder::record_transcript`] turned
+    /// recording off.
     pub async fn transcript(&self) -> Vec<Exchange> {
         self.inner.state.lock().await.transcript.clone()
     }
@@ -607,9 +610,11 @@ impl SimServer {
 
 /// Waiting. Each method checks what has already happened first, then waits
 /// for changes until the wait timeout, [`DEFAULT_WAIT_TIMEOUT`] unless
-/// [`SimBuilder::wait_timeout`] set another.
+/// [`SimServerBuilder::wait_timeout`] set another.
 impl SimServer {
-    /// Wait for a received command line matching `predicate` and return it.
+    /// Return the first received command line, without its line ending,
+    /// that matches `predicate`, waiting up to the wait timeout for one.
+    ///
     /// Commands received before the call count. A later check may visit
     /// the same command again.
     ///
@@ -631,12 +636,13 @@ impl SimServer {
             .await
     }
 
-    /// Wait for a transcript row matching `predicate` and return it. Rows
-    /// recorded before the call count. A later check may visit the same
-    /// row again.
+    /// Return the first transcript row that matches `predicate`, waiting up
+    /// to the wait timeout for one. It reads the kept transcript, so it
+    /// times out when [`SimServerBuilder::record_transcript`] turned
+    /// recording off.
     ///
-    /// It reads the kept transcript, so it times out when
-    /// [`SimBuilder::record_transcript`] turned recording off.
+    /// Rows recorded before the call count. A later check may visit the
+    /// same row again.
     ///
     /// # Errors
     ///
@@ -650,13 +656,14 @@ impl SimServer {
             .await
     }
 
-    /// Wait for an applied effect matching `predicate` and return it.
-    /// Effects applied before the call count. A later check may visit the
-    /// same effect again.
+    /// Return the first applied effect that matches `predicate`, waiting up
+    /// to the wait timeout for one to apply.
     ///
-    /// A real-time clock applies effects as their time comes, and each check
-    /// first applies those whose time has come. A manual clock applies
-    /// effects only when another task [advances](Self::advance) it.
+    /// Effects applied before the call count. A later check may visit the
+    /// same effect again. A real-time clock applies effects as their time
+    /// comes, and each check first applies those whose time has come. A
+    /// manual clock applies effects only when another task
+    /// [advances](Self::advance) it.
     ///
     /// # Errors
     ///
@@ -677,8 +684,8 @@ impl SimServer {
             .await
     }
 
-    /// Wait until `connection` is closed. A connection that already closed
-    /// returns at once.
+    /// Return once `connection` is closed, waiting up to the wait timeout;
+    /// at once for a connection that already closed.
     ///
     /// # Errors
     ///
@@ -730,16 +737,17 @@ impl SimServer {
         self.inner.change(|state| state.operate(action, None)).await;
     }
 
-    /// Perform `action` at `offset` after [`epoch`](Self::epoch), and return
-    /// its identity.
+    /// Perform `action` when the simulator's clock reaches `offset`, a time
+    /// since [`epoch`](Self::epoch), and return its identity. An offset that
+    /// has already passed is performed at once.
     ///
-    /// The switcher performs it when its clock reaches the offset: in real
-    /// time from its own task, in manual time when [`advance`](Self::advance)
-    /// crosses the offset, and in both before any later command. Its effects
-    /// record the identity and the offset in
-    /// [`AppliedEffect::schedule`]. Effects of protocol commands due at the
-    /// same instant apply first. An offset that has already passed is
-    /// performed at once.
+    /// In real time the switcher performs it from its own task, and in
+    /// manual time when [`advance`](Self::advance) crosses the offset; in
+    /// both before any later command, and after the effects of protocol
+    /// commands due at the same instant. Its effects record the identity and
+    /// the offset in [`AppliedEffect::schedule`]. Until it is performed,
+    /// [`scheduled`](Self::scheduled) lists it and [`cancel`](Self::cancel)
+    /// withdraws it.
     pub async fn schedule(&self, offset: Duration, action: OperatorAction) -> ScheduleId {
         self.inner
             .change(|state| state.schedule(offset, action))
@@ -764,38 +772,104 @@ impl SimServer {
 /// document. None of them is vMix behaviour; each acts on the wire or the
 /// records as its documentation says.
 impl SimServer {
-    /// Replace the faults of connections accepted from now on.
-    pub async fn set_connect_faults(&self, faults: ConnectFaults) {
-        self.inner.state.lock().await.faults.connect = faults;
+    /// Change the [`AcceptFaults`] of connections accepted from now on, in
+    /// place: `update` runs once, before this returns, on the current set
+    /// under the server's lock. Connections already accepted are unaffected.
+    ///
+    /// Replacing every accept fault is
+    /// `update_accept_faults(|faults| *faults = AcceptFaults::default())`.
+    ///
+    /// ```
+    /// # use grafton_vmix::sim::{Banner, SimServer};
+    /// # async fn example(sim: &SimServer) {
+    /// sim.update_accept_faults(|faults| faults.banner = Banner::Omitted).await;
+    /// # }
+    /// ```
+    pub async fn update_accept_faults(&self, update: impl FnOnce(&mut AcceptFaults) + Send) {
+        update(&mut self.inner.state.lock().await.faults.accept);
     }
 
-    /// Replace the command faults of every connection without its own.
-    /// [`SimServer::set_next_connection_faults`] gives a connection not yet
-    /// accepted its own.
-    pub async fn set_faults(&self, faults: Faults) {
-        self.inner.state.lock().await.faults.server = faults;
+    /// Change the server-wide [`Faults`], the set every connection without
+    /// its own uses, in place: `update` runs once, before this returns, on
+    /// the current set under the server's lock, so a test can arm a one-shot
+    /// fault without restating the standing ones.
+    ///
+    /// A connection given its own set by
+    /// [`update_connection_faults`](Self::update_connection_faults) or
+    /// [`update_next_connection_faults`](Self::update_next_connection_faults)
+    /// does not use this one. Replacing every fault is
+    /// `update_faults(|faults| *faults = Faults::default())`.
+    ///
+    /// ```
+    /// # use std::time::Duration;
+    /// # use grafton_vmix::sim::SimServer;
+    /// # async fn example(sim: &SimServer) {
+    /// sim.update_faults(|faults| faults.reply_delay = Duration::from_millis(200)).await;
+    /// # }
+    /// ```
+    pub async fn update_faults(&self, update: impl FnOnce(&mut Faults) + Send) {
+        update(&mut self.inner.state.lock().await.faults.server);
     }
 
-    /// Give the open connection `connection` its own command faults, which
-    /// it uses instead of the server-wide ones until it closes. Returns
-    /// whether the connection was open: faults for one that is not are
-    /// discarded. [`SimServer::set_next_connection_faults`] gives the next
-    /// connection accepted its own.
-    pub async fn set_connection_faults(&self, connection: SimConnectionId, faults: Faults) -> bool {
+    /// Change, in place, the [`Faults`] of its own that the open connection
+    /// `connection` uses, and return whether it was open: `update` runs
+    /// once, before this returns, under the server's lock, and only for an
+    /// open connection.
+    ///
+    /// A connection without its own set first gets `Faults::default()` as
+    /// its own, which it then uses instead of the server-wide set until it
+    /// closes: `update_connection_faults(connection, |_| {})` gives it a set
+    /// with no faults, whatever the server-wide set holds. For a connection
+    /// that is not open, `update` does not run and nothing is kept.
+    ///
+    /// ```
+    /// # use grafton_vmix::sim::{SimConnectionId, SimServer};
+    /// # async fn example(sim: &SimServer, connection: SimConnectionId) {
+    /// // Close the connection when its next command arrives.
+    /// sim.update_connection_faults(connection, |faults| faults.close_after_commands = Some(0))
+    ///     .await;
+    /// # }
+    /// ```
+    pub async fn update_connection_faults(
+        &self,
+        connection: SimConnectionId,
+        update: impl FnOnce(&mut Faults) + Send,
+    ) -> bool {
         let mut state = self.inner.state.lock().await;
-        let open = state.connections.contains(&connection);
-        if open {
-            state.faults.connections.insert(connection, faults);
+        if !state.connections.contains(&connection) {
+            return false;
         }
-        open
+        update(state.faults.connections.entry(connection).or_default());
+        true
     }
 
-    /// Give the next connection accepted its own command faults, exactly as
-    /// if [`SimServer::set_connection_faults`] were called for it as it is
-    /// accepted, before its banner. That accept consumes them; a second call
-    /// before it replaces them. Open connections are unaffected.
-    pub async fn set_next_connection_faults(&self, faults: Faults) {
-        self.inner.state.lock().await.faults.next_connection = Some(faults);
+    /// Change, in place, the [`Faults`] the next connection accepted takes
+    /// as its own: `update` runs once, before this returns, under the
+    /// server's lock, on the pending set, which starts from
+    /// `Faults::default()` when none is pending.
+    ///
+    /// The next accept takes the pending set, before its banner, exactly as
+    /// if [`update_connection_faults`](Self::update_connection_faults) had
+    /// given it to that connection; a later update before that accept edits
+    /// the same set. Open connections are unaffected.
+    ///
+    /// ```
+    /// # use std::time::Duration;
+    /// # use grafton_vmix::sim::SimServer;
+    /// # async fn example(sim: &SimServer) {
+    /// sim.update_next_connection_faults(|faults| faults.xml_delay = Duration::from_secs(1)).await;
+    /// # }
+    /// ```
+    pub async fn update_next_connection_faults(&self, update: impl FnOnce(&mut Faults) + Send) {
+        update(
+            self.inner
+                .state
+                .lock()
+                .await
+                .faults
+                .next_connection
+                .get_or_insert_default(),
+        );
     }
 
     /// Delay the next FUNCTION, its effects and its reply, until the
@@ -838,24 +912,25 @@ impl SimServer {
         self.inner.state.lock().await.send_now(vec![line]);
     }
 
-    /// Serve `xml` from now on: the switcher's state changes with no
-    /// notification, as when the operator loads a project.
-    ///
-    /// The document is validated and stored as [`SimBuilder::xml`] stores
-    /// one. No effect is recorded, nothing is pushed, and nothing is listed
-    /// as uncharacterised. Queued effects and scheduled actions stay pending
-    /// and apply to the new document; the rest of the switcher's state, such
-    /// as a running transition or a configured stinger, is kept. A queued
-    /// effect names its input by number. One that names an input the new
-    /// document does not list changes nothing when it falls due and is then
-    /// listed by [`SimServer::uncharacterised`], so no bus or overlay ever
-    /// names an input the document does not list, and a queued cut or
-    /// Preview selection of the input the new document has on that bus
-    /// changes and pushes nothing. A document does not say what a Virtual
-    /// input was made from, so what the simulator knew of the ones
-    /// `CreateVirtualInput` made is forgotten. Queries report the new
-    /// document at once, whatever the [`ObservationDelay`]; effects still
+    /// Serve `xml` from now on, validated and stored as
+    /// [`SimServerBuilder::xml`] stores a document, or refuse it and change
+    /// nothing. The switcher's state changes with no notification, as when
+    /// the operator loads a project: no effect is recorded, nothing is
+    /// pushed, and nothing is listed as uncharacterised. Queries report the
+    /// new document at once, whatever the [`ObservationDelay`]; effects still
     /// held keep their pushes.
+    ///
+    /// Queued effects and scheduled actions stay pending and apply to the
+    /// new document; the rest of the switcher's state, such as a running
+    /// transition or a configured stinger, is kept. A queued effect names its
+    /// input by number. One that names an input the new document does not
+    /// list changes nothing when it falls due and is then listed by
+    /// [`SimServer::uncharacterised`], so no bus or overlay ever names an
+    /// input the document does not list, and a queued cut or Preview
+    /// selection of the input the new document has on that bus changes and
+    /// pushes nothing. A document does not say what a Virtual input was made
+    /// from, so what the simulator knew of the ones `CreateVirtualInput` made
+    /// is forgotten.
     ///
     /// # Errors
     ///

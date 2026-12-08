@@ -161,7 +161,8 @@ impl Function {
     ///
     /// Wire: `FUNCTION ReplaySetSpeed Value=0%2E5`
     #[must_use]
-    pub fn replay_set_speed(speed: f64) -> Self {
+    pub fn replay_set_speed(speed: impl Into<f64>) -> Self {
+        let speed = speed.into();
         let speed = if speed.is_nan() {
             1.0
         } else {
@@ -331,6 +332,10 @@ mod tests {
         assert_wire(
             Function::replay_set_speed(f64::NAN),
             "FUNCTION ReplaySetSpeed Value=1\r\n",
+        );
+        assert_wire(
+            Function::replay_set_speed(0),
+            "FUNCTION ReplaySetSpeed Value=0\r\n",
         );
     }
 }

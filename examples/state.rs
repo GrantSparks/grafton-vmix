@@ -34,7 +34,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     for input in &state.inputs {
         println!(
             "  {:>3}  {:<12} {}",
-            input.number, input.input_type, input.title
+            input.number,
+            input.kind.as_ref().map_or("", |kind| kind.as_str()),
+            input.title
         );
     }
     Ok(())

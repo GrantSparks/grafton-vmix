@@ -41,7 +41,7 @@ ts-rs = ["serde", "dep:ts-rs"]
 percent-encoding = "2.3.1"
 quick-xml = { version = "0.42", features = ["serialize", "overlapped-lists"] }
 schemars = { version = "1.2", optional = true }
-serde = { version = "1.0.194", features = ["derive"] }
+serde = { version = "1.0.194", features = ["derive", "rc"] }
 thiserror = "2.0"
 # The types whose serde form ts-rs cannot read (a `try_from`/`into` or a
 # `with` conversion) state their TypeScript type, and tests/typescript.rs

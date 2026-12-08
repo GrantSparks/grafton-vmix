@@ -3930,12 +3930,7 @@ mod tests {
             lines
         };
         let level = |input| vec![EffectKind::Volume { input, level: 50.0 }];
-        let audible = |input| {
-            vec![EffectKind::Mute {
-                input,
-                muted: false,
-            }]
-        };
+        let audible = |input| vec![EffectKind::Mute { input, on: false }];
         let shown = |input| {
             vec![EffectKind::Overlay {
                 channel: 1,

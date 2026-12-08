@@ -196,7 +196,7 @@ fn input_for<'a>(state: &'a State, config: &Value, role: &str) -> &'a Input {
     let identity = &config["inputs"][role];
     let mut matching = state.inputs.iter().filter(|input| {
         input.key == string(&identity["key"])
-            && input.input_type == string(&identity["type"])
+            && input.kind.as_ref().map(|kind| kind.as_str()) == Some(string(&identity["type"]))
             && input.title == string(&identity["title"])
     });
     let input = matching
@@ -223,7 +223,7 @@ fn cases(config: &Value, seed: &State) -> BTreeMap<String, String> {
     assert!(![program, preview].contains(&target.number), "third input");
     let mut cases = BTreeMap::from([(
         "subscription-control".to_owned(),
-        Function::preview_input(target.number).line(),
+        Function::from(Function::preview_input(target.number)).line(),
     )]);
     let groups = config["scenarios"]
         .as_array()
@@ -241,19 +241,19 @@ fn cases(config: &Value, seed: &State) -> BTreeMap<String, String> {
             .map(|(name, function)| {
                 (
                     format!("{name}-omitted-duration"),
-                    function.input(InputRef::Key(target.key.clone())).line(),
+                    Function::from(function.input(InputRef::Key(target.key.clone()))).line(),
                 )
             })
             .into_iter()
             .chain([(
                 "cut-with-input".into(),
-                Function::cut().input(target.number).line(),
+                Function::from(Function::cut().input(target.number)).line(),
             )])
             .collect(),
             "audio" => audio_cases(input_for(seed, config, "audio")),
             "ptz" => {
                 let target = input_for(seed, config, "ptzTarget");
-                assert_eq!(target.input_type, "Virtual");
+                assert_eq!(target.kind, Some(grafton_vmix::state::InputKind::Virtual));
                 vec![(
                     "ptz-virtual-recall".into(),
                     Function::ptz_move_to_virtual_input_position(InputRef::Key(target.key.clone()))
@@ -341,10 +341,10 @@ fn probe_duration(name: &str, command: &str, expected: &str) -> u64 {
 fn audio_field(state: &State, name: &str, number: u32) -> Option<f64> {
     let input = || state.input(number)?.audio.as_ref();
     match name {
-        "audio-input-level" | "audio-input-fade" => input()?.volume,
+        "audio-input-level" | "audio-input-fade" => input()?.amplitude,
         "audio-input-mute" => input()?.muted.map(|value| f64::from(u8::from(value))),
-        "audio-master-level" => state.audio.master?.volume,
-        "audio-headphones-level" => state.audio.master?.headphones_volume,
+        "audio-master-level" => state.audio.master?.amplitude,
+        "audio-headphones-level" => state.audio.master?.headphones_amplitude,
         _ => unreachable!("known audio case"),
     }
 }

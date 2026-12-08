@@ -5,6 +5,14 @@ use std::time::Duration;
 use crate::function::{Function, InputRef};
 
 /// The kind of input `AddInput` creates, the part of its value before `|`.
+///
+/// This is the `AddInput` vocabulary, not the state document's: an input
+/// added as [`AddInputKind::Colour`] reads back with the kind
+/// [`InputKind::Colour`](crate::state::InputKind::Colour), and the kinds no
+/// capture adds read back as whatever type vMix writes for them.
+///
+/// Evidence: in `added-inputs-20261208`, `AddInput Value=Colour|#FF0000`
+/// added an input that the state document wrote with `type="Colour"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -66,32 +74,57 @@ impl Function {
         Self::known("RemoveInput").param("Input", input.into())
     }
 
+    /// `CreateVirtualInput`: add a virtual input that shows `input`.
+    ///
+    /// vMix lists the new input after every other, with the type
+    /// `Virtual`, and titles it `Virtual - ` and the title of `input`, with
+    /// that title alone as its short title (see [`Function::set_input_name`]
+    /// for how its name changes later).
+    ///
+    /// Wire: `FUNCTION CreateVirtualInput Input=3`
+    ///
+    /// # Evidence
+    ///
+    /// In `virtual-created` of `added-inputs-20261208`,
+    /// `CreateVirtualInput Input=<key>` of input 23, a Colour input titled
+    /// `Capture Source`, was answered `FUNCTION OK Completed` and added
+    /// input 25 of type `Virtual`, titled `Virtual - Capture Source` with
+    /// the short title `Capture Source`.
+    #[must_use]
+    pub fn create_virtual_input(input: impl Into<InputRef>) -> Self {
+        Self::known("CreateVirtualInput").param("Input", input.into())
+    }
+
     /// `SetInputName`: rename an input, changing its title.
     ///
-    /// vMix 29.0.0.47 reads two names apart from the rest, as
-    /// `added-inputs-20261208` shows:
+    /// Two names are read apart from the rest:
     ///
-    /// - An empty `name` gives the input its default name back. A Colour
-    ///   input renamed `Capture Shared` was titled `Colour` again
-    ///   (`title-reset`).
+    /// - An empty `name` gives the input its default name back.
     /// - A `name` equal to the default name is ignored, and the input keeps
-    ///   the name it has: `Colour` left that input titled `Capture Shared`
-    ///   (`title-reset`). So only an empty `name` returns an input to its
+    ///   the name it has. So only an empty `name` returns an input to its
     ///   default name.
     ///
     /// A virtual input's default name is the title of the input it was made
     /// from, and vMix titles a virtual input `Virtual - ` and its name, with
-    /// the name alone as its short title. One made from an input titled
-    /// `Capture Source` was titled `Virtual - Capture Source`, and
-    /// `Virtual - Colour` once that input had its default name back
-    /// (`virtual-created`). Named `Capture Shared`, it was titled
-    /// `Virtual - Capture Shared`, and kept that title when its source was
-    /// renamed `Capture Source`. The name `Capture Source` was then ignored,
-    /// the name `Virtual - Capture Source` titled it
-    /// `Virtual - Virtual - Capture Source`, and an empty name titled it
-    /// `Virtual - Capture Source` (`virtual-title`).
+    /// the name alone as its short title.
     ///
     /// Wire: `FUNCTION SetInputName Input=3&Value=Camera%201`
+    ///
+    /// # Evidence
+    ///
+    /// vMix 29.0.0.47 in `added-inputs-20261208`. A Colour input renamed
+    /// `Capture Shared` was titled `Colour` again by an empty name, and the
+    /// name `Colour` left it titled `Capture Shared` (`title-reset`).
+    ///
+    /// A virtual input made from an input titled `Capture Source` was
+    /// titled `Virtual - Capture Source`, and `Virtual - Colour` once that
+    /// input had its default name back (`virtual-created`). Named
+    /// `Capture Shared`, it was titled `Virtual - Capture Shared`, and kept
+    /// that title when its source was renamed `Capture Source`. The name
+    /// `Capture Source` was then ignored, the name
+    /// `Virtual - Capture Source` titled it
+    /// `Virtual - Virtual - Capture Source`, and an empty name titled it
+    /// `Virtual - Capture Source` (`virtual-title`).
     #[must_use]
     pub fn set_input_name(input: impl Into<InputRef>, name: &str) -> Self {
         Self::known("SetInputName")
@@ -148,7 +181,8 @@ impl Function {
     ///
     /// Wire: `FUNCTION SetRate Input=3&Value=0%2E5`
     #[must_use]
-    pub fn set_rate(input: impl Into<InputRef>, rate: f64) -> Self {
+    pub fn set_rate(input: impl Into<InputRef>, rate: impl Into<f64>) -> Self {
+        let rate = rate.into();
         let rate = if rate.is_nan() {
             1.0
         } else {
@@ -197,6 +231,21 @@ mod tests {
         assert_wire(
             Function::remove_input(InputRef::Key("a1b2-c3".into())),
             "FUNCTION RemoveInput Input=a1b2%2Dc3\r\n",
+        );
+    }
+
+    #[test]
+    fn create_virtual_input_line() {
+        assert_wire(
+            Function::create_virtual_input(3),
+            "FUNCTION CreateVirtualInput Input=3\r\n",
+        );
+        // The request of `virtual-created` in `added-inputs-20261208`.
+        assert_wire(
+            Function::create_virtual_input(InputRef::Key(
+                "1a58b4f4-b0c0-4818-ac1c-b358679833bb".into(),
+            )),
+            "FUNCTION CreateVirtualInput Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb\r\n",
         );
     }
 
@@ -260,6 +309,14 @@ mod tests {
         assert_wire(
             Function::set_rate(3, f64::NAN),
             "FUNCTION SetRate Input=3&Value=1\r\n",
+        );
+        assert_wire(
+            Function::set_rate(3, 2),
+            "FUNCTION SetRate Input=3&Value=2\r\n",
+        );
+        assert_wire(
+            Function::set_rate(3, 1.5_f32),
+            "FUNCTION SetRate Input=3&Value=1%2E5\r\n",
         );
     }
 }

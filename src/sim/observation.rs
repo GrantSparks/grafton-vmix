@@ -5,7 +5,11 @@ use std::time::Duration;
 
 use super::{records::Sequence, switcher::State};
 
-/// When clients observe an applied effect.
+/// When clients observe an applied effect: as it applies, a fixed time
+/// after it on the simulator's clock, or once a later FUNCTION is
+/// acknowledged. A simulator starts with [`Immediate`](Self::Immediate), and
+/// [`SimServer::set_observation_delay`](super::SimServer::set_observation_delay)
+/// selects another for effects applied from then on.
 ///
 /// A held effect's subscribed TALLY and ACTS pushes are withheld, and the
 /// XML, XMLTEXT, TALLY and ACTS queries keep reporting the state before it,

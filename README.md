@@ -41,8 +41,9 @@ tally and activator types, switcher semantics, preset parser) that also builds f
 `wasm32-unknown-unknown`, with or without `serde`, `schemars` and `ts-rs`.
 
 JSON uses camelCase field names and whole milliseconds for durations. JSON Schema and
-TypeScript describe what `serde` writes. Handles, errors and values carrying errors or
-caller-defined refusals are outside the JSON API. The
+TypeScript describe what `serde` writes. Client events and the connection errors they carry
+have JSON too; handles, builders, other errors and values carrying caller-defined refusals
+are outside the JSON API. The
 [crate documentation](https://docs.rs/grafton-vmix/latest/grafton_vmix/#json) has the
 details, including the ts-rs setting for `u64` values.
 
@@ -134,7 +135,7 @@ async fn take(client: &Client, operator_has_control: fn() -> bool) {
         Delivery::Rejected(reason) => println!("vMix refused: {reason}"),
         Delivery::Unsent(Unsent::Refused(why)) => println!("not sent: {why}"),
         Delivery::Unsent(_) => println!("not sent: no connection"),
-        Delivery::Unknown(reason) => println!("may or may not have run: {reason}"),
+        Delivery::OutcomeUnknown(reason) => println!("may or may not have run: {reason}"),
     }
 }
 ```
@@ -152,8 +153,9 @@ let xml = r#"<vmix><version>29.0.0.47</version><inputs>
 let state: State = xml.parse()?;
 assert_eq!(state.preview_input().map(|input| input.title.as_str()), Some("Camera 1"));
 let audio = state.inputs[1].audio.as_ref().expect("an NDI input carries audio");
-assert_eq!(audio.level(), Some(50.0)); // level() is the fader position
-assert_eq!(state.inputs[1].playback(), Some(grafton_vmix::state::Playback::Running));
+assert_eq!(audio.amplitude, Some(6.25)); // the volume attribute, linear
+assert_eq!(audio.level(), Some(50.0)); // level() is the fader position SetVolume takes
+assert_eq!(state.inputs[1].playback, Some(grafton_vmix::state::Playback::Running));
 assert_eq!(audio.solo, None); // a value vMix did not report is None
 assert_eq!(state.tally().as_str(), "12");
 # Ok::<(), grafton_vmix::state::StateError>(())
@@ -178,9 +180,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = Client::new();
     client.connect(sim.local_addr()).await?;
 
-    client.function(Function::preview_input(2)).await?;
+    let preview: Function = Function::preview_input(2).into();
+    client.function(preview.clone()).await?;
     assert_eq!(client.state().await?.preview, Some(2));
-    assert_eq!(sim.functions().await, [Function::preview_input(2).to_string()]);
+    assert_eq!(sim.functions().await, [preview.to_string()]);
     assert!(sim.uncharacterised().await.is_empty());
     Ok(())
 }

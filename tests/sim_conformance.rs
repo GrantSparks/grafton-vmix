@@ -3813,7 +3813,7 @@ fn built_documents_parse_with_the_state_model() {
             (
                 input.number,
                 input.title.as_str(),
-                input.input_type.as_str(),
+                input.kind.as_ref().map_or("", |kind| kind.as_str()),
             )
         })
         .collect();
@@ -3839,23 +3839,22 @@ fn built_documents_parse_with_the_state_model() {
         .iter()
         .map(|output| {
             (
-                output.output_type.as_str(),
+                output.kind.as_ref().map_or("", |kind| kind.as_str()),
                 output.number,
-                output.source.as_str(),
-                output.input,
-                output.mix,
+                output.source.clone(),
             )
         })
         .collect();
+    let shows = Some(grafton_vmix::function::OutputSource::Output);
     assert_eq!(
         outputs,
         [
-            ("fullscreen", 1, "Output", None, None),
-            ("fullscreen", 2, "Output", None, None),
-            ("output", 1, "Output", None, None),
-            ("output", 2, "Output", None, None),
-            ("output", 3, "Output", None, None),
-            ("output", 4, "Output", None, None),
+            ("fullscreen", 1, shows.clone()),
+            ("fullscreen", 2, shows.clone()),
+            ("output", 1, shows.clone()),
+            ("output", 2, shows.clone()),
+            ("output", 3, shows.clone()),
+            ("output", 4, shows),
         ]
     );
 }
@@ -3916,7 +3915,7 @@ fn predicted_replies(state: &grafton_vmix::State) -> Vec<(String, String)> {
         for (attribute, expected) in [
             ("number", number.as_str()),
             ("key", input.key.as_str()),
-            ("type", input.input_type.as_str()),
+            ("type", input.kind.as_ref().map_or("", |kind| kind.as_str())),
             ("title", input.title.as_str()),
             ("shortTitle", input.short_title.as_str()),
         ] {

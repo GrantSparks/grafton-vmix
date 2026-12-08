@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use super::*;
+use crate::StructureError;
 use crate::function::AudioBus;
 
 const SAMPLE: &str = r#"<vmix><version>29.0.0.47</version><edition>Max</edition><preset>C:\Shows\show.vmix</preset><inputs><input key="k1" number="1" type="NDI" title="Cam 1" shortTitle="Cam 1" state="Running" position="0" duration="0" loop="False" muted="False" volume="6.25" balance="0" solo="False" soloPFL="False" audiobusses="MA" meterF1="0.5" meterF2="0.25" gainDb="3" selectedIndex="0">Cam 1</input><input key="k2" number="2" type="Colour" title="Black" shortTitle="Black" state="Paused" position="1500" duration="60000" loop="True">Black</input><input key="k3" number="3" type="GT" title="Lower third" shortTitle="Lower third" state="Running" position="0" duration="0" loop="False">lower.gtzip<text index="0" name="Headline.Text">Hello</text><color index="0" name="Backdrop.Fill.Color">#173E5A</color><text index="1" name="Sub.Text">World</text></input></inputs><outputs><output type="fullscreen" number="1" source="Output" /><output type="output" number="1" source="Output" ndi="True" /></outputs><overlays><overlay number="1" /><overlay number="2">3</overlay></overlays><preview>2</preview><active>1</active><fadeToBlack>False</fadeToBlack><transitions><transition number="1" effect="Fade" duration="500" /><transition number="2" effect="CubeZoom" duration="1000" /></transitions><recording>True</recording><external>False</external><streaming>False</streaming><playList>False</playList><multiCorder>False</multiCorder><fullscreen>False</fullscreen><audio><master volume="31.64063" muted="True" meterF1="0.1" meterF2="0.2" headphonesVolume="100" /></audio><dynamic><input1>k1</input1><input2></input2><input3></input3><input4></input4><value1>x</value1><value2></value2><value3></value3><value4></value4></dynamic></vmix>"#;
@@ -29,12 +30,12 @@ fn parses_the_top_level_document() {
 fn parses_inputs_with_audio_and_playback() {
     let state = State::parse(SAMPLE).unwrap();
     let camera = &state.inputs[0];
-    assert_eq!(camera.kind(), Some(InputKind::Ndi));
-    assert_eq!(camera.state, "Running");
+    assert_eq!(camera.kind, Some(InputKind::Ndi));
+    assert_eq!(camera.playback, Some(Playback::Running));
     assert_eq!(camera.text, "Cam 1");
     let audio = camera.audio.as_ref().unwrap();
     assert_eq!(audio.muted, Some(false));
-    assert_eq!(audio.volume, Some(6.25));
+    assert_eq!(audio.amplitude, Some(6.25));
     assert_eq!(audio.level(), Some(50.0));
     assert_eq!(audio.gain_db, Some(3.0));
     assert!(
@@ -45,8 +46,8 @@ fn parses_inputs_with_audio_and_playback() {
     assert_eq!(camera.selected_index, Some(0));
 
     let colour = &state.inputs[1];
-    assert_eq!(colour.kind(), Some(InputKind::Colour));
-    assert_eq!(colour.state, "Paused");
+    assert_eq!(colour.kind, Some(InputKind::Colour));
+    assert_eq!(colour.playback, Some(Playback::Paused));
     assert_eq!(colour.position, Some(Duration::from_millis(1500)));
     assert_eq!(colour.duration, Some(Duration::from_secs(60)));
     assert_eq!(colour.looping, Some(true));
@@ -57,7 +58,7 @@ fn parses_inputs_with_audio_and_playback() {
 fn keeps_title_fields_in_document_order_and_the_element_text() {
     let state = State::parse(SAMPLE).unwrap();
     let title = &state.inputs[2];
-    assert_eq!(title.kind(), Some(InputKind::Gt));
+    assert_eq!(title.kind, Some(InputKind::Gt));
     assert_eq!(title.text, "lower.gtzip");
     let fields: Vec<_> = title
         .fields
@@ -87,7 +88,7 @@ fn parses_overlays_transitions_outputs_audio_and_dynamic_slots() {
     assert_eq!(state.overlay(1).map(|overlay| overlay.input), Some(None));
     assert_eq!(state.overlay(2).map(|overlay| overlay.input), Some(Some(3)));
     let cube = state.transition(2).unwrap();
-    assert_eq!(cube.effect, "CubeZoom");
+    assert_eq!(cube.effect, Some(TransitionEffect::CubeZoom));
     assert_eq!(cube.duration, Some(Duration::from_secs(1)));
     assert_eq!(state.outputs.len(), 2);
     // vMix writes `ndi` only on outputs sent over NDI.
@@ -105,63 +106,89 @@ fn parses_overlays_transitions_outputs_audio_and_dynamic_slots() {
 
 #[test]
 fn an_output_reads_the_input_or_the_mix_it_shows() {
-    let output = |row: &str| {
+    let source = |row: &str| {
         let state = State::parse(&format!("<vmix><outputs>{row}</outputs></vmix>")).unwrap();
-        state.outputs[0].clone()
+        state.outputs[0].source.clone()
     };
+    let row = |attributes: &str| {
+        source(&format!(
+            r#"<output type="output" number="2" {attributes} />"#
+        ))
+    };
+    let mix = |number: u32| Some(OutputSource::Mix(MixNumber::try_from(number).unwrap()));
+    let input = |number: u32| Some(OutputSource::Input(InputRef::from(number)));
     // The rows `output-sources-20261207` shows after `SetOutput2` with
-    // `Value=Input&Input=1`, `Value=Mix&Mix=1` and `Value=Preview`.
-    let on_input = output(r#"<output type="output" number="2" source="Input" inputNumber="1" />"#);
+    // `Value=Input&Input=1`, `Value=Mix&Mix=1` and `Value=Preview`. The
+    // `mix` attribute counts from 0, as the `Mix` parameter does.
+    assert_eq!(row(r#"source="Input" inputNumber="1""#), input(1));
+    assert_eq!(row(r#"source="Mix" mix="1""#), mix(2));
+    assert_eq!(row(r#"source="Preview""#), Some(OutputSource::Preview));
+    // Mix 0 is the main mix, the one `Mix=0` sent. Input 0 is no input, as
+    // on a bus or an overlay channel; no capture writes it.
     assert_eq!(
-        (on_input.source.as_str(), on_input.input, on_input.mix),
-        ("Input", Some(1), None)
+        row(r#"source="Mix" mix="0""#),
+        Some(OutputSource::Mix(MixNumber::MAIN))
     );
-    let on_mix = output(r#"<output type="output" number="2" source="Mix" mix="1" />"#);
     assert_eq!(
-        (on_mix.source.as_str(), on_mix.input, on_mix.mix),
-        ("Mix", None, Some(1))
+        row(r#"source="Input" inputNumber="0""#),
+        Some(OutputSource::from("Input"))
     );
-    let plain = output(r#"<output type="output" number="2" source="Preview" />"#);
-    assert_eq!((plain.input, plain.mix), (None, None));
-    // Mix 0 is a mix, the one `Mix=0` sent, not the absence of one. Input 0
-    // is no input, as on a bus or an overlay channel; no capture writes it.
-    let main = output(r#"<output type="output" number="2" source="Mix" mix="0" />"#);
-    assert_eq!(main.mix, Some(0));
-    let none = output(r#"<output type="output" number="2" source="Input" inputNumber="0" />"#);
-    assert_eq!(none.input, None);
     // The rows `output-parameters-20261208` shows after `SetOutput2` with
     // `Value=Mix&Mix=-1` and `Value=Mix&Mix=1000`
     // (`output2-mix-negative-sweep`, `output2-mix-sweep`): a source that is
-    // a number, read as written, and an input the document of 22 inputs
+    // a number, kept as written, and an input the document of 22 inputs
     // does not list.
-    let numbered = output(r#"<output type="output" number="2" source="39" />"#);
-    assert_eq!(
-        (numbered.source.as_str(), numbered.input, numbered.mix),
-        ("39", None, None)
+    let numbered = row(r#"source="39""#);
+    assert!(
+        matches!(&numbered, Some(OutputSource::Other(text)) if text.as_str() == "39"),
+        "{numbered:?}"
     );
-    let unlisted =
-        output(r#"<output type="output" number="2" source="Input" inputNumber="941" />"#);
-    assert_eq!(
-        (unlisted.source.as_str(), unlisted.input, unlisted.mix),
-        ("Input", Some(941), None)
-    );
+    assert_eq!(row(r#"source="Input" inputNumber="941""#), input(941));
 
-    // Each number is read through surrounding whitespace, and one that does
-    // not read costs only itself.
-    let spaced =
-        output(r#"<output type="output" number="2" source="Input" inputNumber=" 3 " mix=" 2 " />"#);
-    assert_eq!((spaced.input, spaced.mix), (Some(3), Some(2)));
+    // Names compare ignoring ASCII case; other text is kept as written.
+    assert_eq!(row(r#"source="multiview""#), Some(OutputSource::MultiView));
+    assert_eq!(row(r#"source="INPUT" inputNumber="2""#), input(2));
+    assert_eq!(row(r#"source="mix" mix="3""#), mix(4));
+    let odd = row(r#"source=" Program Feed ""#);
+    assert!(
+        matches!(&odd, Some(OutputSource::Other(text)) if text.as_str() == "Program Feed"),
+        "{odd:?}"
+    );
+    // No source, or a blank one, is no source.
+    assert_eq!(row(r#"inputNumber="1""#), None);
+    assert_eq!(row(r#"source=" " mix="1""#), None);
+
+    // Each number is read through surrounding whitespace, and a source whose
+    // number does not read is kept as written.
+    assert_eq!(row(r#"source="Input" inputNumber=" 3 ""#), input(3));
+    assert_eq!(row(r#"source="Mix" mix=" 2 ""#), mix(3));
     for value in ["", " ", "one", "-1", "1.5", "4294967296"] {
-        let odd = output(&format!(
-            r#"<output type="output" number="2" source="Input" inputNumber="{value}" mix="{value}" />"#
-        ));
-        assert_eq!((odd.input, odd.mix), (None, None), "{value:?}");
         assert_eq!(
-            (odd.output_type.as_str(), odd.number, odd.source.as_str()),
-            ("output", 2, "Input"),
+            row(&format!(r#"source="Input" inputNumber="{value}""#)),
+            Some(OutputSource::from("Input")),
+            "{value:?}"
+        );
+        assert_eq!(
+            row(&format!(r#"source="Mix" mix="{value}""#)),
+            Some(OutputSource::from("Mix")),
             "{value:?}"
         );
     }
+    // The last `mix` a u32 holds names no mix a MixNumber can hold.
+    assert_eq!(
+        row(r#"source="Mix" mix="4294967295""#),
+        Some(OutputSource::from("Mix"))
+    );
+    // The other attributes do not depend on the source.
+    let state = State::parse(
+        r#"<vmix><outputs><output type="Output" number="2" source="Input" inputNumber="x" /></outputs></vmix>"#,
+    )
+    .unwrap();
+    let output = &state.outputs[0];
+    assert_eq!(
+        (&output.kind, output.number),
+        (&Some(OutputKind::Output), 2)
+    );
 }
 
 #[test]
@@ -180,7 +207,7 @@ fn an_unreadable_value_never_fails_the_document() {
     assert_eq!(state.program, None);
     let audio = state.inputs[0].audio.as_ref().unwrap();
     assert_eq!(
-        (audio.muted, audio.volume, audio.level()),
+        (audio.muted, audio.amplitude, audio.level()),
         (None, None, None)
     );
     // The input's other values still read.
@@ -229,8 +256,11 @@ fn unknown_elements_and_attributes_are_skipped() {
         r#"<vmix><future a="b"><nested/></future><inputs><input key="k" number="1" type="Video" title="T" novel="x"><position x="1"/>T</input></inputs><audio><busH volume="1"/><bus volume="1"/><future/></audio></vmix>"#,
     )
     .unwrap();
-    assert_eq!(state.inputs[0].kind(), None);
-    assert_eq!(state.inputs[0].input_type, "Video");
+    assert!(
+        matches!(&state.inputs[0].kind, Some(InputKind::Other(text)) if text.as_str() == "Video"),
+        "{:?}",
+        state.inputs[0].kind
+    );
     assert_eq!(state.inputs[0].text, "T");
     assert!(state.inputs[0].fields.is_empty());
     assert!(state.audio.buses.is_empty() && state.audio.master.is_none());
@@ -267,12 +297,12 @@ fn parses_through_from_str() {
     );
 }
 
-/// The number of the input `find_input` selects for `input`.
+/// The number of the input [`State::input`] selects for `input`.
 fn selected(state: &State, input: impl Into<InputRef>) -> Option<u32> {
-    state.find_input(&input.into()).map(|input| input.number)
+    state.input(input).map(|input| input.number)
 }
 
-/// The number of the input `find_input` selects for `token`, which is the
+/// The number of the input [`State::input`] selects for `token`, which is the
 /// same whichever variant renders the token.
 fn named(state: &State, token: &str) -> Option<u32> {
     let as_title = selected(state, InputRef::Title(token.to_owned()));
@@ -354,11 +384,57 @@ fn titled(title: &str) -> State {
 }
 
 #[test]
+fn lookups_take_the_selectors_functions_take() {
+    use crate::function::{OverlayChannel, TransitionButton};
+
+    let state = State::parse(&SAMPLE.replace(
+        "</vmix>",
+        r#"<mix number="2"><preview>3</preview><active>2</active></mix></vmix>"#,
+    ))
+    .unwrap();
+    assert_eq!(state.input(1).map(|input| input.key.as_str()), Some("k1"));
+    assert_eq!(
+        state.input(&state.inputs[2]).map(|input| input.number),
+        Some(3)
+    );
+    assert_eq!(
+        state
+            .overlay(OverlayChannel::Two)
+            .and_then(|overlay| overlay.input),
+        Some(3)
+    );
+    assert_eq!(
+        state
+            .transition(TransitionButton::Two)
+            .and_then(|button| button.effect.clone()),
+        Some(TransitionEffect::CubeZoom)
+    );
+    let second = MixNumber::try_from(2).unwrap();
+    assert_eq!(state.mix(second).and_then(|mix| mix.preview), Some(3));
+    assert_eq!(state.mix(MixNumber::MAIN), None);
+    // A bare number literal selects the same row as the typed number.
+    assert_eq!(state.overlay(2), state.overlay(OverlayChannel::Two));
+    assert_eq!(state.transition(2), state.transition(TransitionButton::Two));
+    assert_eq!(state.mix(2), state.mix(second));
+    // Output 1 has no slot, and its id finds it.
+    let output1 = OutputId {
+        kind: OutputKind::Output,
+        number: 1,
+    };
+    assert_eq!(state.output(output1), Some(&state.outputs[1]));
+    assert_eq!(
+        state.output(OutputSlot::Fullscreen),
+        Some(&state.outputs[0])
+    );
+    assert_eq!(state.output(OutputSlot::Output2), None);
+}
+
+#[test]
 fn finds_inputs_the_way_an_input_parameter_selects_them() {
     let state = State::parse(SAMPLE).unwrap();
     assert_eq!(
         state
-            .find_input(&InputRef::Number(2))
+            .input(InputRef::from(2))
             .map(|input| input.key.as_str()),
         Some("k2")
     );
@@ -372,7 +448,7 @@ fn finds_inputs_the_way_an_input_parameter_selects_them() {
 }
 
 #[test]
-fn find_input_selects_none_for_an_empty_token() {
+fn input_lookup_selects_none_for_an_empty_token() {
     // `output2-input-empty` in `output-parameters-20261208`, and in
     // `bus-inputs-20261208` `volume-input-empty`, `preview-input-empty`,
     // `cut-direct-input-empty`, `active-input-empty`, `audio-input-empty`
@@ -383,7 +459,7 @@ fn find_input_selects_none_for_an_empty_token() {
 }
 
 #[test]
-fn find_input_reads_a_number_as_vmix_reads_one() {
+fn input_lookup_reads_a_number_as_vmix_reads_one() {
     let state = listing(&[]);
     // In `output-parameters-20261208`: `output2-input`, `output2-input-plus`
     // and `output2-input-leading-zero`; `1` behind a space, a tab, a line
@@ -423,7 +499,7 @@ fn find_input_reads_a_number_as_vmix_reads_one() {
 }
 
 #[test]
-fn find_input_selects_the_buses_by_zero_and_minus_one() {
+fn input_lookup_selects_the_buses_by_zero_and_minus_one() {
     // `volume-input-zero` and `volume-input-minus-one` in
     // `bus-inputs-20261208`, with input 3 on Program and input 2 on Preview:
     // 0 is the input on Preview and -1 the input on Program.
@@ -468,7 +544,7 @@ fn find_input_selects_the_buses_by_zero_and_minus_one() {
 }
 
 #[test]
-fn find_input_never_reads_a_number_as_a_title() {
+fn input_lookup_never_reads_a_number_as_a_title() {
     // In `added-inputs-20261208`, with input 23 titled as the token:
     // `title-later-number` and `title-later-number-behind-zero` showed input
     // 24, and `title-unlisted-number`, where no input is numbered 25, none.
@@ -512,7 +588,7 @@ fn find_input_never_reads_a_number_as_a_title() {
 }
 
 #[test]
-fn find_input_reads_what_is_no_number_as_a_title() {
+fn input_lookup_reads_what_is_no_number_as_a_title() {
     // `title-past-largest-number` in `added-inputs-20261208`: one past the
     // largest 32-bit integer is no number, and showed the input titled so.
     assert_eq!(named(&titled("2147483648"), "2147483648"), Some(23));
@@ -561,7 +637,7 @@ fn find_input_reads_what_is_no_number_as_a_title() {
 }
 
 #[test]
-fn find_input_reads_a_guid_in_each_of_five_forms_as_a_key() {
+fn input_lookup_reads_a_guid_in_each_of_five_forms_as_a_key() {
     let state = listing(&[]);
     // The key of input 1 as `output-parameters-20261208` sent it:
     // `output2-input-key-without-hyphens`, `output2-input-key`,
@@ -610,7 +686,7 @@ fn find_input_reads_a_guid_in_each_of_five_forms_as_a_key() {
 }
 
 #[test]
-fn find_input_never_reads_a_guid_as_a_title() {
+fn input_lookup_never_reads_a_guid_as_a_title() {
     // In `added-inputs-20261208`: `title-later-key`, with input 23 titled
     // with the key of input 24, and `title-earlier-key`, with input 24
     // titled with the key of input 23.
@@ -657,7 +733,7 @@ fn find_input_never_reads_a_guid_as_a_title() {
 }
 
 #[test]
-fn find_input_takes_the_first_input_with_the_title_or_the_short_title() {
+fn input_lookup_takes_the_first_input_with_the_title_or_the_short_title() {
     let state = listing(&[]);
     // `output2-input-title` in `output-parameters-20261208`: the title of
     // input 1, which the later virtual input 6 has for its short title.
@@ -719,7 +795,7 @@ fn find_input_takes_the_first_input_with_the_title_or_the_short_title() {
 }
 
 #[test]
-fn find_input_matches_a_key_that_is_no_guid_before_any_title() {
+fn input_lookup_matches_a_key_that_is_no_guid_before_any_title() {
     // vMix writes every key as a GUID, so no capture shows such a key.
     let state = State::parse(
         r#"<vmix><inputs><input key="k1" number="1" title="Same"/><input key="Same" number="2" title="k3"/><input key="k3" number="3" title="Same"/><input key="É" number="4" title="same"/><input key="k5" number="5" title="Other"/><input key="k6" number="6" title="Other"/></inputs></vmix>"#,
@@ -770,7 +846,7 @@ fn an_input_converts_to_its_key_or_else_its_number_or_else_its_title() {
     )
     .unwrap();
     assert_eq!(InputRef::from(&state.inputs[0]), InputRef::Key("k1".into()));
-    assert_eq!(InputRef::from(&state.inputs[1]), InputRef::Number(2));
+    assert_eq!(InputRef::from(&state.inputs[1]), InputRef::from(2));
     // Without a number an input reads as number 0, the token of Preview: it
     // is named by its title, and selects itself and not the input on Preview.
     assert_eq!(
@@ -778,14 +854,14 @@ fn an_input_converts_to_its_key_or_else_its_number_or_else_its_title() {
         InputRef::Title("C".into())
     );
     for input in &state.inputs[..3] {
-        assert_eq!(state.find_input(&input.into()), Some(input));
+        assert_eq!(state.input(input), Some(input));
     }
     // An input with nothing to name it converts to a token that selects none.
     assert_eq!(
         InputRef::from(&state.inputs[3]),
         InputRef::Title(String::new())
     );
-    assert_eq!(state.find_input(&(&state.inputs[3]).into()), None);
+    assert_eq!(state.input(&state.inputs[3]), None);
 }
 
 #[test]
@@ -822,7 +898,7 @@ fn tally_reports_program_overlays_and_preview() {
 
 #[test]
 fn level_conversion_matches_the_vmix_fader() {
-    for (gain, level) in [
+    for (amplitude, level) in [
         (100.0, 100.0),
         (31.64063, 75.0),
         (6.25, 50.0),
@@ -830,13 +906,17 @@ fn level_conversion_matches_the_vmix_fader() {
         (0.01, 10.0),
         (0.0, 0.0),
     ] {
-        assert_eq!(gain_to_level(gain), level, "gain {gain}");
+        assert_eq!(
+            amplitude_to_level(amplitude),
+            level,
+            "amplitude {amplitude}"
+        );
     }
 }
 
 #[test]
-fn level_conversion_clamps_the_gain() {
-    for (gain, level) in [
+fn level_conversion_clamps_the_amplitude() {
+    for (amplitude, level) in [
         (150.0, 100.0),
         (100.01, 100.0),
         (f64::INFINITY, 100.0),
@@ -844,7 +924,11 @@ fn level_conversion_clamps_the_gain() {
         (f64::NEG_INFINITY, 0.0),
         (f64::NAN, 0.0),
     ] {
-        assert_eq!(gain_to_level(gain), level, "gain {gain}");
+        assert_eq!(
+            amplitude_to_level(amplitude),
+            level,
+            "amplitude {amplitude}"
+        );
     }
 }
 
@@ -926,7 +1010,7 @@ fn out_of_range_and_non_finite_numbers_read_as_absent_or_default() {
     let audio = input.audio.as_ref().unwrap();
     assert_eq!(
         [
-            audio.volume,
+            audio.amplitude,
             audio.balance,
             audio.meter_left,
             audio.meter_right,
@@ -940,8 +1024,8 @@ fn out_of_range_and_non_finite_numbers_read_as_absent_or_default() {
     let master = state.audio.master.unwrap();
     assert_eq!(
         [
-            master.volume,
-            master.headphones_volume,
+            master.amplitude,
+            master.headphones_amplitude,
             master.meter_left,
             master.meter_right
         ],
@@ -972,7 +1056,7 @@ fn values_are_read_through_surrounding_whitespace() {
     assert_eq!(input.text, " Camera 1 ");
     let audio = input.audio.as_ref().unwrap();
     assert_eq!(audio.muted, Some(true));
-    assert_eq!(audio.volume, Some(6.25));
+    assert_eq!(audio.amplitude, Some(6.25));
     assert_eq!(audio.buses, [MixBus::Master, MixBus::Aux(AudioBus::A)]);
     assert_eq!(state.overlay(1).unwrap().input, Some(3));
 }
@@ -987,14 +1071,14 @@ fn the_first_of_repeated_elements_wins() {
     assert_eq!(state.version, "29");
     assert_eq!(state.inputs.len(), 1);
     assert_eq!(state.inputs[0].key, "a");
-    assert_eq!(state.audio.master.unwrap().volume, Some(100.0));
+    assert_eq!(state.audio.master.unwrap().amplitude, Some(100.0));
     assert_eq!(state.dynamic.inputs[0], "first");
     assert_eq!(state.dynamic.values[0], "");
     assert_eq!(state.fade_to_black, Some(true));
 }
 
 #[test]
-fn unique_state_rejects_nonadjacent_single_value_elements() {
+fn strict_state_rejects_nonadjacent_single_value_elements() {
     for element in [
         "version",
         "edition",
@@ -1017,20 +1101,17 @@ fn unique_state_rejects_nonadjacent_single_value_elements() {
     ] {
         let xml = format!("<vmix><{element}/><ignored/><{element}/></vmix>");
         assert!(State::parse(&xml).is_ok(), "{element}");
-        let error = State::parse_unique(&xml).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            format!("duplicate vMix state element {element}")
-        );
+        let error = State::parse_strict(&xml).unwrap_err();
+        assert_eq!(error.to_string(), format!("duplicate element {element}"));
     }
 }
 
 #[test]
-fn unique_state_counts_both_playlist_spellings_as_one_field() {
+fn strict_state_counts_both_playlist_spellings_as_one_field() {
     let canonical = "<vmix><playList>True</playList></vmix>";
     let alternate = "<vmix><playlist>True</playlist></vmix>";
-    assert_eq!(State::parse_unique(canonical).unwrap().playlist, Some(true));
-    assert_eq!(State::parse_unique(alternate).unwrap().playlist, Some(true));
+    assert_eq!(State::parse_strict(canonical).unwrap().playlist, Some(true));
+    assert_eq!(State::parse_strict(alternate).unwrap().playlist, Some(true));
 
     for repeated in [
         "<playlist>False</playlist><ignored/><playList>True</playList>",
@@ -1039,14 +1120,14 @@ fn unique_state_counts_both_playlist_spellings_as_one_field() {
         let xml = format!("<vmix>{repeated}</vmix>");
         assert!(State::parse(&xml).is_ok());
         assert_eq!(
-            State::parse_unique(&xml).unwrap_err().to_string(),
-            "duplicate vMix state element playList"
+            State::parse_strict(&xml).unwrap_err().to_string(),
+            "duplicate element playList"
         );
     }
 }
 
 #[test]
-fn unique_state_rejects_repeated_nested_single_value_elements() {
+fn strict_state_rejects_repeated_nested_single_value_elements() {
     for (xml, path) in [
         (
             "<audio><master/><ignored/><master/></audio>",
@@ -1072,29 +1153,26 @@ fn unique_state_rejects_repeated_nested_single_value_elements() {
     ] {
         let document = format!("<vmix>{xml}</vmix>");
         assert!(State::parse(&document).is_ok());
-        let error = State::parse_unique(&document).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            format!("duplicate vMix state element {path}")
-        );
+        let error = State::parse_strict(&document).unwrap_err();
+        assert_eq!(error.to_string(), format!("duplicate element {path}"));
     }
 }
 
 #[test]
-fn child_markup_cannot_join_parts_of_a_program_input_number_in_unique_state() {
+fn child_markup_cannot_join_parts_of_a_program_input_number_in_strict_state() {
     let xml = "<vmix><active>1<x/>2</active><inputs><input number=\"1\"/><input number=\"12\"/></inputs></vmix>";
     let state = State::parse(xml).unwrap();
     assert!(state.input(1).is_some());
     assert!(state.input(12).is_some());
     assert_eq!(state.program, Some(12));
     assert_eq!(
-        State::parse_unique(xml).unwrap_err().to_string(),
-        "vMix state element active contains a child element"
+        State::parse_strict(xml).unwrap_err().to_string(),
+        "element active contains a child element"
     );
 }
 
 #[test]
-fn unique_state_rejects_child_elements_in_modeled_scalar_text() {
+fn strict_state_rejects_child_elements_in_modeled_scalar_text() {
     for (xml, path) in [
         ("<preview><x>1</x></preview>", "preview"),
         ("<preset>file<x/>.vmix</preset>", "preset"),
@@ -1129,25 +1207,25 @@ fn unique_state_rejects_child_elements_in_modeled_scalar_text() {
     ] {
         let document = format!("<vmix>{xml}</vmix>");
         assert!(State::parse(&document).is_ok());
-        let error = State::parse_unique(&document).unwrap_err();
+        let error = State::parse_strict(&document).unwrap_err();
         assert_eq!(
             error.to_string(),
-            format!("vMix state element {path} contains a child element")
+            format!("element {path} contains a child element")
         );
     }
 }
 
 #[test]
-fn unique_state_joins_text_and_cdata_with_only_comments_between() {
+fn strict_state_joins_text_and_cdata_with_only_comments_between() {
     let xml = "<vmix><active>1<![CDATA[2]]><!-- ignored -->3</active><dynamic><value1>in<![CDATA[put]]></value1></dynamic></vmix>";
-    let state = State::parse_unique(xml).unwrap();
+    let state = State::parse_strict(xml).unwrap();
     assert_eq!(state, State::parse(xml).unwrap());
     assert_eq!(state.program, Some(123));
     assert_eq!(state.dynamic.values[0], "input");
 }
 
 #[test]
-fn unique_state_keeps_collections_and_skips_unknown_elements() {
+fn strict_state_keeps_collections_and_skips_unknown_elements() {
     let xml = r#"<vmix>
         <active>1</active>
         <ignored><active>9</active><active>7</active></ignored>
@@ -1159,7 +1237,7 @@ fn unique_state_keeps_collections_and_skips_unknown_elements() {
         <mix number="2"><active>2</active><preview>1</preview></mix>
         <mix number="3"><active>1</active><preview>2</preview></mix>
     </vmix>"#;
-    let state = State::parse_unique(xml).unwrap();
+    let state = State::parse_strict(xml).unwrap();
     assert_eq!(state, State::parse(xml).unwrap());
     assert_eq!(state.program, Some(1));
     assert_eq!(state.inputs.len(), 2);
@@ -1169,11 +1247,11 @@ fn unique_state_keeps_collections_and_skips_unknown_elements() {
     assert_eq!(state.transitions.len(), 2);
     assert_eq!(state.outputs.len(), 2);
     assert_eq!(state.mixes.len(), 2);
-    assert_eq!(State::parse_unique(SAMPLE), State::parse(SAMPLE));
+    assert_eq!(State::parse_strict(SAMPLE), State::parse(SAMPLE));
 }
 
 #[test]
-fn unique_state_rejects_adjacent_and_separated_duplicate_numbers() {
+fn strict_state_rejects_adjacent_and_separated_duplicate_numbers() {
     for (open, element, close) in [
         ("<inputs>", "input", "</inputs>"),
         ("<overlays>", "overlay", "</overlays>"),
@@ -1186,35 +1264,35 @@ fn unique_state_rejects_adjacent_and_separated_duplicate_numbers() {
         let make_document = |entries| format!("<vmix>{open}{entries}{close}</vmix>");
         let distinct_document = make_document(format!("{first}{distinct}"));
         assert_eq!(
-            State::parse_unique(&distinct_document),
+            State::parse_strict(&distinct_document),
             State::parse(&distinct_document)
         );
         for between in ["", &distinct] {
             let document = make_document(format!("{first}{between}{repeated}"));
             assert!(State::parse(&document).is_ok());
             assert_eq!(
-                State::parse_unique(&document).unwrap_err().to_string(),
-                format!("duplicate vMix state {element} number 2")
+                State::parse_strict(&document).unwrap_err().to_string(),
+                format!("duplicate {element} number 2")
             );
         }
     }
 }
 
 #[test]
-fn unique_state_rejects_duplicate_input_keys_but_accepts_repeated_titles() {
+fn strict_state_rejects_duplicate_input_keys_but_accepts_repeated_titles() {
     let rows = [
         r#"<input number="1" key="Cam-1" title="Camera"/>"#,
         r#"<input number="2" key="Cam-2" title="Camera"/>"#,
     ];
     let make_document = |entries| format!("<vmix><inputs>{entries}</inputs></vmix>");
     let document = make_document(rows.concat());
-    let state = State::parse_unique(&document).unwrap();
+    let state = State::parse_strict(&document).unwrap();
     assert_eq!(state, State::parse(&document).unwrap());
     assert_eq!(selected(&state, InputRef::Title("Camera".into())), Some(1));
     assert_eq!(selected(&state, InputRef::Key("Cam-1".into())), Some(1));
     assert_eq!(selected(&state, InputRef::Key("cam-2".into())), Some(2));
 
-    // A key repeats when `find_input` could not tell the two inputs apart
+    // A key repeats when `State::input` could not tell the two inputs apart
     // by it: as written, through surrounding whitespace, or in another
     // ASCII case. The error names the key as its first input spells it.
     for key in ["Cam-1", " Cam-1 ", "cam-1", "CAM-1"] {
@@ -1228,8 +1306,8 @@ fn unique_state_rejects_duplicate_input_keys_but_accepts_repeated_titles() {
                 "{key:?}"
             );
             assert_eq!(
-                State::parse_unique(&document).unwrap_err().to_string(),
-                r#"duplicate vMix state input key "Cam-1""#,
+                State::parse_strict(&document).unwrap_err().to_string(),
+                r#"duplicate input key "Cam-1""#,
                 "{key:?}"
             );
         }
@@ -1239,18 +1317,18 @@ fn unique_state_rejects_duplicate_input_keys_but_accepts_repeated_titles() {
         rows[0].replace(r#"number="1""#, r#"number="2""#)
     ));
     assert_eq!(
-        State::parse_unique(&lower_first).unwrap_err().to_string(),
-        r#"duplicate vMix state input key "cam-1""#
+        State::parse_strict(&lower_first).unwrap_err().to_string(),
+        r#"duplicate input key "cam-1""#
     );
 
-    // Only ASCII letters match in either case, as in `find_input`.
+    // Only ASCII letters match in either case, as in `State::input`.
     let accented =
         make_document(r#"<input number="1" key="É"/><input number="2" key="é"/>"#.to_owned());
-    let state = State::parse_unique(&accented).unwrap();
+    let state = State::parse_strict(&accented).unwrap();
     assert_eq!(selected(&state, InputRef::Key("é".into())), Some(2));
 
     // Two keys that spell one GUID repeat a key, in whichever form and
-    // case each is written: `find_input` reads each as that GUID, and
+    // case each is written: `State::input` reads each as that GUID, and
     // selects the first input by either.
     let guid = "4d08c3c4-dfd4-49db-9cf0-6712760c87f8";
     for spelling in [
@@ -1271,8 +1349,8 @@ fn unique_state_rejects_duplicate_input_keys_but_accepts_repeated_titles() {
             "{spelling:?}"
         );
         assert_eq!(
-            State::parse_unique(&document).unwrap_err().to_string(),
-            format!("duplicate vMix state input key {guid:?}"),
+            State::parse_strict(&document).unwrap_err().to_string(),
+            format!("duplicate input key {guid:?}"),
             "{spelling:?}"
         );
     }
@@ -1280,20 +1358,20 @@ fn unique_state_rejects_duplicate_input_keys_but_accepts_repeated_titles() {
     let distinct = make_document(format!(
         r#"<input number="1" key="{guid}"/><input number="2" key="4d08c3c4-dfd4-49db-9cf0-6712760c87f9"/><input number="3" key="{guid}x"/>"#
     ));
-    let state = State::parse_unique(&distinct).unwrap();
+    let state = State::parse_strict(&distinct).unwrap();
     assert_eq!(selected(&state, InputRef::Key(guid.into())), Some(1));
     assert_eq!(selected(&state, InputRef::Key(format!("{guid}x"))), Some(3));
 }
 
 #[test]
-fn unique_state_checks_output_type_and_number_together() {
+fn strict_state_checks_output_kind_and_number_together() {
     let first = r#"<output type="fullscreen" number="1"/>"#;
     let another_type = r#"<output type="output" number="1"/>"#;
     let another_number = r#"<output type="fullscreen" number="2"/>"#;
     let repeated = r#"<output type=" fullscreen " number="01"/>"#;
     let make_document = |entries| format!("<vmix><outputs>{entries}</outputs></vmix>");
     let document = make_document(format!("{first}{another_type}{another_number}"));
-    let state = State::parse_unique(&document).unwrap();
+    let state = State::parse_strict(&document).unwrap();
     assert_eq!(state, State::parse(&document).unwrap());
     assert_eq!(state.outputs.len(), 3);
 
@@ -1301,14 +1379,39 @@ fn unique_state_checks_output_type_and_number_together() {
         let document = make_document(format!("{first}{between}{repeated}"));
         assert!(State::parse(&document).is_ok());
         assert_eq!(
-            State::parse_unique(&document).unwrap_err().to_string(),
-            r#"duplicate vMix state output type "fullscreen" number 1"#
+            State::parse_strict(&document).unwrap_err().to_string(),
+            "duplicate output fullscreen 1"
         );
     }
 }
 
 #[test]
-fn unique_state_does_not_compare_missing_or_unreadable_identifiers() {
+fn strict_state_compares_output_types_as_lookups_read_them() {
+    let make_document = |entries| format!("<vmix><outputs>{entries}</outputs></vmix>");
+    // A recognised type reads the same in any case, so `State::output`
+    // could never find the second of these.
+    let document =
+        make_document(r#"<output type="Output" number="2"/><output type="output" number="2"/>"#);
+    assert_eq!(
+        State::parse_strict(&document),
+        Err(StateError::Structure(StructureError::DuplicateOutput(
+            OutputId {
+                kind: OutputKind::Output,
+                number: 2,
+            }
+        )))
+    );
+    // An unrecognised type is kept as written, so these are two outputs.
+    let document =
+        make_document(r#"<output type="Stream" number="1"/><output type="stream" number="1"/>"#);
+    let state = State::parse_strict(&document).unwrap();
+    for output in &state.outputs {
+        assert_eq!(state.output(output.id().unwrap()), Some(output));
+    }
+}
+
+#[test]
+fn strict_state_does_not_compare_missing_or_unreadable_identifiers() {
     let document = r#"<vmix>
         <inputs><input/><input number="bad" key=" "/><input number="0"/></inputs>
         <overlays><overlay/><overlay number="bad"/><overlay number="0"/></overlays>
@@ -1319,7 +1422,7 @@ fn unique_state_does_not_compare_missing_or_unreadable_identifiers() {
             <output number="1"/><output type=" " number="1"/>
         </outputs>
     </vmix>"#;
-    let state = State::parse_unique(document).unwrap();
+    let state = State::parse_strict(document).unwrap();
     assert_eq!(state, State::parse(document).unwrap());
     assert_eq!(state.inputs.len(), 3);
     assert_eq!(state.outputs.len(), 5);
@@ -1419,7 +1522,7 @@ fn parses_auxiliary_buses_in_document_order() {
         [AudioBus::B, AudioBus::A]
     );
     let b = audio.bus(AudioBus::B).unwrap();
-    assert_eq!(b.volume, Some(6.25));
+    assert_eq!(b.amplitude, Some(6.25));
     assert_eq!(b.level(), Some(50.0));
     assert_eq!(
         (b.muted, b.solo, b.send_to_master),
@@ -1449,7 +1552,7 @@ fn unreadable_bus_values_read_as_none() {
     )
     .unwrap();
     let g = state.audio.bus(AudioBus::G).unwrap();
-    assert_eq!([g.volume, g.meter_left, g.meter_right], [None; 3]);
+    assert_eq!([g.amplitude, g.meter_left, g.meter_right], [None; 3]);
     assert_eq!(g.level(), None);
     assert_eq!(
         (g.muted, g.solo, g.send_to_master),
@@ -1517,30 +1620,122 @@ fn parses_the_other_mixes() {
 }
 
 #[test]
-fn playback_classifies_known_values_and_preserves_the_spelling() {
+fn playback_reads_known_values_in_any_case_and_keeps_others_as_written() {
     for (text, expected) in [
-        ("Running", Some(Playback::Running)),
-        ("running", Some(Playback::Running)),
-        (" Paused", Some(Playback::Paused)),
-        ("PAUSED\t", Some(Playback::Paused)),
-        ("Completed", None),
-        (" Stopped ", None),
-        ("", None),
-        ("  ", None),
+        ("Running", Playback::Running),
+        ("running", Playback::Running),
+        ("PAUSED", Playback::Paused),
     ] {
-        assert_eq!(Playback::of(text), expected, "{text:?}");
+        assert_eq!(Playback::from(text), expected, "{text:?}");
     }
     let state = State::parse(
-        r#"<vmix><inputs><input key="a" number="1" state="Completed"/><input key="b" number="2"/><input key="c" number="3" state=" running "/></inputs></vmix>"#,
+        r#"<vmix><inputs><input key="a" number="1" state="Completed"/><input key="b" number="2"/><input key="c" number="3" state=" running "/><input key="d" number="4" state="  "/></inputs></vmix>"#,
     ).unwrap();
-    for (input, (text, playback)) in state.inputs.iter().zip([
-        ("Completed", None),
-        ("", None),
-        (" running ", Some(Playback::Running)),
-    ]) {
-        assert_eq!(input.state, text);
-        assert_eq!(input.playback(), playback);
+    let playback: Vec<_> = state
+        .inputs
+        .iter()
+        .map(|input| input.playback.clone())
+        .collect();
+    assert_eq!(
+        playback,
+        [
+            Some(Playback::from("Completed")),
+            None,
+            Some(Playback::Running),
+            None
+        ]
+    );
+    assert_eq!(
+        playback[0].as_ref().map(Playback::as_str),
+        Some("Completed")
+    );
+}
+
+#[test]
+fn vocabularies_read_recognised_names_in_any_case_as_their_variant() {
+    for (text, kind) in [
+        ("NDI", InputKind::Ndi),
+        ("ndi", InputKind::Ndi),
+        ("virtual", InputKind::Virtual),
+        ("COLOUR", InputKind::Colour),
+        ("blank", InputKind::Blank),
+        ("gt", InputKind::Gt),
+        ("mix", InputKind::Mix),
+    ] {
+        assert_eq!(InputKind::from(text), kind, "{text}");
+        assert_eq!(InputKind::from(text.to_owned()), kind, "{text}");
     }
+    assert_eq!(InputKind::Ndi.to_string(), "NDI");
+    assert_eq!(InputKind::Gt.as_str(), "GT");
+    assert_eq!(String::from(InputKind::Colour), "Colour");
+    assert_eq!(
+        TransitionEffect::from("cubezoom"),
+        TransitionEffect::CubeZoom
+    );
+    assert_eq!(TransitionEffect::CubeZoom.to_string(), "CubeZoom");
+    assert_eq!(OutputKind::from("FULLSCREEN"), OutputKind::Fullscreen);
+    assert_eq!(OutputKind::Fullscreen.to_string(), "fullscreen");
+    assert_eq!(OutputSource::from("preview"), OutputSource::Preview);
+    assert_eq!(
+        OutputSource::from(String::from("MULTIVIEW")),
+        OutputSource::MultiView
+    );
+}
+
+#[test]
+fn vocabularies_keep_unrecognised_text_exactly() {
+    for text in ["Stream", "stream", "Video List", "", " NDI"] {
+        let kind = InputKind::from(text);
+        assert!(
+            matches!(&kind, InputKind::Other(other) if other.as_str() == text),
+            "{text:?}: {kind:?}"
+        );
+        assert_eq!(kind.as_str(), text);
+        assert_eq!(kind.to_string(), text);
+        assert_eq!(String::from(kind), text);
+    }
+    let other = OutputSource::from("Input");
+    match &other {
+        OutputSource::Other(text) => {
+            assert_eq!(text.as_str(), "Input");
+            assert_eq!(text.to_string(), "Input");
+            assert_eq!(AsRef::<str>::as_ref(text), "Input");
+        }
+        _ => panic!("{other:?}"),
+    }
+    assert_ne!(InputKind::from("Stream"), InputKind::from("stream"));
+}
+
+#[test]
+fn vocabulary_hashing_agrees_with_equality() {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    fn hash_of(value: &impl Hash) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        value.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    for (a, b) in [
+        (InputKind::from("ndi"), InputKind::Ndi),
+        (InputKind::from("NDI".to_owned()), InputKind::from("nDi")),
+        (
+            InputKind::from("Stream"),
+            InputKind::from("Stream".to_owned()),
+        ),
+    ] {
+        assert_eq!(a, b);
+        assert_eq!(hash_of(&a), hash_of(&b), "{a:?}");
+    }
+    assert_eq!(
+        hash_of(&OutputSource::from("replay")),
+        hash_of(&OutputSource::Replay)
+    );
+    assert_eq!(
+        hash_of(&Playback::from("paused")),
+        hash_of(&Playback::Paused)
+    );
 }
 
 #[test]
@@ -1592,9 +1787,8 @@ Max
     assert_eq!(state.preset, None);
     let input = &state.inputs[0];
     assert_eq!(input.key, "k1");
-    assert_eq!(input.input_type, "gt");
-    assert_eq!(input.kind(), Some(InputKind::Gt));
-    assert_eq!(input.state, " Paused ");
+    assert_eq!(input.kind, Some(InputKind::Gt));
+    assert_eq!(input.playback, Some(Playback::Paused));
     assert_eq!(
         (input.title.as_str(), input.short_title.as_str()),
         (" T ", " S ")
@@ -1603,16 +1797,16 @@ Max
     assert_eq!(input.fields[0].name, "Headline.Text");
     assert_eq!(input.fields[0].value, " Hello ");
     let transition = state.transition(1).unwrap();
-    assert_eq!(transition.effect, "Fade");
+    assert_eq!(transition.effect, Some(TransitionEffect::Fade));
     assert_eq!(transition.duration, Some(Duration::from_millis(500)));
     let output = &state.outputs[0];
     assert_eq!(
+        (&output.kind, &output.source, output.ndi),
         (
-            output.output_type.as_str(),
-            output.source.as_str(),
-            output.ndi
-        ),
-        ("output", "Preview", Some(true))
+            &Some(OutputKind::Output),
+            &Some(OutputSource::Preview),
+            Some(true)
+        )
     );
     assert_eq!(state.dynamic.inputs[0], " k1 ");
     assert_eq!(state.dynamic.values[0], " a  b ");
@@ -1683,25 +1877,25 @@ fn flags_of(state: &State) -> Vec<Option<bool>> {
     ]
 }
 
-/// The gains, meters and other reals of `state`, then each level helper.
+/// The amplitudes, meters and other reals of `state`, then each level helper.
 fn reals_of(state: &State) -> Vec<Option<f64>> {
     let audio = state.inputs[0].audio.as_ref().unwrap();
     let master = state.audio.master.unwrap();
     let bus = state.audio.bus(AudioBus::A).unwrap();
     vec![
-        audio.volume,
+        audio.amplitude,
         audio.balance,
         audio.meter_left,
         audio.meter_right,
         audio.gain_db,
         audio.level(),
-        master.volume,
-        master.headphones_volume,
+        master.amplitude,
+        master.headphones_amplitude,
         master.meter_left,
         master.meter_right,
         master.level(),
         master.headphones_level(),
-        bus.volume,
+        bus.amplitude,
         bus.meter_left,
         bus.meter_right,
         bus.level(),
@@ -1733,8 +1927,8 @@ fn absent_flags_levels_and_durations_read_as_none() {
     assert_eq!(durations_of(&state), [None; 3]);
     // The identity fields keep their values.
     assert_eq!(state.inputs[0].number, 1);
-    assert_eq!(state.transitions[0].effect, "Fade");
-    assert_eq!(state.outputs[0].source, "Output");
+    assert_eq!(state.transitions[0].effect, Some(TransitionEffect::Fade));
+    assert_eq!(state.outputs[0].source, Some(OutputSource::Output));
 }
 
 #[test]
@@ -1759,8 +1953,8 @@ fn present_values_read_as_some() {
 
     let state = every_reported_value("6.25");
     let reals = reals_of(&state);
-    // The gains, meters and balance read as written; each level helper is
-    // the fader position of a 6.25 gain.
+    // The amplitudes, meters and balance read as written; each level helper is
+    // the fader position of a 6.25 amplitude.
     for (index, expected) in [
         6.25, 6.25, 6.25, 6.25, 6.25, 50.0, 6.25, 6.25, 6.25, 6.25, 50.0, 50.0, 6.25, 6.25, 6.25,
         50.0,
@@ -1779,19 +1973,19 @@ fn present_values_read_as_some() {
 }
 
 #[test]
-fn level_is_none_without_a_gain() {
+fn level_is_none_without_an_amplitude() {
     assert_eq!(InputAudio::default().level(), None);
     let master = Master::default();
     assert_eq!((master.level(), master.headphones_level()), (None, None));
     assert_eq!(Bus::new(AudioBus::A).level(), None);
 
     let audio = InputAudio {
-        volume: Some(6.25),
+        amplitude: Some(6.25),
         ..InputAudio::default()
     };
     assert_eq!(audio.level(), Some(50.0));
     let master = Master {
-        headphones_volume: Some(31.64063),
+        headphones_amplitude: Some(31.64063),
         ..Master::default()
     };
     assert_eq!(
@@ -1799,8 +1993,8 @@ fn level_is_none_without_a_gain() {
         (None, Some(75.0))
     );
     let mut bus = Bus::new(AudioBus::A);
-    // The helpers keep the clamping of `gain_to_level`.
-    bus.volume = Some(150.0);
+    // The helpers keep the clamping of `amplitude_to_level`.
+    bus.amplitude = Some(150.0);
     assert_eq!(bus.level(), Some(100.0));
 }
 
@@ -1809,7 +2003,7 @@ fn constructors_start_with_every_value_absent() {
     let bus = Bus::new(AudioBus::C);
     assert_eq!(bus.bus, AudioBus::C);
     assert_eq!([bus.muted, bus.solo, bus.send_to_master], [None; 3]);
-    assert_eq!([bus.volume, bus.meter_left, bus.meter_right], [None; 3]);
+    assert_eq!([bus.amplitude, bus.meter_left, bus.meter_right], [None; 3]);
     let field = TitleField::new(TitleFieldKind::Image);
     assert_eq!(
         (
@@ -1822,7 +2016,10 @@ fn constructors_start_with_every_value_absent() {
     );
     assert_eq!(Master::default().muted, None);
     let output = Output::default();
-    assert_eq!((output.input, output.mix, output.ndi), (None, None, None));
+    assert_eq!(
+        (&output.kind, &output.source, output.ndi),
+        (&None, &None, None)
+    );
     assert_eq!(Transition::default().duration, None);
     let input = Input::default();
     assert_eq!(
@@ -1858,7 +2055,7 @@ fn absent_values_serialize_as_null() {
     }
     for key in [
         "muted",
-        "volume",
+        "amplitude",
         "balance",
         "solo",
         "soloPfl",
@@ -1869,20 +2066,18 @@ fn absent_values_serialize_as_null() {
         assert_eq!(input["audio"].get(key), Some(&null), "{key}");
     }
     assert_eq!(json["transitions"][0].get("duration"), Some(&null));
-    for key in ["input", "mix", "ndi"] {
-        assert_eq!(json["outputs"][0].get(key), Some(&null), "{key}");
-    }
+    assert_eq!(json["outputs"][0].get("ndi"), Some(&null));
     for key in [
-        "volume",
+        "amplitude",
         "muted",
-        "headphonesVolume",
+        "headphonesAmplitude",
         "meterLeft",
         "meterRight",
     ] {
         assert_eq!(json["audio"]["master"].get(key), Some(&null), "{key}");
     }
     for key in [
-        "volume",
+        "amplitude",
         "muted",
         "meterLeft",
         "meterRight",
@@ -1956,14 +2151,14 @@ fn serde_field_names_are_camel_case() {
             "audio",
             "duration",
             "fields",
-            "inputType",
             "key",
+            "kind",
             "looping",
             "number",
+            "playback",
             "position",
             "selectedIndex",
             "shortTitle",
-            "state",
             "text",
             "title"
         ]
@@ -1971,6 +2166,7 @@ fn serde_field_names_are_camel_case() {
     assert_eq!(
         keys(&json["inputs"][0]["audio"]),
         [
+            "amplitude",
             "balance",
             "buses",
             "gainDb",
@@ -1978,40 +2174,41 @@ fn serde_field_names_are_camel_case() {
             "meterRight",
             "muted",
             "solo",
-            "soloPfl",
-            "volume"
+            "soloPfl"
         ]
     );
     assert_eq!(
         keys(&json["audio"]["master"]),
         [
-            "headphonesVolume",
+            "amplitude",
+            "headphonesAmplitude",
             "meterLeft",
             "meterRight",
-            "muted",
-            "volume"
+            "muted"
         ]
     );
     assert_eq!(
         keys(&json["audio"]["buses"][0]),
         [
+            "amplitude",
             "bus",
             "meterLeft",
             "meterRight",
             "muted",
             "sendToMaster",
-            "solo",
-            "volume"
+            "solo"
         ]
     );
     assert_eq!(json["audio"]["buses"][0]["bus"], "B");
     assert_eq!(
         keys(&json["outputs"][0]),
-        ["input", "mix", "ndi", "number", "outputType", "source"]
+        ["kind", "ndi", "number", "source"]
     );
     assert_eq!(keys(&json["mixes"][0]), ["number", "preview", "program"]);
     assert_eq!(json["inputs"][2]["fields"][1]["kind"], "color");
-    assert_eq!(json["inputs"][0]["state"], "Running");
+    assert_eq!(json["inputs"][0]["playback"], "Running");
+    assert_eq!(json["inputs"][0]["kind"], "NDI");
+    assert_eq!(json["outputs"][0]["kind"], "fullscreen");
     assert_eq!(json["inputs"][1]["position"], 1500);
     assert_eq!(json["transitions"][1]["duration"], 1000);
     assert_eq!(json["recording"], true);
@@ -2057,14 +2254,14 @@ fn state_errors_expose_the_conflicting_field_or_identifier() {
         ),
         (
             r#"<outputs><output type="output" number="2" /><output type="output" number="2" /></outputs>"#,
-            StructureError::DuplicateOutput {
-                output_type: "output".into(),
+            StructureError::DuplicateOutput(OutputId {
+                kind: OutputKind::Output,
                 number: 2,
-            },
+            }),
         ),
     ] {
         assert_eq!(
-            State::parse_unique(&format!("<vmix>{body}</vmix>")),
+            State::parse_strict(&format!("<vmix>{body}</vmix>")),
             Err(StateError::Structure(error))
         );
     }
@@ -2091,23 +2288,41 @@ fn outputs_expose_routable_slots_and_typed_sources() {
         (
             1,
             OutputSlot::Output2,
-            OutputSource::Input(InputRef::Number(1)),
+            OutputSource::Input(InputRef::from(1)),
         ),
-        (2, OutputSlot::Output3, OutputSource::Mix(0)),
+        (2, OutputSlot::Output3, OutputSource::Mix(MixNumber::MAIN)),
         (3, OutputSlot::Output4, OutputSource::Preview),
         (4, OutputSlot::Fullscreen, OutputSource::MultiView),
         (5, OutputSlot::Fullscreen2, OutputSource::Replay),
     ] {
         assert_eq!(state.outputs[row].slot(), Some(slot));
-        assert_eq!(state.outputs[row].shows(), Some(source));
+        assert_eq!(state.outputs[row].id(), Some(OutputId::from(slot)));
+        assert_eq!(state.outputs[row].source, Some(source));
         assert_eq!(state.output(slot), Some(&state.outputs[row]));
     }
     assert_eq!(state.outputs[0].slot(), None);
-    assert_eq!(state.outputs[0].shows(), Some(OutputSource::Output));
+    assert_eq!(
+        state.outputs[0].id(),
+        Some(OutputId {
+            kind: OutputKind::Output,
+            number: 1
+        })
+    );
+    assert_eq!(state.outputs[0].source, Some(OutputSource::Output));
     assert_eq!(state.outputs[6].slot(), None);
-    for row in &state.outputs[6..9] {
-        assert_eq!(row.shows(), None);
+    assert_eq!(
+        state.outputs[6].id(),
+        Some(OutputId {
+            kind: OutputKind::from("future"),
+            number: 2
+        })
+    );
+    for (row, text) in [(6, "39"), (7, "Input"), (8, "Mix")] {
+        assert_eq!(state.outputs[row].source, Some(OutputSource::from(text)));
     }
-    assert_eq!(state.outputs[6].source, "39");
-    assert_eq!(state.outputs[9].shows(), Some(OutputSource::Mix(1)));
+    assert_eq!(
+        state.outputs[9].source,
+        Some(OutputSource::Mix(MixNumber::try_from(2).unwrap()))
+    );
+    assert_eq!(Output::default().id(), None);
 }

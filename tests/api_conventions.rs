@@ -16,34 +16,40 @@ const NO_JSON: &[(&str, &str)] = &[
     ("Events", "receives live client events"),
     ("SimServer", "owns a listener and simulator tasks"),
     (
-        "SimBuilder",
+        "SimServerBuilder",
         "configures a simulator, including a caller hook",
     ),
     ("Hold", "owns the release of a withheld reply"),
     ("FnGate", "owns caller-supplied code"),
     ("Document", "builds a simulator XML document"),
+    (
+        "Unrecognised",
+        "appears only inside a vocabulary or OutputSource, whose JSON carries its text",
+    ),
+    ("Selection", "builds a Function, which has a JSON form"),
+    ("Take", "builds a Function, which has a JSON form"),
+    ("EffectTake", "builds a Function, which has a JSON form"),
     ("ActivatorError", "an activator parse failure"),
-    ("CommandError", "a command validation failure"),
-    ("ConnectError", "a connection attempt failure"),
-    ("ConnectionError", "an I/O task failure"),
+    ("FunctionError", "a function text validation failure"),
+    ("ArgumentError", "a client argument validation failure"),
     ("DocumentError", "a simulator document refusal"),
     ("EndpointError", "an endpoint parse or validation failure"),
     ("Error", "a client operation failure"),
-    ("OutOfRangeError", "a numbered family validation failure"),
+    (
+        "OutOfRangeError",
+        "a closed selector family validation failure",
+    ),
     ("PresetError", "a preset document failure"),
     ("StartError", "a simulator startup failure"),
     ("StateError", "a state document failure"),
-    ("StructureError", "a state document structural conflict"),
+    (
+        "StructureError",
+        "a structural conflict in a state or preset document",
+    ),
     ("TallyError", "a tally parse failure"),
-    ("UnknownBusError", "a bus selector validation failure"),
     ("WaitError", "a simulator wait failure"),
     ("XmlError", "an XML document failure"),
-    ("Event", "can carry a disconnect reason or connection error"),
-    ("DisconnectReason", "can carry an I/O error"),
-    (
-        "Delivery",
-        "can carry a disconnect reason or a caller-defined refusal",
-    ),
+    ("Delivery", "can carry a caller-defined refusal"),
     ("Unsent", "can carry a caller-defined refusal"),
 ];
 
@@ -58,11 +64,15 @@ const CLOSED: &[(&str, &str)] = &[
     ("Stinger", "the eight stinger positions"),
     ("TransitionButton", "the four function-addressable buttons"),
     (
-        "StreamIndex",
+        "StreamNumber",
         "the three independently controllable streams",
     ),
     ("InputRef", "number, key, title or main bus selector"),
     ("TitleFieldRef", "name or index selector"),
+    (
+        "OutputId",
+        "the type and number that identify an output row",
+    ),
     ("TallyState", "the three wire digits"),
     ("TallyChange", "a complete tally change"),
     ("Direction", "the two directions of a TCP exchange"),
@@ -259,7 +269,7 @@ fn deliveries_and_client_errors_agree_on_disposition() {
         Delivery::Unsent(Unsent::NotConnected),
         Delivery::Unsent(Unsent::ConnectionEnded),
         Delivery::Rejected("invalid input".into()),
-        Delivery::Unknown(DisconnectReason::Closed),
+        Delivery::OutcomeUnknown(DisconnectReason::Closed),
     ] {
         let disposition = delivery.disposition();
         assert_eq!(
@@ -307,7 +317,7 @@ fn wire_text_types_share_conversions_and_round_trip() {
 #[test]
 fn function_parameters_preserve_order_and_compare_decoded_text() {
     use grafton_vmix::Function;
-    use grafton_vmix::function::CommandError;
+    use grafton_vmix::function::FunctionError;
 
     let typed = Function::set_text_field(1, "Headline.Text", "Hi");
     assert_eq!(
@@ -323,10 +333,10 @@ fn function_parameters_preserve_order_and_compare_decoded_text() {
     for parameter in ["V=%", "V=%0", "V=%qq", "V=%C3", "%FF=v"] {
         assert_eq!(
             Function::parse(&format!("Test {parameter}")),
-            Err(CommandError::InvalidEscape)
+            Err(FunctionError::InvalidEscape)
         );
     }
-    assert_eq!(Function::parse("Test V"), Err(CommandError::MissingEquals));
+    assert_eq!(Function::parse("Test V"), Err(FunctionError::MissingEquals));
 }
 
 #[cfg(any(feature = "client", feature = "sim"))]
@@ -350,9 +360,9 @@ fn identifiers_share_number_display_and_ordering_conventions() {
 #[test]
 fn state_and_preset_share_key_identity_and_can_be_built_directly() {
     use grafton_vmix::{
-        State,
-        preset::{Preset, PresetInput},
-        state::Input,
+        State, StructureError,
+        preset::{Preset, PresetError, PresetInput},
+        state::{Input, StateError},
     };
     let mut state = State::default();
     let mut preset = Preset::default();
@@ -373,20 +383,36 @@ fn state_and_preset_share_key_identity_and_can_be_built_directly() {
         ("", None),
     ] {
         assert_eq!(
-            state.input_by_key(query).map(|input| input.key.as_str()),
+            state
+                .input(grafton_vmix::InputRef::Key(query.into()))
+                .map(|input| input.key.as_str()),
             expected
         );
         assert_eq!(
-            preset.input_by_key(query).map(|input| input.key.as_str()),
+            preset.input(query).map(|input| input.key.as_str()),
             expected
         );
     }
-    let mut duplicate = PresetInput::default();
-    duplicate.key = "4D08C3C4DFD449DB9CF06712760C87F8".into();
-    preset.inputs.push(duplicate);
+    // Strict parsing refuses, in either document, two keys a lookup cannot
+    // tell apart, naming the key as the first input spells it.
+    let keys = [
+        "4d08c3c4-dfd4-49db-9cf0-6712760c87f8",
+        "4D08C3C4DFD449DB9CF06712760C87F8",
+    ];
+    let duplicate = StructureError::DuplicateInputKey(keys[0].into());
     assert_eq!(
-        preset.duplicate_keys(),
-        [("4d08c3c4-dfd4-49db-9cf0-6712760c87f8", 2)]
+        Preset::parse_strict(&format!(
+            r#"<XML><Input Key="{}"/><Input Key="{}"/></XML>"#,
+            keys[0], keys[1]
+        )),
+        Err(PresetError::Structure(duplicate.clone()))
+    );
+    assert_eq!(
+        State::parse_strict(&format!(
+            r#"<vmix><inputs><input key="{}"/><input key="{}"/></inputs></vmix>"#,
+            keys[0], keys[1]
+        )),
+        Err(StateError::Structure(duplicate))
     );
 }
 
@@ -395,8 +421,8 @@ fn addressed_inputs_and_replay_selectors_are_sent_as_supplied() {
     use grafton_vmix::{Function, InputRef, State};
 
     let state = State::parse(r#"<vmix><inputs><input number="1" /><input number="2" /></inputs><active>1</active><preview>2</preview></vmix>"#).unwrap();
-    assert_eq!(state.find_input(&InputRef::Preview), state.preview_input());
-    assert_eq!(state.find_input(&InputRef::Program), state.program_input());
+    assert_eq!(state.input(InputRef::Preview), state.preview_input());
+    assert_eq!(state.input(InputRef::Program), state.program_input());
     assert_eq!(
         Function::set_volume(InputRef::Preview, 50).to_string(),
         "SetVolume Input=0&Value=50"
