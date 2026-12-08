@@ -514,7 +514,11 @@ impl State {
         self.mixes.iter().find(|mix| mix.number == number)
     }
 
-    /// The tally this document shows, covering every listed input.
+    /// The tally this document shows, with one digit for each listed input,
+    /// numbered from 1 as vMix's are: input numbers `1..=inputs.len()`.
+    /// A number that a bus or an overlay names beyond them is not covered,
+    /// so [`Tally::get`] returns `None` for it and the length of the tally
+    /// never depends on a number in the document.
     ///
     /// An input is Program (`1`) when it is on [`State::program`] or shown
     /// on any overlay channel, otherwise Preview (`2`) when it is on
@@ -547,15 +551,7 @@ impl State {
                 .iter()
                 .any(|overlay| overlay.input == Some(number))
         };
-        let covered = self
-            .inputs
-            .iter()
-            .map(|input| input.number)
-            .chain(self.program)
-            .chain(self.preview)
-            .chain(self.overlays.iter().filter_map(|overlay| overlay.input))
-            .max()
-            .unwrap_or(0);
+        let covered = u32::try_from(self.inputs.len()).unwrap_or(u32::MAX);
         Tally::from_states((1..=covered).map(|number| {
             if self.program == Some(number) || overlaid(number) {
                 TallyState::Program
@@ -820,19 +816,31 @@ pub struct Input {
 
 impl From<xml::RawInput> for Input {
     fn from(raw: xml::RawInput) -> Self {
-        let audio = raw.has_audio().then(|| InputAudio {
-            muted: boolean(raw.muted.as_deref()),
-            amplitude: real(raw.volume.as_deref()),
-            balance: real(raw.balance.as_deref()),
-            solo: boolean(raw.solo.as_deref()),
-            solo_pfl: boolean(raw.solo_pfl.as_deref()),
-            buses: identifier(raw.audio_buses.as_deref())
-                .map(|buses| parse_buses(&buses))
-                .unwrap_or_default(),
-            meter_left: real(raw.meter_left.as_deref()),
-            meter_right: real(raw.meter_right.as_deref()),
-            gain_db: real(raw.gain_db.as_deref()),
-        });
+        let audio = raw.audio().map(
+            |xml::RawAudioAttributes {
+                 muted,
+                 volume,
+                 balance,
+                 solo,
+                 solo_pfl,
+                 audio_buses,
+                 meter_left,
+                 meter_right,
+                 gain_db,
+             }| InputAudio {
+                muted: boolean(muted),
+                amplitude: real(volume),
+                balance: real(balance),
+                solo: boolean(solo),
+                solo_pfl: boolean(solo_pfl),
+                buses: identifier(audio_buses)
+                    .map(|buses| parse_buses(&buses))
+                    .unwrap_or_default(),
+                meter_left: real(meter_left),
+                meter_right: real(meter_right),
+                gain_db: real(gain_db),
+            },
+        );
         let mut text = String::new();
         let mut fields = Vec::new();
         for content in raw.content {
@@ -1289,14 +1297,10 @@ impl Output {
     /// Output 1 has no source-selection function.
     #[must_use]
     pub fn slot(&self) -> Option<OutputSlot> {
-        match (self.kind.as_ref()?, self.number) {
-            (OutputKind::Output, 2) => Some(OutputSlot::Output2),
-            (OutputKind::Output, 3) => Some(OutputSlot::Output3),
-            (OutputKind::Output, 4) => Some(OutputSlot::Output4),
-            (OutputKind::Fullscreen, 1) => Some(OutputSlot::Fullscreen),
-            (OutputKind::Fullscreen, 2) => Some(OutputSlot::Fullscreen2),
-            _ => None,
-        }
+        let id = self.id()?;
+        OutputSlot::ALL
+            .into_iter()
+            .find(|slot| OutputId::from(*slot) == id)
     }
 }
 

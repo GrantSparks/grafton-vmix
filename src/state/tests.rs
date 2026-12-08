@@ -888,12 +888,73 @@ fn tally_reports_program_overlays_and_preview() {
     // The same input on both buses is Program.
     assert_eq!(tally("2", "2", ""), "010");
     assert_eq!(tally("0", "0", ""), "000");
-    // Inputs a bus or an overlay names past the listed ones are covered.
-    assert_eq!(tally("1", "4", ""), "1002");
-    assert_eq!(
-        tally("1", "0", r#"<overlay number="1">5</overlay>"#),
-        "10001"
+    // Inputs a bus or an overlay names past the listed ones are not covered.
+    assert_eq!(tally("1", "4", ""), "100");
+    assert_eq!(tally("1", "0", r#"<overlay number="1">5</overlay>"#), "100");
+}
+
+/// The tally of `document`, which must cover `listed` inputs and not `absent`.
+fn assert_tally_covers_only_listed(document: &str, listed: usize, absent: u32) {
+    let tally = State::parse(document).unwrap().tally();
+    assert_eq!(tally.len(), listed, "{document}");
+    assert_eq!(tally.get(absent), None, "{document}");
+}
+
+#[test]
+fn tally_is_not_sized_by_a_number_a_bus_or_overlay_names() {
+    // Each of these once made the tally as long as its largest number.
+    assert_tally_covers_only_listed(
+        r#"<vmix><inputs><input key="a" number="1"/></inputs><preview>100000000</preview></vmix>"#,
+        1,
+        100_000_000,
     );
+    assert_tally_covers_only_listed(
+        r#"<vmix><inputs><input key="a" number="50000000"/></inputs></vmix>"#,
+        1,
+        50_000_000,
+    );
+    assert_tally_covers_only_listed(
+        r#"<vmix><inputs><input key="a" number="1"/></inputs><overlays><overlay number="1">30000000</overlay></overlays></vmix>"#,
+        1,
+        30_000_000,
+    );
+}
+
+#[test]
+fn tally_ignores_u32_max_in_every_position() {
+    let max = u32::MAX;
+    let input = |number: u32| format!(r#"<inputs><input key="a" number="{number}"/></inputs>"#);
+    let overlay = format!(r#"<overlays><overlay number="1">{max}</overlay></overlays>"#);
+    assert_tally_covers_only_listed(&format!("<vmix>{}</vmix>", input(max)), 1, max);
+    assert_tally_covers_only_listed(
+        &format!("<vmix>{}<active>{max}</active></vmix>", input(1)),
+        1,
+        max,
+    );
+    assert_tally_covers_only_listed(
+        &format!("<vmix>{}<preview>{max}</preview></vmix>", input(1)),
+        1,
+        max,
+    );
+    assert_tally_covers_only_listed(&format!("<vmix>{}{overlay}</vmix>", input(1)), 1, max);
+}
+
+#[test]
+fn tally_of_a_built_state_covers_its_listed_inputs() {
+    let mut state = State::default();
+    assert!(state.tally().is_empty());
+    state.program = Some(u32::MAX);
+    state.preview = Some(u32::MAX);
+    assert!(state.tally().is_empty());
+
+    let template = State::parse(
+        r#"<vmix><inputs><input key="a" number="1"/><input key="b" number="2"/><input key="c" number="3"/></inputs></vmix>"#,
+    )
+    .unwrap();
+    state.inputs = template.inputs;
+    state.program = Some(3);
+    state.preview = None;
+    assert_eq!(state.tally().as_str(), "001");
 }
 
 #[test]
@@ -1032,7 +1093,8 @@ fn out_of_range_and_non_finite_numbers_read_as_absent_or_default() {
         [None; 4]
     );
     assert_eq!((master.level(), master.headphones_level()), (None, None));
-    assert!(state.tally().is_empty());
+    // One listed input, numbered 0 here, gives one digit, and no bus is on it.
+    assert_eq!(state.tally().as_str(), "0");
 }
 
 #[test]
@@ -2325,4 +2387,106 @@ fn outputs_expose_routable_slots_and_typed_sources() {
         Some(OutputSource::Mix(MixNumber::try_from(2).unwrap()))
     );
     assert_eq!(Output::default().id(), None);
+}
+
+/// A `<vmix>` document in which the element at `path` (segments joined by
+/// `/`) holds `element`.
+fn document_with(path: &str, element: &str) -> String {
+    let mut segments = path.rsplit('/');
+    let name = segments.next().unwrap();
+    let mut xml = element.replace("{}", name);
+    for parent in segments {
+        xml = format!("<{parent}>{xml}</{parent}>");
+    }
+    format!("<vmix>{xml}</vmix>")
+}
+
+#[test]
+fn strict_state_checks_every_declared_element() {
+    let text = [
+        xml::RawState::TEXT_PATHS,
+        xml::RawDynamic::TEXT_PATHS,
+        xml::RawMix::TEXT_PATHS,
+    ]
+    .concat();
+    let nested = [
+        xml::RawState::NESTED_PATHS,
+        xml::RawDynamic::NESTED_PATHS,
+        xml::RawMix::NESTED_PATHS,
+    ]
+    .concat();
+    // 12 elements read for their text and 6 that hold others at the root,
+    // the 8 slots of `<dynamic>` and the 2 buses of `<mix>`.
+    assert_eq!((text.len(), nested.len()), (22, 6));
+    for path in text.iter().chain(&nested) {
+        let duplicate = document_with(path, "<{}/><{}/>");
+        assert!(State::parse(&duplicate).is_ok(), "{path}");
+        assert_eq!(
+            State::parse_strict(&duplicate).unwrap_err(),
+            StateError::Structure(StructureError::DuplicateElement((*path).to_owned())),
+            "{path}"
+        );
+    }
+    for path in &text {
+        let child = document_with(path, "<{}><child/></{}>");
+        assert!(State::parse(&child).is_ok(), "{path}");
+        assert_eq!(
+            State::parse_strict(&child).unwrap_err(),
+            StateError::Structure(StructureError::ChildElement((*path).to_owned())),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn an_input_carries_audio_with_any_one_audio_attribute() {
+    let names: Vec<&str> = xml::RawInput::AUDIO_ATTRIBUTES
+        .iter()
+        .map(|name| name.strip_prefix('@').unwrap())
+        .collect();
+    assert_eq!(names.len(), 9);
+    for name in &names {
+        let state = State::parse(&format!(
+            r#"<vmix><inputs><input key="k" number="1" {name}="x"/></inputs></vmix>"#
+        ))
+        .unwrap();
+        assert!(state.inputs[0].audio.is_some(), "{name}");
+    }
+    let state =
+        State::parse(r#"<vmix><inputs><input key="k" number="1" title="t"/></inputs></vmix>"#)
+            .unwrap();
+    assert_eq!(state.inputs[0].audio, None);
+}
+
+#[test]
+fn the_input_audio_docs_list_the_audio_attributes() {
+    let source = include_str!("mod.rs");
+    let start = source.find("any of the audio attributes").unwrap();
+    let end = start + source[start..].find("even one").unwrap();
+    let listed: Vec<&str> = source[start..end].split('`').skip(1).step_by(2).collect();
+    let declared: Vec<&str> = xml::RawInput::AUDIO_ATTRIBUTES
+        .iter()
+        .map(|name| name.strip_prefix('@').unwrap())
+        .collect();
+    assert_eq!(listed, declared);
+}
+
+#[test]
+fn an_output_row_reads_back_as_its_slot() {
+    for slot in OutputSlot::ALL {
+        let id = OutputId::from(slot);
+        let output = Output {
+            kind: Some(id.kind),
+            number: id.number,
+            ..Output::default()
+        };
+        assert_eq!(output.slot(), Some(slot));
+    }
+    let output_1 = Output {
+        kind: Some(OutputKind::Output),
+        number: 1,
+        ..Output::default()
+    };
+    assert_eq!(output_1.slot(), None);
+    assert_eq!(Output::default().slot(), None);
 }

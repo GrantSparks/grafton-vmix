@@ -57,6 +57,15 @@ pub enum OutputSlot {
 }
 
 impl OutputSlot {
+    /// Every slot.
+    pub const ALL: [Self; 5] = [
+        Self::Output2,
+        Self::Output3,
+        Self::Output4,
+        Self::Fullscreen,
+        Self::Fullscreen2,
+    ];
+
     fn function_name(self) -> &'static str {
         match self {
             Self::Output2 => "SetOutput2",

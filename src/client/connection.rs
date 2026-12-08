@@ -1,5 +1,6 @@
 //! One connection: opening its socket, and the task that owns the socket.
 
+use std::convert::Infallible;
 use std::future::{Future, poll_fn};
 use std::io;
 use std::net::SocketAddr;
@@ -15,7 +16,7 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
-use super::protocol::{self, Answer, Command, Fence, Push, Reading, Step, Topics};
+use super::protocol::{self, Answer, Command, Fence, Reading, Step, Topics, Unsolicited};
 use super::{
     ConnectionId, DisconnectReason, MAX_BODY, MAX_LINE, Shared, Subscription, deadline_after,
 };
@@ -134,18 +135,6 @@ impl Socket {
         String::from_utf8(body)
             .map(|body| Some(Framed::Body(body)))
             .map_err(|_| ConnectionError::NotUtf8)
-    }
-
-    /// Whether `line` is a late greeting, to be dropped: a `VERSION OK` line
-    /// after a missed greeting. While a `VERSION` command is pending, such a
-    /// line is its reply instead and the greeting may still come; once a
-    /// greeting has been dropped, no later line is taken for one.
-    fn is_late_greeting(&mut self, line: &str, version_pending: bool) -> bool {
-        if !self.late_greeting || version_pending || protocol::after(line, "VERSION OK").is_none() {
-            return false;
-        }
-        self.late_greeting = false;
-        true
     }
 }
 
@@ -386,11 +375,18 @@ impl<G: SendGate> Admission for Gated<G> {
     }
 
     fn settle(&mut self, result: Result<Answer, DisconnectReason>) {
-        self.finish(match result {
-            Ok(Answer::Reply(text)) => Delivery::Acknowledged(text),
-            Ok(Answer::Rejected(text)) => Delivery::Rejected(text),
-            Err(reason) => Delivery::OutcomeUnknown(reason),
-        });
+        self.finish(delivery(result));
+    }
+}
+
+/// What happened to a command that was written and ended with `result`:
+/// acknowledged or rejected by its answer, or, when the connection ended
+/// without one, written with its outcome unknown.
+fn delivery<R>(result: Result<Answer, DisconnectReason>) -> Delivery<R> {
+    match result {
+        Ok(Answer::Reply(text)) => Delivery::Acknowledged(text),
+        Ok(Answer::Rejected(text)) => Delivery::Rejected(text),
+        Err(reason) => Delivery::OutcomeUnknown(reason),
     }
 }
 
@@ -562,16 +558,19 @@ impl Task {
             Err(error) => return Err(DisconnectReason::failed(error)),
         };
         self.idle_reads = self.idle_reads.saturating_add(1);
-        if self.socket.is_late_greeting(&line, false) {
-            return Ok(());
+        self.unsolicited(line)
+    }
+
+    /// Take `line`, which answers no command, as [`protocol::unsolicited`]
+    /// reads it: drop the late greeting, after which no line is taken for
+    /// one, deliver a push, or end the connection.
+    fn unsolicited(&mut self, line: String) -> Result<(), DisconnectReason> {
+        match protocol::unsolicited(&line, self.socket.late_greeting) {
+            Unsolicited::Greeting => self.socket.late_greeting = false,
+            Unsolicited::Push(pushed) => self.shared.push(self.id, pushed),
+            Unsolicited::Unexpected => return Err(unexpected(line)),
         }
-        match protocol::push(&line).and_then(Push::payload) {
-            Some(pushed) => {
-                self.shared.push(self.id, pushed);
-                Ok(())
-            }
-            None => Err(unexpected(line)),
-        }
+        Ok(())
     }
 
     /// Wait for the front gate without taking any later job. Socket reads
@@ -652,12 +651,7 @@ impl Task {
     async fn query(&mut self, command: &Command) -> (Result<String, Error>, ControlFlow<()>) {
         let result = self.command(command, || {}).await;
         let flow = flow_after(&result);
-        let result = match result {
-            Ok(Answer::Reply(text)) => Ok(text),
-            Ok(Answer::Rejected(text)) => Err(Error::Rejected(text)),
-            Err(reason) => Err(Error::OutcomeUnknown(reason)),
-        };
-        (result, flow)
+        (delivery::<Infallible>(result).into_result(), flow)
     }
 
     /// Run one command, calling `written` once its line is written in full.
@@ -719,19 +713,18 @@ impl Task {
         }
     }
 
-    /// Read the answer to `command`, written alone, by `deadline`. Pushes
-    /// that arrive first are delivered.
+    /// Read the answer to `command`, written alone, by `deadline`. A line
+    /// read first that answers no command is taken as
+    /// [`Task::unsolicited`] takes it. A pending `VERSION` takes a
+    /// `VERSION OK` line as its reply, never as the greeting, which may
+    /// still come after it.
     async fn answer(
         &mut self,
         command: &Command,
         deadline: Deadline,
     ) -> Result<Answer, DisconnectReason> {
-        let version = matches!(command, Command::Version);
         loop {
             let line = within(&mut self.stop, deadline, self.socket.read_line()).await?;
-            if self.socket.is_late_greeting(&line, version) {
-                continue;
-            }
             match protocol::read(command, self.socket.topics, &line) {
                 Reading::Reply(reply) => {
                     self.socket.topics.acknowledged(command);
@@ -744,24 +737,17 @@ impl Task {
                         let read = self.socket.read_framed(length, document);
                         match within(&mut self.stop, deadline, read).await? {
                             Framed::Body(body) => return Ok(Answer::Reply(body)),
-                            // A line between the header and the document
-                            // is a push, or the reply is not one to read on.
-                            Framed::Line(line) => {
-                                match protocol::push(&line).and_then(Push::payload) {
-                                    Some(pushed) => self.shared.push(self.id, pushed),
-                                    None => return Err(unexpected(line)),
-                                }
-                            }
+                            // The header counts the document alone, so a
+                            // line before it answers no command.
+                            Framed::Line(line) => self.unsolicited(line)?,
                         }
                     }
                 }
-                // A line that may be a push is delivered as one. Only a
-                // fenced query reads a line that may also be its reply.
-                Reading::Push(push) | Reading::Ambiguous(push) => match push.payload() {
-                    Some(pushed) => self.shared.push(self.id, pushed),
-                    None => return Err(unexpected(line)),
-                },
-                Reading::Unexpected => return Err(unexpected(line)),
+                // The line answers no command: only a fenced query reads a
+                // push that may also be its reply.
+                Reading::Push(_) | Reading::Ambiguous(_) | Reading::Unexpected => {
+                    self.unsolicited(line)?;
+                }
             }
         }
     }
@@ -779,12 +765,8 @@ impl Task {
         loop {
             let line = within(&mut self.stop, deadline, self.socket.read_line()).await?;
             match fence.read(self.socket.late_greeting, &line) {
-                Step::Push(push) => match push.payload() {
-                    Some(pushed) => self.shared.push(self.id, pushed),
-                    None => return Err(unexpected(line)),
-                },
+                Step::Push(_) | Step::Greeting => self.unsolicited(line)?,
                 Step::Refused => {}
-                Step::Greeting => self.socket.late_greeting = false,
                 Step::Refence => {
                     self.write(&Fence::fence_line()).await?;
                     deadline = Deadline::after(self.shared.command_timeout);
@@ -798,12 +780,52 @@ impl Task {
 
 impl Drop for Task {
     fn drop(&mut self) {
-        // The connection has normally ended by now, which makes this a no-op.
-        // It covers a task stopped from outside, such as by its runtime
-        // shutting down.
+        // The connection has normally ended by now, and every queued job has
+        // been answered, which makes this a no-op. It covers a task stopped
+        // from outside, such as by its runtime shutting down. The job the
+        // task held, which may have been written, is dropped with it, and
+        // its caller reports the outcome unknown. The jobs still queued were
+        // never written: the connection ends first, so their callers see it
+        // gone when they are answered.
         self.shared.end(
             self.id,
             DisconnectReason::failed(ConnectionError::TaskStopped),
         );
+        self.jobs.close();
+        while let Ok(job) = self.jobs.try_recv() {
+            job.unsent();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_written_commands_answer_or_its_absence_is_its_delivery() {
+        let reply = || Ok(Answer::Reply("Completed".to_owned()));
+        let rejected = || Ok(Answer::Rejected("Busy".to_owned()));
+        let lost = || Err(DisconnectReason::Closed);
+        assert!(matches!(
+            delivery::<&str>(reply()),
+            Delivery::Acknowledged(text) if text == "Completed"
+        ));
+        assert!(matches!(
+            delivery::<&str>(rejected()),
+            Delivery::Rejected(text) if text == "Busy"
+        ));
+        assert!(matches!(
+            delivery::<&str>(lost()),
+            Delivery::OutcomeUnknown(DisconnectReason::Closed)
+        ));
+        // A query takes the same outcome as a plain function call does.
+        let query = |result| delivery::<Infallible>(result).into_result();
+        assert!(matches!(query(reply()), Ok(text) if text == "Completed"));
+        assert!(matches!(query(rejected()), Err(Error::Rejected(text)) if text == "Busy"));
+        assert!(matches!(
+            query(lost()),
+            Err(Error::OutcomeUnknown(DisconnectReason::Closed))
+        ));
     }
 }

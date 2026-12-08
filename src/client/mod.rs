@@ -135,10 +135,19 @@ pub const MAX_BODY: usize = 64 << 20;
 pub struct ConnectionId(NonZeroU64);
 
 impl ConnectionId {
+    /// The id of a client's first connection.
+    const FIRST: Self = Self(NonZeroU64::MIN);
+
     /// The id as a number, never 0.
     #[must_use]
     pub fn get(self) -> u64 {
         self.0.get()
+    }
+
+    /// The id of the connection after this one. It saturates: every
+    /// connection after the one with the largest id has that id too.
+    fn next(self) -> Self {
+        Self(self.0.saturating_add(1))
     }
 }
 
@@ -575,16 +584,30 @@ struct Session {
     subscriptions: Vec<Remembered>,
     /// Subscribe calls so far, which stamp the remembered subscriptions.
     stamps: u64,
-    /// Connections established so far.
-    connections: u64,
+    /// The latest connection established, current or not.
+    latest: Option<ConnectionId>,
     /// Changes with every connect and disconnect and when a reconnect loop
     /// starts. A connect attempt or reconnect loop of an older generation
     /// must not install its connection.
     generation: u64,
-    /// The latest generation's `connect` call, while it is in flight.
-    /// Dropping the sender tells the call it has been superseded.
-    connecting: Option<oneshot::Sender<()>>,
-    reconnecting: Option<JoinHandle<()>>,
+    /// The latest generation's `connect` call or reconnect loop, while it
+    /// is establishing the next connection.
+    establishing: Establishing,
+}
+
+/// What is establishing a client's next connection: nothing, a `connect`
+/// call or a reconnect loop. Each of them starts a generation, superseding
+/// the one before, so there is never more than one.
+#[derive(Default)]
+enum Establishing {
+    /// Nothing.
+    #[default]
+    Idle,
+    /// A `connect` call in flight, told it has been superseded when the
+    /// sender is dropped.
+    Connect(oneshot::Sender<()>),
+    /// A reconnect loop, aborted when it is superseded.
+    Reconnect(JoinHandle<()>),
 }
 
 /// A remembered subscription, stamped by the latest subscribe call for it.
@@ -610,9 +633,10 @@ impl Session {
     /// `connect` call in flight, if any, that it has been superseded.
     fn supersede(&mut self) -> u64 {
         self.generation = self.generation.wrapping_add(1);
-        self.connecting = None;
-        if let Some(task) = self.reconnecting.take() {
-            task.abort();
+        match std::mem::take(&mut self.establishing) {
+            Establishing::Idle => {}
+            Establishing::Connect(superseded) => drop(superseded),
+            Establishing::Reconnect(task) => task.abort(),
         }
         self.generation
     }
@@ -724,10 +748,12 @@ impl Shared {
             if session.generation != generation {
                 return Err(Error::Superseded);
             }
-            session.connecting = None;
+            session.establishing = Establishing::Idle;
             self.detach(&mut session, DisconnectReason::Replaced);
-            let id = ConnectionId(NonZeroU64::MIN.saturating_add(session.connections));
-            session.connections = session.connections.saturating_add(1);
+            let id = session
+                .latest
+                .map_or(ConnectionId::FIRST, ConnectionId::next);
+            session.latest = Some(id);
             let info = ConnectionInfo {
                 connection: id,
                 endpoint: endpoint.clone(),
@@ -804,7 +830,7 @@ impl Shared {
             return;
         }
         self.detach(&mut session, reason);
-        if session.connecting.is_none() {
+        if !matches!(session.establishing, Establishing::Connect(_)) {
             self.start_reconnect(&mut session);
         }
     }
@@ -816,7 +842,7 @@ impl Shared {
         if session.generation != generation {
             return;
         }
-        session.connecting = None;
+        session.establishing = Establishing::Idle;
         if session.current.is_none() {
             self.start_reconnect(&mut session);
         }
@@ -833,8 +859,9 @@ impl Shared {
         };
         let generation = session.supersede();
         let shared = Arc::clone(self);
-        session.reconnecting =
-            Some(runtime.spawn(reconnect(shared, generation, endpoint, backoff)));
+        session.establishing = Establishing::Reconnect(
+            runtime.spawn(reconnect(shared, generation, endpoint, backoff)),
+        );
     }
 
     /// The queue of the current connection.
@@ -896,7 +923,7 @@ impl Shared {
     /// later subscribe call or on a newer connection.
     fn forget(&self, id: ConnectionId, subscription: Subscription, stamp: u64) {
         let mut session = self.session();
-        if id.get() == session.connections {
+        if session.latest == Some(id) {
             session.subscriptions.retain(|remembered| {
                 remembered.subscription != subscription || remembered.stamp != stamp
             });
@@ -934,9 +961,10 @@ async fn query_strict_state(jobs: &mpsc::UnboundedSender<Job>) -> Result<State, 
     Ok(State::parse_strict(&query(jobs, Command::Xml).await?)?)
 }
 
-/// The reply text to a queued command. A reply dropped unanswered means the
-/// I/O task was stopped from outside while it held the command, which may
-/// have been written.
+/// The reply text to a queued command. The I/O task answers every command
+/// it takes, and a task stopped from outside answers those still queued as
+/// never sent. So a reply dropped unanswered means the task was stopped
+/// while it held the command, which may have been written.
 async fn answered(answer: oneshot::Receiver<Result<String, Error>>) -> Result<String, Error> {
     answer.await.unwrap_or_else(|_| {
         Err(Error::OutcomeUnknown(DisconnectReason::failed(
@@ -977,7 +1005,7 @@ impl<'a> Attempt<'a> {
         let (connecting, superseded) = oneshot::channel();
         let mut session = shared.session();
         let generation = session.supersede();
-        session.connecting = Some(connecting);
+        session.establishing = Establishing::Connect(connecting);
         Self {
             shared,
             generation,
@@ -1465,6 +1493,9 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::{TcpListener, TcpStream};
+
     use super::*;
 
     fn ms(milliseconds: u64) -> Duration {
@@ -1522,5 +1553,76 @@ mod tests {
         let backoff = Backoff::default();
         assert_eq!(backoff.initial(), Duration::from_secs(1));
         assert_eq!(backoff.max(), Duration::from_secs(30));
+    }
+
+    #[test]
+    fn connection_ids_count_from_one_and_saturate() {
+        assert_eq!(ConnectionId::FIRST.get(), 1);
+        assert_eq!(ConnectionId::FIRST.next().get(), 2);
+        let last = ConnectionId(NonZeroU64::MAX);
+        assert_eq!(last.next(), last);
+    }
+
+    /// Accept a connection on `listener` and greet it.
+    async fn greet(listener: &TcpListener) -> TcpStream {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        stream.write_all(b"VERSION OK 29.0.0.47\r\n").await.unwrap();
+        stream
+    }
+
+    /// A reconnecting client that remembers the tally subscription, with its
+    /// stamp, and whose first connection vMix closed: the ids of that
+    /// connection and of the one that re-established it, and the peer of the
+    /// second, still open. Each connection sent the subscription, and vMix
+    /// has answered neither.
+    async fn reconnected() -> (Client, u64, ConnectionId, ConnectionId, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let client = ClientBuilder::default()
+            .reconnect(Backoff::new(ms(1), ms(1)))
+            .build();
+        let stamp = client.shared().session().remember(Subscription::Tally);
+        let (connected, peer) = tokio::join!(client.connect(address), greet(&listener));
+        let first = connected.unwrap().connection;
+        let mut events = client.events();
+        drop(peer);
+        let reconnected = async {
+            loop {
+                if let Some(Event::Connected(info)) = events.recv().await {
+                    return info.connection;
+                }
+            }
+        };
+        let (peer, second) = tokio::join!(greet(&listener), reconnected);
+        (client, stamp, first, second, peer)
+    }
+
+    #[tokio::test]
+    async fn nothing_is_establishing_once_a_reconnect_has_succeeded() {
+        let (client, _, first, second, _peer) = reconnected().await;
+        assert_eq!(second, first.next());
+        assert!(matches!(
+            client.shared().session().establishing,
+            Establishing::Idle
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_refused_subscribe_is_forgotten_only_while_its_connection_is_the_latest() {
+        let (client, stamp, first, second, _peer) = reconnected().await;
+        let shared = client.shared();
+        let remembered = || {
+            shared
+                .session()
+                .subscriptions
+                .iter()
+                .any(|remembered| remembered.subscription == Subscription::Tally)
+        };
+        // The second connection sent the subscription again, so a refusal
+        // read on the first no longer counts.
+        shared.forget(first, Subscription::Tally, stamp);
+        assert!(remembered());
+        shared.forget(second, Subscription::Tally, stamp);
+        assert!(!remembered());
     }
 }

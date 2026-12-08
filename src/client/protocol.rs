@@ -189,7 +189,7 @@ pub(super) enum Push<'a> {
 }
 
 /// A validated push: what [`Push::payload`] reads from a pushed line.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub(super) enum Pushed {
     /// The tally of a `TALLY OK` push.
     Tally(Tally),
@@ -300,6 +300,32 @@ pub(super) fn read<'a>(command: &Command, topics: Topics, line: &'a str) -> Read
         return Reading::Rejected(message);
     }
     push(line).map_or(Reading::Unexpected, Reading::Push)
+}
+
+/// How a line that answers no command is to be taken.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Unsolicited {
+    /// The greeting, arrived late: drop it. The connection then takes no
+    /// later line for one.
+    Greeting,
+    /// A push, with what it reports.
+    Push(Pushed),
+    /// Neither the greeting nor a valid push.
+    Unexpected,
+}
+
+/// How `line`, which answers no command, is to be taken, while
+/// `late_greeting` says whether the connection may still receive its
+/// greeting: as that greeting when it is a `VERSION OK` line and the
+/// greeting may still come, as a push when it has the shape of one and
+/// valid fields, and as unexpected otherwise, a malformed push included.
+pub(super) fn unsolicited(line: &str, late_greeting: bool) -> Unsolicited {
+    if late_greeting && after(line, "VERSION OK").is_some() {
+        return Unsolicited::Greeting;
+    }
+    push(line)
+        .and_then(Push::payload)
+        .map_or(Unsolicited::Unexpected, Unsolicited::Push)
 }
 
 /// A command's answer from vMix.
@@ -1110,6 +1136,44 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_line_no_command_asked_for_is_the_late_greeting_a_push_or_unexpected() {
+        use Unsolicited::{Greeting, Unexpected};
+        let tally = |digits| Unsolicited::Push(Pushed::Tally(Tally::parse(digits).unwrap()));
+        let activator =
+            |fields| Unsolicited::Push(Pushed::Activator(Activator::parse(fields).unwrap()));
+        // Each line, with how it is taken while the greeting may still come,
+        // and once it may not.
+        let rows = [
+            ("VERSION OK 29.0.0.47", Greeting, Unexpected),
+            ("VERSION OK", Greeting, Unexpected),
+            ("TALLY OK 0120", tally("0120"), tally("0120")),
+            ("TALLY OK", tally(""), tally("")),
+            (
+                "ACTS OK Input 4 1",
+                activator("Input 4 1"),
+                activator("Input 4 1"),
+            ),
+            (
+                "ACTS OK Input 4 0",
+                activator("Input 4 0"),
+                activator("Input 4 0"),
+            ),
+            ("TALLY OK 01x", Unexpected, Unexpected),
+            ("ACTS OK Input", Unexpected, Unexpected),
+            ("VERSION OKAY", Unexpected, Unexpected),
+            ("VERSION ER Busy", Unexpected, Unexpected),
+            ("FUNCTION OK Completed", Unexpected, Unexpected),
+            ("XML 12", Unexpected, Unexpected),
+            ("ER oops", Unexpected, Unexpected),
+            ("", Unexpected, Unexpected),
+        ];
+        for (line, late, greeted) in rows {
+            assert_eq!(unsolicited(line, true), late, "{line:?}");
+            assert_eq!(unsolicited(line, false), greeted, "{line:?}");
         }
     }
 
