@@ -38,6 +38,7 @@ pub enum OverlayChannel {
 numbered_family!(
     OverlayChannel,
     "overlay channel",
+    "1 to 8",
     [One, Two, Three, Four, Five, Six, Seven, Eight]
 );
 

@@ -38,6 +38,7 @@ pub enum Stinger {
 numbered_family!(
     Stinger,
     "stinger",
+    "1 to 8",
     [One, Two, Three, Four, Five, Six, Seven, Eight]
 );
 
@@ -66,6 +67,7 @@ pub enum TransitionButton {
 numbered_family!(
     TransitionButton,
     "transition button",
+    "1 to 4",
     [One, Two, Three, Four]
 );
 

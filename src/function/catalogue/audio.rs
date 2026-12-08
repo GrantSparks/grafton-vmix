@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use super::fader_level;
-use crate::function::{Function, InputRef};
+use crate::function::{Function, InputRef, OutOfRangeError};
 
 /// One of vMix's seven auxiliary audio buses, `A` to `G`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -63,24 +63,19 @@ impl From<AudioBus> for char {
 }
 
 impl TryFrom<char> for AudioBus {
-    type Error = UnknownBusError;
+    type Error = OutOfRangeError;
 
     /// The bus with this letter, in either ASCII case.
-    fn try_from(letter: char) -> Result<Self, UnknownBusError> {
+    fn try_from(letter: char) -> Result<Self, OutOfRangeError> {
         Self::ALL
             .into_iter()
             .find(|bus| bus.letter().eq_ignore_ascii_case(&letter))
-            .ok_or(UnknownBusError { letter })
+            .ok_or_else(|| OutOfRangeError {
+                family: "audio bus",
+                value: letter.to_string(),
+                expected: "A to G",
+            })
     }
-}
-
-/// A letter that names no audio bus.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("{letter:?} is not an audio bus letter")]
-#[non_exhaustive]
-pub struct UnknownBusError {
-    /// The letter given.
-    pub letter: char,
 }
 
 /// A mix bus: the master bus or one of the auxiliary buses. Functions that
@@ -141,15 +136,21 @@ impl From<MixBus> for char {
 }
 
 impl TryFrom<char> for MixBus {
-    type Error = UnknownBusError;
+    type Error = OutOfRangeError;
 
     /// `M` for the master bus, otherwise an auxiliary bus letter, in either
     /// ASCII case.
-    fn try_from(letter: char) -> Result<Self, UnknownBusError> {
+    fn try_from(letter: char) -> Result<Self, OutOfRangeError> {
         if letter.eq_ignore_ascii_case(&'M') {
             Ok(Self::Master)
         } else {
-            AudioBus::try_from(letter).map(Self::Aux)
+            AudioBus::try_from(letter)
+                .map(Self::Aux)
+                .map_err(|_| OutOfRangeError {
+                    family: "mix bus",
+                    value: letter.to_string(),
+                    expected: "M or A to G",
+                })
         }
     }
 }
@@ -713,23 +714,25 @@ mod tests {
 
     #[test]
     fn audio_buses_are_lettered_a_to_g() {
-        family_tests::lettered(&AudioBus::ALL, "ABCDEFG");
+        family_tests::lettered(&AudioBus::ALL, "ABCDEFG", "audio bus", "A to G");
         // Master is not an auxiliary bus.
+        let error = AudioBus::try_from('M').unwrap_err();
+        assert_eq!(error.value, "M");
         assert_eq!(
-            AudioBus::try_from('M'),
-            Err(UnknownBusError { letter: 'M' })
-        );
-        assert_eq!(
-            UnknownBusError { letter: 'h' }.to_string(),
-            "'h' is not an audio bus letter"
+            AudioBus::try_from('h').unwrap_err().to_string(),
+            "h is not an audio bus (expected A to G)"
         );
     }
 
     #[test]
     fn mix_buses_are_master_then_a_to_g() {
-        family_tests::lettered(&MixBus::ALL, "MABCDEFG");
+        family_tests::lettered(&MixBus::ALL, "MABCDEFG", "mix bus", "M or A to G");
         assert_eq!(MixBus::try_from('m'), Ok(MixBus::Master));
         assert_eq!(MixBus::try_from('c'), Ok(MixBus::Aux(AudioBus::C)));
+        assert_eq!(
+            MixBus::try_from('Z').unwrap_err().to_string(),
+            "Z is not a mix bus (expected M or A to G)"
+        );
     }
 
     #[cfg(feature = "serde")]

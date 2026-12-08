@@ -24,9 +24,10 @@ use super::{Function, InputRef};
 
 /// Give a numbered enum, whose variants have their numbers as explicit
 /// discriminants, its list of members and the conversions to and from
-/// `u32`.
+/// `u32`. `$expected` spells the range for `OutOfRangeError::expected`,
+/// such as `"1 to 8"`.
 macro_rules! numbered_family {
-    ($name:ident, $family:literal, [$($variant:ident),+ $(,)?]) => {
+    ($name:ident, $family:literal, $expected:literal, [$($variant:ident),+ $(,)?]) => {
         impl $name {
             /// Every member, in number order.
             pub const ALL: [Self; [$(stringify!($variant)),+].len()] = [$(Self::$variant),+];
@@ -51,11 +52,10 @@ macro_rules! numbered_family {
                 Self::ALL
                     .into_iter()
                     .find(|member| member.number() == number)
-                    .ok_or($crate::function::OutOfRangeError {
+                    .ok_or_else(|| $crate::function::OutOfRangeError {
                         family: $family,
-                        number,
-                        min: Self::ALL[0].number(),
-                        max: Self::ALL[Self::ALL.len() - 1].number(),
+                        value: number.to_string(),
+                        expected: $expected,
                     })
             }
         }
@@ -71,7 +71,7 @@ mod replay;
 mod switching;
 mod titles;
 
-pub use self::audio::{AudioBus, MixBus, UnknownBusError};
+pub use self::audio::{AudioBus, MixBus};
 pub use self::inputs::AddInputKind;
 pub use self::outputs::{OutputSlot, OutputSource, StreamIndex};
 pub use self::overlays::OverlayChannel;
@@ -128,17 +128,19 @@ impl Function {
 mod family_tests {
     use std::fmt::Debug;
 
-    use crate::function::{Function, OutOfRangeError, UnknownBusError};
+    use crate::function::{Function, OutOfRangeError};
 
     /// Each catalogue wire fixture also checks the public text round trip.
     #[track_caller]
-    pub(super) fn assert_wire(function: Function, expected: impl AsRef<str>) {
+    pub(super) fn assert_wire(function: impl Into<Function>, expected: impl AsRef<str>) {
+        let function = function.into();
         assert_eq!(function.line(), expected.as_ref());
         assert_eq!(function.to_string().parse::<Function>(), Ok(function));
     }
 
-    /// Members are consecutive from `min`, convert both ways, and
-    /// refuse numbers outside the family.
+    /// Members are consecutive from `min`, convert both ways, and refuse
+    /// numbers outside the family with an error that names the family and
+    /// its range.
     pub(super) fn numbered<T>(all: &[T], family: &'static str, min: u32)
     where
         T: Copy + Debug + PartialEq + Into<u32> + TryFrom<u32, Error = OutOfRangeError>,
@@ -148,31 +150,27 @@ mod family_tests {
             assert_eq!(member.into(), number);
             assert_eq!(T::try_from(number), Ok(member));
         }
+        let expected = format!("{min} to {max}");
         for number in min.checked_sub(1).into_iter().chain([max + 1, u32::MAX]) {
-            assert_eq!(
-                T::try_from(number),
-                Err(OutOfRangeError {
-                    family,
-                    number,
-                    min,
-                    max
-                })
-            );
+            let error = T::try_from(number).unwrap_err();
+            assert_eq!(error.family, family);
+            assert_eq!(error.value, number.to_string());
+            assert_eq!(error.expected, expected);
         }
-        assert_eq!(
-            T::try_from(max + 1).unwrap_err().to_string(),
-            format!(
-                "{family} {} does not exist; the range is {min}-{max}",
-                max + 1
-            )
+        let error = T::try_from(max + 1).unwrap_err().to_string();
+        assert!(
+            error.starts_with(&format!("{} is not a", max + 1))
+                && error.ends_with(&format!(" {family} (expected {expected})")),
+            "{error}"
         );
     }
 
     /// Members convert to their letters and back, in either case, and reject
-    /// a letter that is not a bus.
-    pub(super) fn lettered<T>(all: &[T], letters: &str)
+    /// a letter that is not a bus with an error that names the family and
+    /// its letters.
+    pub(super) fn lettered<T>(all: &[T], letters: &str, family: &str, expected: &str)
     where
-        T: Copy + Debug + PartialEq + Into<char> + TryFrom<char, Error = UnknownBusError>,
+        T: Copy + Debug + PartialEq + Into<char> + TryFrom<char, Error = OutOfRangeError>,
     {
         assert_eq!(all.len(), letters.chars().count());
         for (member, letter) in all.iter().copied().zip(letters.chars()) {
@@ -181,7 +179,11 @@ mod family_tests {
             assert_eq!(T::try_from(letter.to_ascii_lowercase()), Ok(member));
         }
         for other in ['H', 'h', 'Z', '1', ' ', 'é'] {
-            assert_eq!(T::try_from(other), Err(UnknownBusError { letter: other }));
+            let error = T::try_from(other).unwrap_err();
+            assert_eq!(
+                (error.family, error.value.as_str(), error.expected),
+                (family, other.to_string().as_str(), expected)
+            );
         }
     }
 

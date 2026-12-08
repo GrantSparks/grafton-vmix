@@ -26,7 +26,7 @@ mod catalogue;
 
 pub use catalogue::{
     AddInputKind, AudioBus, MixBus, OutputSlot, OutputSource, OverlayChannel, Stinger, StreamIndex,
-    TransitionButton, UnknownBusError,
+    TransitionButton,
 };
 
 /// A vMix function call: a single-token name and ordered, decoded parameters.
@@ -316,19 +316,33 @@ pub enum CommandError {
     InvalidEscape,
 }
 
-/// A number outside a numbered vMix family, such as overlay channel 9.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("{family} {number} does not exist; the range is {min}-{max}")]
+/// A value that names no member of a closed family of selectors, such as
+/// overlay channel 9 or bus letter `H`.
+///
+/// The numbered families ([`OverlayChannel`], [`Stinger`],
+/// [`TransitionButton`], [`StreamIndex`]) refuse a number outside their
+/// range, the lettered ones ([`AudioBus`], [`MixBus`]) a letter that is no
+/// bus.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{value} is not {} {family} (expected {expected})", article(.family))]
 #[non_exhaustive]
 pub struct OutOfRangeError {
-    /// The family, such as `"overlay channel"`.
+    /// The family, such as `"overlay channel"` or `"audio bus"`.
     pub family: &'static str,
-    /// The number given.
-    pub number: u32,
-    /// The lowest number in the family.
-    pub min: u32,
-    /// The highest number in the family.
-    pub max: u32,
+    /// The value given, as text, such as `9` or `H`.
+    pub value: String,
+    /// The values the family accepts, such as `1 to 8` or `A to G`.
+    pub expected: &'static str,
+}
+
+/// The indefinite article for a family name: every family name the crate
+/// uses starts with a letter that is sounded as written.
+fn article(family: &str) -> &'static str {
+    if family.starts_with(['a', 'e', 'i', 'o', 'u']) {
+        "an"
+    } else {
+        "a"
+    }
 }
 
 /// Refuse a value containing CR or LF.

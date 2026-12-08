@@ -22,7 +22,12 @@ pub enum StreamIndex {
     Third = 2,
 }
 
-numbered_family!(StreamIndex, "stream index", [First, Second, Third]);
+numbered_family!(
+    StreamIndex,
+    "stream index",
+    "0 to 2",
+    [First, Second, Third]
+);
 
 /// An output whose source `SetOutput…` functions change.
 /// External 1 follows the main Program output (Output 1).
