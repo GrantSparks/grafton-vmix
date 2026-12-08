@@ -26,7 +26,7 @@ pub(super) struct RawInput {
     #[serde(rename = "@Key")]
     pub(super) key: Option<String>,
     #[serde(rename = "@Type")]
-    pub(super) input_type: Option<String>,
+    pub(super) kind: Option<String>,
     #[serde(rename = "@Title")]
     pub(super) title: Option<String>,
     #[serde(rename = "@OriginalTitle")]

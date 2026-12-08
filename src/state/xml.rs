@@ -172,7 +172,7 @@ impl RawState {
             .or_else(|| {
                 first_duplicate(outputs.iter().filter_map(|output| {
                     Some(OutputId {
-                        kind: OutputKind::from(identifier_text(output.output_type.as_deref())?),
+                        kind: OutputKind::from(identifier_text(output.kind.as_deref())?),
                         number: number(output.number.as_deref())?,
                     })
                 }))
@@ -202,7 +202,7 @@ pub(super) struct RawInput {
     #[serde(rename = "@number")]
     pub(super) number: Option<String>,
     #[serde(rename = "@type")]
-    pub(super) input_type: Option<String>,
+    pub(super) kind: Option<String>,
     #[serde(rename = "@title")]
     pub(super) title: Option<String>,
     #[serde(rename = "@shortTitle")]
@@ -346,7 +346,7 @@ pub(super) struct RawOutput {
     #[serde(rename = "@number")]
     pub(super) number: Option<String>,
     #[serde(rename = "@type")]
-    pub(super) output_type: Option<String>,
+    pub(super) kind: Option<String>,
     #[serde(rename = "@source")]
     pub(super) source: Option<String>,
     #[serde(rename = "@inputNumber")]

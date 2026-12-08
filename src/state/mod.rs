@@ -644,7 +644,7 @@ impl From<xml::RawState> for State {
                 .output
                 .into_iter()
                 .map(|output| Output {
-                    kind: identifier_text(output.output_type.as_deref()).map(OutputKind::from),
+                    kind: identifier_text(output.kind.as_deref()).map(OutputKind::from),
                     number: number(output.number.as_deref()).unwrap_or(0),
                     source: output_source(
                         output.source.as_deref(),
@@ -799,7 +799,7 @@ impl From<xml::RawInput> for Input {
         Self {
             number: number(raw.number.as_deref()).unwrap_or(0),
             key: identifier(raw.key.as_deref()).unwrap_or_default(),
-            kind: identifier_text(raw.input_type.as_deref()).map(InputKind::from),
+            kind: identifier_text(raw.kind.as_deref()).map(InputKind::from),
             title: raw.title.unwrap_or_default(),
             short_title: raw.short_title.unwrap_or_default(),
             text,

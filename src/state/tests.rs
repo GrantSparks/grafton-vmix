@@ -1366,7 +1366,7 @@ fn strict_state_rejects_duplicate_input_keys_but_accepts_repeated_titles() {
 }
 
 #[test]
-fn strict_state_checks_output_type_and_number_together() {
+fn strict_state_checks_output_kind_and_number_together() {
     let first = r#"<output type="fullscreen" number="1"/>"#;
     let another_type = r#"<output type="output" number="1"/>"#;
     let another_number = r#"<output type="fullscreen" number="2"/>"#;

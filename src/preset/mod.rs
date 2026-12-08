@@ -230,7 +230,7 @@ impl From<xml::RawInput> for PresetInput {
         let title = |value: Option<String>| value.filter(|title| !title.is_empty());
         Self {
             key: identifier(raw.key.as_deref()).unwrap_or_default(),
-            kind: identifier_text(raw.input_type.as_deref()).map(input_kind),
+            kind: identifier_text(raw.kind.as_deref()).map(input_kind),
             title: title(raw.title),
             original_title: title(raw.original_title),
             virtual_input_key: reference(raw.virtual_input_key.as_deref()),
