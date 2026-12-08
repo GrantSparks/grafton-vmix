@@ -158,3 +158,57 @@ fn deliveries_and_client_errors_agree_on_disposition() {
         "Completed"
     );
 }
+
+#[test]
+fn wire_text_types_share_conversions_and_round_trip() {
+    use grafton_vmix::{Activator, Endpoint, Function, Tally};
+    use std::{fmt, str::FromStr};
+
+    fn wire_text<T, E>(value: T)
+    where
+        T: fmt::Display
+            + fmt::Debug
+            + PartialEq
+            + FromStr<Err = E>
+            + for<'a> TryFrom<&'a str, Error = E>
+            + TryFrom<String, Error = E>
+            + Into<String>,
+        E: fmt::Debug,
+    {
+        let text = value.to_string();
+        assert_eq!(text.parse::<T>().unwrap(), value);
+        assert_eq!(T::try_from(text.as_str()).unwrap(), value);
+        assert_eq!(T::try_from(text.clone()).unwrap(), value);
+        assert_eq!(value.into(), text);
+    }
+
+    wire_text(Tally::parse("012").unwrap());
+    wire_text(Activator::parse("InputVolume 1 0.0625").unwrap());
+    wire_text(Endpoint::parse("[::1]:8100").unwrap());
+    wire_text(Function::parse("SetText Input=1&SelectedName=Headline.Text&Value=Hi").unwrap());
+}
+
+#[test]
+fn function_parameters_preserve_order_and_compare_decoded_text() {
+    use grafton_vmix::Function;
+    use grafton_vmix::function::CommandError;
+
+    let typed = Function::set_text_field(1, "Headline.Text", "Hi");
+    assert_eq!(
+        "SetText Input=1&SelectedName=Headline.Text&Value=Hi".parse(),
+        Ok(typed)
+    );
+    let parsed = Function::parse("Test V+1=Hello+world%2b&K=a=b&K=").unwrap();
+    assert_eq!(
+        parsed.params().collect::<Vec<_>>(),
+        [("V 1", "Hello world+"), ("K", "a=b"), ("K", "")]
+    );
+    assert_eq!(parsed.query(), "V%201=Hello%20world%2B&K=a%3Db&K=");
+    for parameter in ["V=%", "V=%0", "V=%qq", "V=%C3", "%FF=v"] {
+        assert_eq!(
+            Function::parse(&format!("Test {parameter}")),
+            Err(CommandError::InvalidEscape)
+        );
+    }
+    assert_eq!(Function::parse("Test V"), Err(CommandError::MissingEquals));
+}

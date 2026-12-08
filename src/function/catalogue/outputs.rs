@@ -328,70 +328,59 @@ impl Function {
 
 #[cfg(test)]
 mod tests {
+    use super::super::family_tests::assert_wire;
     use super::*;
 
     #[test]
     fn start_recording_line() {
-        assert_eq!(
-            Function::start_recording().line(),
-            "FUNCTION StartRecording\r\n"
-        );
+        assert_wire(Function::start_recording(), "FUNCTION StartRecording\r\n");
     }
 
     #[test]
     fn stop_recording_line() {
-        assert_eq!(
-            Function::stop_recording().line(),
-            "FUNCTION StopRecording\r\n"
-        );
+        assert_wire(Function::stop_recording(), "FUNCTION StopRecording\r\n");
     }
 
     #[test]
     fn start_stop_recording_line() {
-        assert_eq!(
-            Function::start_stop_recording().line(),
-            "FUNCTION StartStopRecording\r\n"
+        assert_wire(
+            Function::start_stop_recording(),
+            "FUNCTION StartStopRecording\r\n",
         );
     }
 
     #[test]
     fn start_streaming_line() {
-        assert_eq!(
-            Function::start_streaming().line(),
-            "FUNCTION StartStreaming\r\n"
-        );
+        assert_wire(Function::start_streaming(), "FUNCTION StartStreaming\r\n");
     }
 
     #[test]
     fn stop_streaming_line() {
-        assert_eq!(
-            Function::stop_streaming().line(),
-            "FUNCTION StopStreaming\r\n"
-        );
+        assert_wire(Function::stop_streaming(), "FUNCTION StopStreaming\r\n");
     }
 
     #[test]
     fn start_stop_streaming_line() {
-        assert_eq!(
-            Function::start_stop_streaming().line(),
-            "FUNCTION StartStopStreaming\r\n"
+        assert_wire(
+            Function::start_stop_streaming(),
+            "FUNCTION StartStopStreaming\r\n",
         );
     }
 
     #[test]
     fn indexed_streaming_sends_the_explicit_stream_value() {
         for (stream, index) in StreamIndex::ALL.into_iter().zip(0..) {
-            assert_eq!(
-                Function::start_streaming_at(stream).line(),
-                format!("FUNCTION StartStreaming Value={index}\r\n")
+            assert_wire(
+                Function::start_streaming_at(stream),
+                format!("FUNCTION StartStreaming Value={index}\r\n"),
             );
-            assert_eq!(
-                Function::stop_streaming_at(stream).line(),
-                format!("FUNCTION StopStreaming Value={index}\r\n")
+            assert_wire(
+                Function::stop_streaming_at(stream),
+                format!("FUNCTION StopStreaming Value={index}\r\n"),
             );
-            assert_eq!(
-                Function::start_stop_streaming_at(stream).line(),
-                format!("FUNCTION StartStopStreaming Value={index}\r\n")
+            assert_wire(
+                Function::start_stop_streaming_at(stream),
+                format!("FUNCTION StartStopStreaming Value={index}\r\n"),
             );
         }
     }
@@ -420,46 +409,40 @@ mod tests {
 
     #[test]
     fn start_external_line() {
-        assert_eq!(
-            Function::start_external().line(),
-            "FUNCTION StartExternal\r\n"
-        );
+        assert_wire(Function::start_external(), "FUNCTION StartExternal\r\n");
     }
 
     #[test]
     fn stop_external_line() {
-        assert_eq!(
-            Function::stop_external().line(),
-            "FUNCTION StopExternal\r\n"
-        );
+        assert_wire(Function::stop_external(), "FUNCTION StopExternal\r\n");
     }
 
     #[test]
     fn start_stop_external_line() {
-        assert_eq!(
-            Function::start_stop_external().line(),
-            "FUNCTION StartStopExternal\r\n"
+        assert_wire(
+            Function::start_stop_external(),
+            "FUNCTION StartStopExternal\r\n",
         );
     }
 
     #[test]
     fn snapshot_line() {
-        assert_eq!(
-            Function::snapshot(Some("C:\\shot.jpg")).line(),
-            "FUNCTION Snapshot Value=C%3A%5Cshot%2Ejpg\r\n"
+        assert_wire(
+            Function::snapshot(Some("C:\\shot.jpg")),
+            "FUNCTION Snapshot Value=C%3A%5Cshot%2Ejpg\r\n",
         );
-        assert_eq!(Function::snapshot(None).line(), "FUNCTION Snapshot\r\n");
+        assert_wire(Function::snapshot(None), "FUNCTION Snapshot\r\n");
     }
 
     #[test]
     fn snapshot_input_line() {
-        assert_eq!(
-            Function::snapshot_input(3, Some("C:\\shot.jpg")).line(),
-            "FUNCTION SnapshotInput Input=3&Value=C%3A%5Cshot%2Ejpg\r\n"
+        assert_wire(
+            Function::snapshot_input(3, Some("C:\\shot.jpg")),
+            "FUNCTION SnapshotInput Input=3&Value=C%3A%5Cshot%2Ejpg\r\n",
         );
-        assert_eq!(
-            Function::snapshot_input(3, None).line(),
-            "FUNCTION SnapshotInput Input=3\r\n"
+        assert_wire(
+            Function::snapshot_input(3, None),
+            "FUNCTION SnapshotInput Input=3\r\n",
         );
     }
 
@@ -474,14 +457,14 @@ mod tests {
             (OutputSlot::Fullscreen2, "SetOutputFullscreen2"),
         ];
         for (slot, name) in slots {
-            assert_eq!(
-                Function::set_output(slot, OutputSource::Preview).line(),
-                format!("FUNCTION {name} Value=Preview\r\n")
+            assert_wire(
+                Function::set_output(slot, OutputSource::Preview),
+                format!("FUNCTION {name} Value=Preview\r\n"),
             );
             let input = InputRef::Title("Studio & Hall".into());
-            assert_eq!(
-                Function::set_output(slot, OutputSource::Input(input)).line(),
-                format!("FUNCTION {name} Value=Input&Input=Studio%20%26%20Hall\r\n")
+            assert_wire(
+                Function::set_output(slot, OutputSource::Input(input)),
+                format!("FUNCTION {name} Value=Input&Input=Studio%20%26%20Hall\r\n"),
             );
         }
         let sources = [
@@ -492,31 +475,25 @@ mod tests {
             (OutputSource::Mix(2), "Value=Mix&Mix=2"),
         ];
         for (source, query) in sources {
-            assert_eq!(
-                Function::set_output(OutputSlot::Output2, source).line(),
-                format!("FUNCTION SetOutput2 {query}\r\n")
+            assert_wire(
+                Function::set_output(OutputSlot::Output2, source),
+                format!("FUNCTION SetOutput2 {query}\r\n"),
             );
         }
     }
 
     #[test]
     fn fullscreen_line() {
-        assert_eq!(Function::fullscreen().line(), "FUNCTION Fullscreen\r\n");
+        assert_wire(Function::fullscreen(), "FUNCTION Fullscreen\r\n");
     }
 
     #[test]
     fn fullscreen_on_line() {
-        assert_eq!(
-            Function::fullscreen_on().line(),
-            "FUNCTION FullscreenOn\r\n"
-        );
+        assert_wire(Function::fullscreen_on(), "FUNCTION FullscreenOn\r\n");
     }
 
     #[test]
     fn fullscreen_off_line() {
-        assert_eq!(
-            Function::fullscreen_off().line(),
-            "FUNCTION FullscreenOff\r\n"
-        );
+        assert_wire(Function::fullscreen_off(), "FUNCTION FullscreenOff\r\n");
     }
 }

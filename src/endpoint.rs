@@ -2,7 +2,6 @@
 
 use std::fmt;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::str::FromStr;
 
 /// Default vMix TCP API port.
 pub const DEFAULT_PORT: u16 = 8099;
@@ -115,9 +114,7 @@ impl fmt::Display for Endpoint {
     }
 }
 
-impl FromStr for Endpoint {
-    type Err = EndpointError;
-
+impl Endpoint {
     /// Parse `host`, `host:port`, `[ipv6]`, `[ipv6]:port` or a bare IPv6
     /// address. Without a port, [`DEFAULT_PORT`] is used.
     ///
@@ -126,7 +123,7 @@ impl FromStr for Endpoint {
     /// Fails with [`EndpointError::InvalidPort`] when the port is not
     /// decimal digits alone (no sign or space) making a number from 0 to
     /// 65535, and otherwise as [`Endpoint::new`] does.
-    fn from_str(text: &str) -> Result<Self, EndpointError> {
+    pub fn parse(text: &str) -> Result<Self, EndpointError> {
         let text = text.trim();
         let bracketed = text
             .starts_with('[')
@@ -187,24 +184,6 @@ fn is_dns_name(host: &str) -> bool {
         && !name.rsplit('.').next().is_some_and(numeric)
 }
 
-impl TryFrom<&str> for Endpoint {
-    type Error = EndpointError;
-
-    /// Parse the text as [`FromStr`] does.
-    fn try_from(text: &str) -> Result<Self, EndpointError> {
-        text.parse()
-    }
-}
-
-impl TryFrom<String> for Endpoint {
-    type Error = EndpointError;
-
-    /// Parse the text as [`FromStr`] does.
-    fn try_from(text: String) -> Result<Self, EndpointError> {
-        text.parse()
-    }
-}
-
 impl TryFrom<(&str, u16)> for Endpoint {
     type Error = EndpointError;
 
@@ -240,11 +219,7 @@ impl TryFrom<SocketAddr> for Endpoint {
     }
 }
 
-impl From<Endpoint> for String {
-    fn from(endpoint: Endpoint) -> Self {
-        endpoint.to_string()
-    }
-}
+wire_text!(Endpoint, EndpointError);
 
 /// Why an [`Endpoint`] was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

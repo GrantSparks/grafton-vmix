@@ -178,7 +178,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     client.function(Function::preview_input(2)).await?;
     assert_eq!(client.state().await?.preview, Some(2));
-    assert_eq!(sim.function_commands().await, ["FUNCTION PreviewInput Input=2"]);
+    assert_eq!(sim.functions().await, [Function::preview_input(2).to_string()]);
     assert!(sim.uncharacterised().await.is_empty());
     Ok(())
 }

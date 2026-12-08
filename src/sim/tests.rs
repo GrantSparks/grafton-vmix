@@ -810,7 +810,7 @@ async fn a_line_is_answered_by_its_exact_first_word() {
     sim.advance(Duration::from_secs(1)).await;
     assert_eq!(sim.xml().await, XML);
     assert!(sim.applied_effects().await.is_empty());
-    assert!(sim.function_commands().await.is_empty());
+    assert!(sim.functions().await.is_empty());
     // The unknown first words are captured. The rest are forms no capture
     // shows, recorded once each by description.
     assert_eq!(
@@ -1274,10 +1274,7 @@ async fn a_dropped_function_reply_closes_the_connection_after_the_function_runs(
     assert_eq!(effects.len(), 1);
     assert_eq!(effects[0].kind, EffectKind::Cut { input: 2 });
     assert_eq!(effects[0].elapsed, ms(20));
-    assert_eq!(
-        sim.function_commands().await,
-        ["FUNCTION CutDirect Input=2"]
-    );
+    assert_eq!(sim.functions().await, ["CutDirect Input=2"]);
     let sent = sim
         .transcript()
         .await
@@ -1406,12 +1403,12 @@ async fn an_ignored_function_is_acknowledged_and_changes_nothing() {
     assert_eq!(request(&mut stream, "FUNCTION PTZMoveUp Input=1").await, OK);
     assert!(sim.uncharacterised().await.is_empty());
     assert_eq!(
-        sim.function_commands().await,
+        sim.functions().await,
         [
-            "FUNCTION PreviewInput Input=1",
-            "FUNCTION CutDirect Input=2",
-            "FUNCTION CutDirect Input=2",
-            "FUNCTION PTZMoveUp Input=1",
+            "PreviewInput Input=1",
+            "CutDirect Input=2",
+            "CutDirect Input=2",
+            "PTZMoveUp Input=1",
         ]
     );
 }
@@ -1448,7 +1445,8 @@ async fn a_function_line_without_a_name_after_a_single_space_performs_nothing() 
         sim.uncharacterised().await,
         ["FUNCTION without a name after a single space"]
     );
-    assert_eq!(sim.function_commands().await, lines);
+    assert!(sim.functions().await.is_empty());
+    assert_eq!(sim.commands().await, lines);
 
     // Both faults are still armed: the function they name is ignored, and
     // its reply dropped.

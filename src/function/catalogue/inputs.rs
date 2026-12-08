@@ -162,17 +162,18 @@ impl Function {
 
 #[cfg(test)]
 mod tests {
+    use super::super::family_tests::assert_wire;
     use super::*;
 
     #[test]
     fn add_input_line() {
-        assert_eq!(
-            Function::add_input(AddInputKind::Colour, "#FF0000").line(),
-            "FUNCTION AddInput Value=Colour%7C%23FF0000\r\n"
+        assert_wire(
+            Function::add_input(AddInputKind::Colour, "#FF0000"),
+            "FUNCTION AddInput Value=Colour%7C%23FF0000\r\n",
         );
-        assert_eq!(
-            Function::add_input(AddInputKind::Title, "D:\\Titles\\Lower Third.gtzip").line(),
-            "FUNCTION AddInput Value=Title%7CD%3A%5CTitles%5CLower%20Third%2Egtzip\r\n"
+        assert_wire(
+            Function::add_input(AddInputKind::Title, "D:\\Titles\\Lower Third.gtzip"),
+            "FUNCTION AddInput Value=Title%7CD%3A%5CTitles%5CLower%20Third%2Egtzip\r\n",
         );
         let kinds = [
             (AddInputKind::Video, "Video"),
@@ -184,26 +185,26 @@ mod tests {
             (AddInputKind::PowerPoint, "PowerPoint"),
         ];
         for (kind, token) in kinds {
-            assert_eq!(
-                Function::add_input(kind, "x").line(),
-                format!("FUNCTION AddInput Value={token}%7Cx\r\n")
+            assert_wire(
+                Function::add_input(kind, "x"),
+                format!("FUNCTION AddInput Value={token}%7Cx\r\n"),
             );
         }
     }
 
     #[test]
     fn remove_input_line() {
-        assert_eq!(
-            Function::remove_input(InputRef::Key("a1b2-c3".into())).line(),
-            "FUNCTION RemoveInput Input=a1b2%2Dc3\r\n"
+        assert_wire(
+            Function::remove_input(InputRef::Key("a1b2-c3".into())),
+            "FUNCTION RemoveInput Input=a1b2%2Dc3\r\n",
         );
     }
 
     #[test]
     fn set_input_name_line() {
-        assert_eq!(
-            Function::set_input_name(3, "Camera 1").line(),
-            "FUNCTION SetInputName Input=3&Value=Camera%201\r\n"
+        assert_wire(
+            Function::set_input_name(3, "Camera 1"),
+            "FUNCTION SetInputName Input=3&Value=Camera%201\r\n",
         );
         // The request vMix accepted in the `catalog-20261123` capture, which
         // sent the key's hyphens unescaped; both forms decode to the same key.
@@ -216,52 +217,49 @@ mod tests {
 
     #[test]
     fn play_line() {
-        assert_eq!(Function::play(3).line(), "FUNCTION Play Input=3\r\n");
+        assert_wire(Function::play(3), "FUNCTION Play Input=3\r\n");
     }
 
     #[test]
     fn pause_line() {
-        assert_eq!(Function::pause(3).line(), "FUNCTION Pause Input=3\r\n");
+        assert_wire(Function::pause(3), "FUNCTION Pause Input=3\r\n");
     }
 
     #[test]
     fn play_pause_line() {
-        assert_eq!(
-            Function::play_pause(3).line(),
-            "FUNCTION PlayPause Input=3\r\n"
-        );
+        assert_wire(Function::play_pause(3), "FUNCTION PlayPause Input=3\r\n");
     }
 
     #[test]
     fn restart_line() {
-        assert_eq!(Function::restart(3).line(), "FUNCTION Restart Input=3\r\n");
+        assert_wire(Function::restart(3), "FUNCTION Restart Input=3\r\n");
     }
 
     #[test]
     fn set_position_line() {
-        assert_eq!(
-            Function::set_position(3, Duration::from_millis(1_500)).line(),
-            "FUNCTION SetPosition Input=3&Value=1500\r\n"
+        assert_wire(
+            Function::set_position(3, Duration::from_millis(1_500)),
+            "FUNCTION SetPosition Input=3&Value=1500\r\n",
         );
     }
 
     #[test]
     fn set_rate_line() {
-        assert_eq!(
-            Function::set_rate(3, 0.5).line(),
-            "FUNCTION SetRate Input=3&Value=0%2E5\r\n"
+        assert_wire(
+            Function::set_rate(3, 0.5),
+            "FUNCTION SetRate Input=3&Value=0%2E5\r\n",
         );
-        assert_eq!(
-            Function::set_rate(3, 9.0).line(),
-            "FUNCTION SetRate Input=3&Value=4\r\n"
+        assert_wire(
+            Function::set_rate(3, 9.0),
+            "FUNCTION SetRate Input=3&Value=4\r\n",
         );
-        assert_eq!(
-            Function::set_rate(3, 0.0).line(),
-            "FUNCTION SetRate Input=3&Value=0%2E1\r\n"
+        assert_wire(
+            Function::set_rate(3, 0.0),
+            "FUNCTION SetRate Input=3&Value=0%2E1\r\n",
         );
-        assert_eq!(
-            Function::set_rate(3, f64::NAN).line(),
-            "FUNCTION SetRate Input=3&Value=1\r\n"
+        assert_wire(
+            Function::set_rate(3, f64::NAN),
+            "FUNCTION SetRate Input=3&Value=1\r\n",
         );
     }
 }

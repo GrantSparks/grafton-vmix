@@ -16,13 +16,14 @@ impl Function {
 
 #[cfg(test)]
 mod tests {
+    use super::super::family_tests::assert_wire;
     use super::*;
 
     #[test]
     fn ptz_move_to_virtual_input_position_line() {
-        assert_eq!(
-            Function::ptz_move_to_virtual_input_position(4).line(),
-            "FUNCTION PTZMoveToVirtualInputPosition Input=4\r\n"
+        assert_wire(
+            Function::ptz_move_to_virtual_input_position(4),
+            "FUNCTION PTZMoveToVirtualInputPosition Input=4\r\n",
         );
     }
 }

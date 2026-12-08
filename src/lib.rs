@@ -117,6 +117,41 @@
 )]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
+/// Conversions common to values represented by one piece of protocol text.
+macro_rules! wire_text {
+    ($value:ty, $error:ty) => {
+        impl std::str::FromStr for $value {
+            type Err = $error;
+
+            fn from_str(text: &str) -> Result<Self, Self::Err> {
+                Self::parse(text)
+            }
+        }
+
+        impl TryFrom<&str> for $value {
+            type Error = $error;
+
+            fn try_from(text: &str) -> Result<Self, Self::Error> {
+                Self::parse(text)
+            }
+        }
+
+        impl TryFrom<String> for $value {
+            type Error = $error;
+
+            fn try_from(text: String) -> Result<Self, Self::Error> {
+                Self::parse(&text)
+            }
+        }
+
+        impl From<$value> for String {
+            fn from(value: $value) -> Self {
+                value.to_string()
+            }
+        }
+    };
+}
+
 pub mod activator;
 #[cfg(feature = "client")]
 pub mod client;

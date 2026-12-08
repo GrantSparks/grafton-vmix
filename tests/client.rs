@@ -960,10 +960,7 @@ async fn wait_for_state_observes_a_take_after_acknowledgment() {
     };
     let (matched, ()) = tokio::join!(waiting, apply_take);
     assert_eq!(matched.unwrap().program, Some(3));
-    assert_eq!(
-        sim.function_commands().await,
-        ["FUNCTION CutDirect Input=3"]
-    );
+    assert_eq!(sim.functions().await, [Function::cut_direct(3).to_string()]);
 }
 
 #[tokio::test]
@@ -1287,7 +1284,7 @@ async fn function_replies() {
         ""
     );
     assert_eq!(client.connection().map(|info| info.id.get()), Some(1));
-    assert_eq!(sim.function_commands().await.len(), 4);
+    assert_eq!(sim.functions().await.len(), 4);
 }
 
 /// A function with a `Mix` other than `0` addresses another mix:
@@ -1695,8 +1692,8 @@ async fn disconnecting_answers_the_pending_and_queued_sends() {
         .await
         .unwrap();
     assert_eq!(
-        sim.function_commands().await,
-        ["FUNCTION PreviewInput Input=2"]
+        sim.functions().await,
+        [Function::preview_input(2).to_string()]
     );
 }
 
@@ -1801,7 +1798,7 @@ async fn a_gated_send_is_queued_when_first_polled() {
     assert_eq!(dropped.settled(), [Disposition::Unsent]);
     assert!(dropped.admitted().is_empty());
     assert_eq!(client_dropped.version().await.unwrap(), "29.0.0.47");
-    assert!(sim_dropped.function_commands().await.is_empty());
+    assert!(sim_dropped.functions().await.is_empty());
     // Made before a connection exists, it goes out on the connection current
     // when it is polled.
     let gate = Recorder::default();
@@ -1825,7 +1822,7 @@ async fn a_refused_function_is_never_written() {
     assert_eq!(gate.admitted(), [1]);
     assert_eq!(gate.settled(), [Disposition::Unsent]);
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
-    assert!(sim.function_commands().await.is_empty());
+    assert!(sim.functions().await.is_empty());
 }
 
 type Preparation = Result<(), &'static str>;
@@ -2076,7 +2073,7 @@ async fn a_preparation_refusal_settles_without_admitting() {
     ));
     assert_eq!(recorder.steps(), [Step::Settle(Disposition::Unsent)]);
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
-    assert!(sim.function_commands().await.is_empty());
+    assert!(sim.functions().await.is_empty());
 }
 
 #[tokio::test]
@@ -2098,7 +2095,7 @@ async fn replacing_a_connection_settles_a_preparing_send_without_writing() {
     ));
     assert!(complete.send(Ok(())).is_err());
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
-    assert!(sim.function_commands().await.is_empty());
+    assert!(sim.functions().await.is_empty());
     assert_eq!(recorder.steps(), [Step::Settle(Disposition::Unsent)]);
 }
 
@@ -2286,7 +2283,7 @@ async fn a_refused_gate_is_never_told_written() {
         [Step::Admit, Step::Settle(Disposition::Unsent)]
     );
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
-    assert!(sim.function_commands().await.is_empty());
+    assert!(sim.functions().await.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -3856,4 +3853,14 @@ async fn wait_reports_connection_ended_when_replaced_between_reads() {
     let (result, ()) = tokio::join!(waiting, replacing);
     assert!(matches!(result, Err(Error::ConnectionEnded)));
     assert!(replacement.commands().await.is_empty());
+}
+
+#[tokio::test]
+async fn simulator_functions_parse_to_the_functions_the_client_sent() {
+    let (sim, client, _events) = connected(builder()).await;
+    let function = Function::cut_direct(3);
+    client.function(function.clone()).await.unwrap();
+    let recorded = sim.functions().await;
+    assert_eq!(recorded, [function.to_string()]);
+    assert_eq!(recorded[0].parse(), Ok(function));
 }

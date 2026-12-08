@@ -393,6 +393,7 @@ impl Function {
 #[cfg(test)]
 mod tests {
     use super::super::family_tests;
+    use super::super::family_tests::assert_wire;
     use super::*;
 
     const BUSES: [(AudioBus, &str); 7] = [
@@ -407,229 +408,220 @@ mod tests {
 
     #[test]
     fn audio_line() {
-        assert_eq!(Function::audio(3).line(), "FUNCTION Audio Input=3\r\n");
+        assert_wire(Function::audio(3), "FUNCTION Audio Input=3\r\n");
     }
 
     #[test]
     fn audio_on_line() {
-        assert_eq!(Function::audio_on(3).line(), "FUNCTION AudioOn Input=3\r\n");
+        assert_wire(Function::audio_on(3), "FUNCTION AudioOn Input=3\r\n");
     }
 
     #[test]
     fn solo_line() {
-        assert_eq!(Function::solo(3).line(), "FUNCTION Solo Input=3\r\n");
+        assert_wire(Function::solo(3), "FUNCTION Solo Input=3\r\n");
     }
 
     #[test]
     fn solo_on_line() {
-        assert_eq!(Function::solo_on(3).line(), "FUNCTION SoloOn Input=3\r\n");
+        assert_wire(Function::solo_on(3), "FUNCTION SoloOn Input=3\r\n");
     }
 
     #[test]
     fn solo_off_line() {
-        assert_eq!(Function::solo_off(3).line(), "FUNCTION SoloOff Input=3\r\n");
+        assert_wire(Function::solo_off(3), "FUNCTION SoloOff Input=3\r\n");
     }
 
     #[test]
     fn solo_all_off_line() {
-        assert_eq!(Function::solo_all_off().line(), "FUNCTION SoloAllOff\r\n");
+        assert_wire(Function::solo_all_off(), "FUNCTION SoloAllOff\r\n");
     }
 
     #[test]
     fn solo_pfl_line() {
-        assert_eq!(Function::solo_pfl(3).line(), "FUNCTION SoloPFL Input=3\r\n");
+        assert_wire(Function::solo_pfl(3), "FUNCTION SoloPFL Input=3\r\n");
     }
 
     #[test]
     fn audio_off_line() {
-        assert_eq!(
-            Function::audio_off(3).line(),
-            "FUNCTION AudioOff Input=3\r\n"
-        );
+        assert_wire(Function::audio_off(3), "FUNCTION AudioOff Input=3\r\n");
     }
 
     #[test]
     fn master_audio_line() {
-        assert_eq!(Function::master_audio().line(), "FUNCTION MasterAudio\r\n");
+        assert_wire(Function::master_audio(), "FUNCTION MasterAudio\r\n");
     }
 
     #[test]
     fn master_audio_on_line() {
-        assert_eq!(
-            Function::master_audio_on().line(),
-            "FUNCTION MasterAudioOn\r\n"
-        );
+        assert_wire(Function::master_audio_on(), "FUNCTION MasterAudioOn\r\n");
     }
 
     #[test]
     fn master_audio_off_line() {
-        assert_eq!(
-            Function::master_audio_off().line(),
-            "FUNCTION MasterAudioOff\r\n"
-        );
+        assert_wire(Function::master_audio_off(), "FUNCTION MasterAudioOff\r\n");
     }
 
     #[test]
     fn set_volume_line() {
-        assert_eq!(
-            Function::set_volume(3, 50).line(),
-            "FUNCTION SetVolume Input=3&Value=50\r\n"
+        assert_wire(
+            Function::set_volume(3, 50),
+            "FUNCTION SetVolume Input=3&Value=50\r\n",
         );
-        assert_eq!(
-            Function::set_volume(3, 200).line(),
-            "FUNCTION SetVolume Input=3&Value=100\r\n"
+        assert_wire(
+            Function::set_volume(3, 200),
+            "FUNCTION SetVolume Input=3&Value=100\r\n",
         );
     }
 
     #[test]
     fn set_volume_fade_line() {
-        assert_eq!(
-            Function::set_volume_fade(3, 50, Duration::from_millis(200)).line(),
-            "FUNCTION SetVolumeFade Input=3&Value=50%2C200\r\n"
+        assert_wire(
+            Function::set_volume_fade(3, 50, Duration::from_millis(200)),
+            "FUNCTION SetVolumeFade Input=3&Value=50%2C200\r\n",
         );
-        assert_eq!(
-            Function::set_volume_fade(3, 101, Duration::from_secs(1)).line(),
-            "FUNCTION SetVolumeFade Input=3&Value=100%2C1000\r\n"
+        assert_wire(
+            Function::set_volume_fade(3, 101, Duration::from_secs(1)),
+            "FUNCTION SetVolumeFade Input=3&Value=100%2C1000\r\n",
         );
     }
 
     #[test]
     fn set_volume_bus_mixer_line() {
-        assert_eq!(
-            Function::set_volume_bus_mixer(3, MixBus::Master, 75).line(),
-            "FUNCTION SetVolumeBusMixerM Input=3&Value=75\r\n"
+        assert_wire(
+            Function::set_volume_bus_mixer(3, MixBus::Master, 75),
+            "FUNCTION SetVolumeBusMixerM Input=3&Value=75\r\n",
         );
-        assert_eq!(
-            Function::set_master_volume(75).line(),
-            "FUNCTION SetMasterVolume Value=75\r\n"
+        assert_wire(
+            Function::set_master_volume(75),
+            "FUNCTION SetMasterVolume Value=75\r\n",
         );
         for (bus, letter) in BUSES {
-            assert_eq!(
-                Function::set_volume_bus_mixer(3, bus, 75).line(),
-                format!("FUNCTION SetVolumeBusMixer{letter} Input=3&Value=75\r\n")
+            assert_wire(
+                Function::set_volume_bus_mixer(3, bus, 75),
+                format!("FUNCTION SetVolumeBusMixer{letter} Input=3&Value=75\r\n"),
             );
         }
-        assert_eq!(
-            Function::set_volume_bus_mixer(3, AudioBus::G, 255).line(),
-            "FUNCTION SetVolumeBusMixerG Input=3&Value=100\r\n"
+        assert_wire(
+            Function::set_volume_bus_mixer(3, AudioBus::G, 255),
+            "FUNCTION SetVolumeBusMixerG Input=3&Value=100\r\n",
         );
     }
 
     #[test]
     fn set_master_volume_line() {
-        assert_eq!(
-            Function::set_master_volume(80).line(),
-            "FUNCTION SetMasterVolume Value=80\r\n"
+        assert_wire(
+            Function::set_master_volume(80),
+            "FUNCTION SetMasterVolume Value=80\r\n",
         );
-        assert_eq!(
-            Function::set_master_volume(150).line(),
-            "FUNCTION SetMasterVolume Value=100\r\n"
+        assert_wire(
+            Function::set_master_volume(150),
+            "FUNCTION SetMasterVolume Value=100\r\n",
         );
     }
 
     #[test]
     fn set_headphones_volume_line() {
-        assert_eq!(
-            Function::set_headphones_volume(80).line(),
-            "FUNCTION SetHeadphonesVolume Value=80\r\n"
+        assert_wire(
+            Function::set_headphones_volume(80),
+            "FUNCTION SetHeadphonesVolume Value=80\r\n",
         );
     }
 
     #[test]
     fn audio_bus_line() {
-        assert_eq!(
-            Function::audio_bus(3, AudioBus::A).line(),
-            "FUNCTION AudioBus Input=3&Value=A\r\n"
+        assert_wire(
+            Function::audio_bus(3, AudioBus::A),
+            "FUNCTION AudioBus Input=3&Value=A\r\n",
         );
-        assert_eq!(
-            Function::audio_bus(3, MixBus::Master).line(),
-            "FUNCTION AudioBus Input=3&Value=M\r\n"
+        assert_wire(
+            Function::audio_bus(3, MixBus::Master),
+            "FUNCTION AudioBus Input=3&Value=M\r\n",
         );
         for (bus, letter) in BUSES {
-            assert_eq!(
-                Function::audio_bus(3, bus).line(),
-                format!("FUNCTION AudioBus Input=3&Value={letter}\r\n")
+            assert_wire(
+                Function::audio_bus(3, bus),
+                format!("FUNCTION AudioBus Input=3&Value={letter}\r\n"),
             );
         }
     }
 
     #[test]
     fn audio_bus_on_line() {
-        assert_eq!(
-            Function::audio_bus_on(3, MixBus::Master).line(),
-            "FUNCTION AudioBusOn Input=3&Value=M\r\n"
+        assert_wire(
+            Function::audio_bus_on(3, MixBus::Master),
+            "FUNCTION AudioBusOn Input=3&Value=M\r\n",
         );
     }
 
     #[test]
     fn audio_bus_off_line() {
-        assert_eq!(
-            Function::audio_bus_off(3, AudioBus::B).line(),
-            "FUNCTION AudioBusOff Input=3&Value=B\r\n"
+        assert_wire(
+            Function::audio_bus_off(3, AudioBus::B),
+            "FUNCTION AudioBusOff Input=3&Value=B\r\n",
         );
     }
 
     #[test]
     fn set_bus_volume_line() {
         for (bus, letter) in BUSES {
-            assert_eq!(
-                Function::set_bus_volume(bus, 75).line(),
-                format!("FUNCTION SetBus{letter}Volume Value=75\r\n")
+            assert_wire(
+                Function::set_bus_volume(bus, 75),
+                format!("FUNCTION SetBus{letter}Volume Value=75\r\n"),
             );
         }
-        assert_eq!(
-            Function::set_bus_volume(AudioBus::G, 255).line(),
-            "FUNCTION SetBusGVolume Value=100\r\n"
+        assert_wire(
+            Function::set_bus_volume(AudioBus::G, 255),
+            "FUNCTION SetBusGVolume Value=100\r\n",
         );
     }
 
     #[test]
     fn set_bus_volume_fade_line() {
         for (bus, letter) in BUSES {
-            assert_eq!(
-                Function::set_bus_volume_fade(bus, 50, Duration::from_millis(200)).line(),
-                format!("FUNCTION SetBus{letter}VolumeFade Value=50%2C200\r\n")
+            assert_wire(
+                Function::set_bus_volume_fade(bus, 50, Duration::from_millis(200)),
+                format!("FUNCTION SetBus{letter}VolumeFade Value=50%2C200\r\n"),
             );
         }
     }
 
     #[test]
     fn bus_audio_line() {
-        assert_eq!(
-            Function::bus_audio(AudioBus::A).line(),
-            "FUNCTION BusXAudio Value=A\r\n"
+        assert_wire(
+            Function::bus_audio(AudioBus::A),
+            "FUNCTION BusXAudio Value=A\r\n",
         );
     }
 
     #[test]
     fn bus_audio_on_line() {
-        assert_eq!(
-            Function::bus_audio_on(AudioBus::C).line(),
-            "FUNCTION BusXAudioOn Value=C\r\n"
+        assert_wire(
+            Function::bus_audio_on(AudioBus::C),
+            "FUNCTION BusXAudioOn Value=C\r\n",
         );
-        assert_eq!(
-            Function::bus_audio_on(MixBus::Master).line(),
-            "FUNCTION BusXAudioOn Value=M\r\n"
+        assert_wire(
+            Function::bus_audio_on(MixBus::Master),
+            "FUNCTION BusXAudioOn Value=M\r\n",
         );
     }
 
     #[test]
     fn bus_audio_off_line() {
-        assert_eq!(
-            Function::bus_audio_off(AudioBus::G).line(),
-            "FUNCTION BusXAudioOff Value=G\r\n"
+        assert_wire(
+            Function::bus_audio_off(AudioBus::G),
+            "FUNCTION BusXAudioOff Value=G\r\n",
         );
     }
 
     #[test]
     fn bus_solo_line() {
-        assert_eq!(
-            Function::bus_solo(MixBus::Master).line(),
-            "FUNCTION BusXSolo Value=M\r\n"
+        assert_wire(
+            Function::bus_solo(MixBus::Master),
+            "FUNCTION BusXSolo Value=M\r\n",
         );
-        assert_eq!(
-            Function::bus_solo(AudioBus::B).line(),
-            "FUNCTION BusXSolo Value=B\r\n"
+        assert_wire(
+            Function::bus_solo(AudioBus::B),
+            "FUNCTION BusXSolo Value=B\r\n",
         );
     }
 

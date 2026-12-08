@@ -532,18 +532,19 @@ impl SimServer {
         self.inner.state.lock().await.commands.clone()
     }
 
-    /// The received commands whose first word is `FUNCTION`, in order of
-    /// receipt, including those that name no function and are
-    /// [uncharacterised](Self::uncharacterised).
-    pub async fn function_commands(&self) -> Vec<String> {
+    /// The text after `FUNCTION ` for each command that names a function,
+    /// in order of receipt. [`Self::commands`] keeps the full lines.
+    pub async fn functions(&self) -> Vec<String> {
         self.inner
             .state
             .lock()
             .await
             .commands
             .iter()
-            .filter(|command| matches!(Command::parse(command), Command::Function(_)))
-            .cloned()
+            .filter_map(|line| match Command::parse(line) {
+                Command::Function(Some(_)) => line.strip_prefix("FUNCTION ").map(str::to_owned),
+                _ => None,
+            })
             .collect()
     }
 

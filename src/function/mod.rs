@@ -17,10 +17,10 @@
 //! # Ok::<(), grafton_vmix::function::CommandError>(())
 //! ```
 
-use std::fmt;
 use std::time::Duration;
+use std::{borrow::Cow, fmt};
 
-use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 
 mod catalogue;
 
@@ -29,11 +29,17 @@ pub use catalogue::{
     StreamIndexError, TransitionButton, UnknownBusError,
 };
 
-/// A vMix function call: a single-token name and an encoded query string.
+/// A vMix function call: a single-token name and ordered, decoded parameters.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "serde", serde(try_from = "String", into = "String"))]
+#[cfg_attr(feature = "schemars", schemars(with = "String"))]
+#[cfg_attr(feature = "ts-rs", ts(type = "string"))]
 pub struct Function {
     name: String,
-    query: String,
+    params: Vec<(String, String)>,
 }
 
 impl Function {
@@ -47,37 +53,38 @@ impl Function {
         validate_atom("function name", name)?;
         Ok(Self {
             name: name.to_owned(),
-            query: String::new(),
+            params: Vec::new(),
         })
     }
 
-    /// Name a function with a query string that is already encoded, such as
-    /// one taken from a vMix HTTP API URL. The query is sent as given.
+    /// Parse a name and optional query, without the `FUNCTION` keyword
+    /// or line ending. Percent escapes and `+` are decoded in parameters.
     ///
     /// # Errors
     ///
-    /// Fails when the name is not a single token, or when the name or the
-    /// query contains CR or LF.
-    pub fn with_query(name: &str, query: &str) -> Result<Self, CommandError> {
-        validate_atom("function name", name)?;
+    /// Fails on an invalid name, a literal CR or LF, a parameter without
+    /// `=`, or a malformed escape or decoded UTF-8 sequence.
+    pub fn parse(text: &str) -> Result<Self, CommandError> {
+        let Some((name, query)) = text.split_once(' ') else {
+            return Self::new(text);
+        };
+        let mut function = Self::new(name)?;
         validate_payload("function parameters", query)?;
-        Ok(Self {
-            name: name.to_owned(),
-            query: query.to_owned(),
-        })
+        for parameter in query.split('&') {
+            let (key, value) = parameter
+                .split_once('=')
+                .ok_or(CommandError::MissingEquals)?;
+            function
+                .params
+                .push((decode_parameter(key)?, decode_parameter(value)?));
+        }
+        Ok(function)
     }
 
-    /// Append a parameter. Both key and value are percent-encoded.
+    /// Append a parameter. Its key and value are encoded when formatted.
     #[must_use]
     pub fn param(mut self, key: &str, value: impl fmt::Display) -> Self {
-        if !self.query.is_empty() {
-            self.query.push('&');
-        }
-        self.query
-            .extend(utf8_percent_encode(key, NON_ALPHANUMERIC));
-        self.query.push('=');
-        self.query
-            .extend(utf8_percent_encode(&value.to_string(), NON_ALPHANUMERIC));
+        self.params.push((key.to_owned(), value.to_string()));
         self
     }
 
@@ -103,8 +110,33 @@ impl Function {
 
     /// The encoded query string, empty when there are no parameters.
     #[must_use]
-    pub fn query(&self) -> &str {
-        &self.query
+    pub fn query(&self) -> String {
+        let mut query = String::new();
+        // Writing to a String cannot fail.
+        let _ = self.write_query(&mut query);
+        query
+    }
+
+    /// Decoded keys and values in the order they were supplied.
+    pub fn params(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.params
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+    }
+
+    fn write_query(&self, out: &mut impl fmt::Write) -> fmt::Result {
+        for (index, (key, value)) in self.params().enumerate() {
+            if index > 0 {
+                out.write_char('&')?;
+            }
+            write!(
+                out,
+                "{}={}",
+                utf8_percent_encode(key, NON_ALPHANUMERIC),
+                utf8_percent_encode(value, NON_ALPHANUMERIC)
+            )?;
+        }
+        Ok(())
     }
 
     /// The command line written to the socket, including the trailing CRLF.
@@ -119,7 +151,7 @@ impl Function {
         debug_assert!(validate_atom("function name", &name).is_ok());
         Self {
             name,
-            query: String::new(),
+            params: Vec::new(),
         }
     }
 }
@@ -128,12 +160,36 @@ impl fmt::Display for Function {
     /// The name and query as they appear on the wire, without the
     /// `FUNCTION` keyword and line ending.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.query.is_empty() {
-            f.write_str(&self.name)
-        } else {
-            write!(f, "{} {}", self.name, self.query)
+        f.write_str(&self.name)?;
+        if self.params.is_empty() {
+            return Ok(());
+        }
+        f.write_str(" ")?;
+        self.write_query(f)
+    }
+}
+
+wire_text!(Function, CommandError);
+
+/// Decode a query component, refusing escapes the permissive decoder would leave untouched.
+fn decode_parameter(text: &str) -> Result<String, CommandError> {
+    let mut bytes = text.bytes();
+    while bytes.any(|byte| byte == b'%') {
+        for _ in 0..2 {
+            if !bytes.next().is_some_and(|byte| byte.is_ascii_hexdigit()) {
+                return Err(CommandError::InvalidEscape);
+            }
         }
     }
+    let text = if text.contains('+') {
+        Cow::Owned(text.replace('+', " "))
+    } else {
+        Cow::Borrowed(text)
+    };
+    percent_decode_str(&text)
+        .decode_utf8()
+        .map(Cow::into_owned)
+        .map_err(|_| CommandError::InvalidEscape)
 }
 
 /// An `Input` parameter value.
@@ -245,6 +301,12 @@ pub enum CommandError {
     /// The field must be one non-empty token without whitespace.
     #[error("{0} must be a non-empty single token")]
     NotSingleToken(&'static str),
+    /// A function parameter did not have the `Key=Value` shape.
+    #[error("function parameter is missing '='")]
+    MissingEquals,
+    /// A function parameter had a malformed escape or decoded to invalid UTF-8.
+    #[error("function parameter is not valid percent-encoded UTF-8")]
+    InvalidEscape,
 }
 
 /// A number outside a numbered vMix family, such as overlay channel 9.
@@ -307,7 +369,7 @@ mod tests {
 
     #[test]
     fn a_line_carries_the_query_after_one_space() {
-        let function = Function::with_query("Fade", "Input=2&Duration=500").unwrap();
+        let function = Function::parse("Fade Input=2&Duration=500").unwrap();
         assert_eq!(function.line(), "FUNCTION Fade Input=2&Duration=500\r\n");
         assert_eq!(function.to_string(), "Fade Input=2&Duration=500");
     }
@@ -336,7 +398,7 @@ mod tests {
             Err(CommandError::LineBreak("function name"))
         );
         assert_eq!(
-            Function::with_query("Cut", "Input=1\r\nFUNCTION Fade"),
+            Function::parse("Cut Input=1\r\nFUNCTION Fade"),
             Err(CommandError::LineBreak("function parameters"))
         );
     }

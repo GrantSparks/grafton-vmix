@@ -31,7 +31,6 @@
 //! left and joined them.
 
 use std::fmt;
-use std::str::FromStr;
 
 /// One activator value.
 ///
@@ -132,27 +131,7 @@ impl fmt::Display for Activator {
     }
 }
 
-impl FromStr for Activator {
-    type Err = ActivatorError;
-
-    fn from_str(fields: &str) -> Result<Self, Self::Err> {
-        Self::parse(fields)
-    }
-}
-
-impl TryFrom<String> for Activator {
-    type Error = ActivatorError;
-
-    fn try_from(fields: String) -> Result<Self, Self::Error> {
-        Self::parse(&fields)
-    }
-}
-
-impl From<Activator> for String {
-    fn from(activator: Activator) -> Self {
-        activator.to_string()
-    }
-}
+wire_text!(Activator, ActivatorError);
 
 /// Why activator fields were refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

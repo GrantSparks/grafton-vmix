@@ -66,8 +66,8 @@
 //! stream.read_line(&mut line).await?;
 //! assert_eq!(line, "FUNCTION OK Completed\r\n");
 //! assert_eq!(
-//!     sim.function_commands().await,
-//!     ["FUNCTION PreviewInput Input=2"]
+//!     sim.functions().await,
+//!     ["PreviewInput Input=2"]
 //! );
 //! assert!(sim.uncharacterised().await.is_empty());
 //! # Ok(())

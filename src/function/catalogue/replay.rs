@@ -179,172 +179,164 @@ impl Function {
 
 #[cfg(test)]
 mod tests {
+    use super::super::family_tests::assert_wire;
     use super::*;
 
     #[test]
     fn replay_play_line() {
-        assert_eq!(Function::replay_play().line(), "FUNCTION ReplayPlay\r\n");
+        assert_wire(Function::replay_play(), "FUNCTION ReplayPlay\r\n");
     }
 
     #[test]
     fn replay_pause_line() {
-        assert_eq!(Function::replay_pause().line(), "FUNCTION ReplayPause\r\n");
+        assert_wire(Function::replay_pause(), "FUNCTION ReplayPause\r\n");
     }
 
     #[test]
     fn replay_live_line() {
-        assert_eq!(Function::replay_live().line(), "FUNCTION ReplayLive\r\n");
+        assert_wire(Function::replay_live(), "FUNCTION ReplayLive\r\n");
     }
 
     #[test]
     fn replay_start_recording_line() {
-        assert_eq!(
-            Function::replay_start_recording().line(),
-            "FUNCTION ReplayStartRecording\r\n"
+        assert_wire(
+            Function::replay_start_recording(),
+            "FUNCTION ReplayStartRecording\r\n",
         );
     }
 
     #[test]
     fn replay_stop_recording_line() {
-        assert_eq!(
-            Function::replay_stop_recording().line(),
-            "FUNCTION ReplayStopRecording\r\n"
+        assert_wire(
+            Function::replay_stop_recording(),
+            "FUNCTION ReplayStopRecording\r\n",
         );
     }
 
     #[test]
     fn replay_start_stop_recording_line() {
-        assert_eq!(
-            Function::replay_start_stop_recording().line(),
-            "FUNCTION ReplayStartStopRecording\r\n"
+        assert_wire(
+            Function::replay_start_stop_recording(),
+            "FUNCTION ReplayStartStopRecording\r\n",
         );
     }
 
     #[test]
     fn replay_mark_in_line() {
-        assert_eq!(
-            Function::replay_mark_in().line(),
-            "FUNCTION ReplayMarkIn\r\n"
-        );
+        assert_wire(Function::replay_mark_in(), "FUNCTION ReplayMarkIn\r\n");
     }
 
     #[test]
     fn replay_mark_out_line() {
-        assert_eq!(
-            Function::replay_mark_out().line(),
-            "FUNCTION ReplayMarkOut\r\n"
-        );
+        assert_wire(Function::replay_mark_out(), "FUNCTION ReplayMarkOut\r\n");
     }
 
     #[test]
     fn replay_mark_in_out_line() {
-        assert_eq!(
-            Function::replay_mark_in_out(Duration::from_millis(10_900)).line(),
-            "FUNCTION ReplayMarkInOut Value=10\r\n"
+        assert_wire(
+            Function::replay_mark_in_out(Duration::from_millis(10_900)),
+            "FUNCTION ReplayMarkInOut Value=10\r\n",
         );
     }
 
     #[test]
     fn replay_play_event_line() {
-        assert_eq!(
-            Function::replay_play_event(2).line(),
-            "FUNCTION ReplayPlayEvent Value=2\r\n"
+        assert_wire(
+            Function::replay_play_event(2),
+            "FUNCTION ReplayPlayEvent Value=2\r\n",
         );
-        assert_eq!(
-            Function::replay_play_event(5_000).line(),
-            "FUNCTION ReplayPlayEvent Value=1000\r\n"
+        assert_wire(
+            Function::replay_play_event(5_000),
+            "FUNCTION ReplayPlayEvent Value=1000\r\n",
         );
     }
 
     #[test]
     fn replay_play_selected_event_line() {
-        assert_eq!(
-            Function::replay_play_selected_event().line(),
-            "FUNCTION ReplayPlaySelectedEvent\r\n"
+        assert_wire(
+            Function::replay_play_selected_event(),
+            "FUNCTION ReplayPlaySelectedEvent\r\n",
         );
     }
 
     #[test]
     fn replay_play_next_line() {
-        assert_eq!(
-            Function::replay_play_next().line(),
-            "FUNCTION ReplayPlayNext\r\n"
-        );
+        assert_wire(Function::replay_play_next(), "FUNCTION ReplayPlayNext\r\n");
     }
 
     #[test]
     fn replay_play_previous_line() {
-        assert_eq!(
-            Function::replay_play_previous().line(),
-            "FUNCTION ReplayPlayPrevious\r\n"
+        assert_wire(
+            Function::replay_play_previous(),
+            "FUNCTION ReplayPlayPrevious\r\n",
         );
     }
 
     #[test]
     fn replay_copy_last_event_line() {
-        assert_eq!(
-            Function::replay_copy_last_event(1).line(),
-            "FUNCTION ReplayCopyLastEvent Value=1\r\n"
+        assert_wire(
+            Function::replay_copy_last_event(1),
+            "FUNCTION ReplayCopyLastEvent Value=1\r\n",
         );
-        assert_eq!(
-            Function::replay_copy_last_event(40).line(),
-            "FUNCTION ReplayCopyLastEvent Value=19\r\n"
+        assert_wire(
+            Function::replay_copy_last_event(40),
+            "FUNCTION ReplayCopyLastEvent Value=19\r\n",
         );
     }
 
     #[test]
     fn replay_copy_selected_event_line() {
-        assert_eq!(
-            Function::replay_copy_selected_event(0).line(),
-            "FUNCTION ReplayCopySelectedEvent Value=0\r\n"
+        assert_wire(
+            Function::replay_copy_selected_event(0),
+            "FUNCTION ReplayCopySelectedEvent Value=0\r\n",
         );
-        assert_eq!(
-            Function::replay_copy_selected_event(19).line(),
-            "FUNCTION ReplayCopySelectedEvent Value=19\r\n"
+        assert_wire(
+            Function::replay_copy_selected_event(19),
+            "FUNCTION ReplayCopySelectedEvent Value=19\r\n",
         );
     }
 
     #[test]
     fn replay_delete_last_event_line() {
-        assert_eq!(
-            Function::replay_delete_last_event().line(),
-            "FUNCTION ReplayDeleteLastEvent\r\n"
+        assert_wire(
+            Function::replay_delete_last_event(),
+            "FUNCTION ReplayDeleteLastEvent\r\n",
         );
     }
 
     #[test]
     fn replay_delete_selected_event_line() {
-        assert_eq!(
-            Function::replay_delete_selected_event().line(),
-            "FUNCTION ReplayDeleteSelectedEvent\r\n"
+        assert_wire(
+            Function::replay_delete_selected_event(),
+            "FUNCTION ReplayDeleteSelectedEvent\r\n",
         );
     }
 
     #[test]
     fn replay_change_direction_line() {
-        assert_eq!(
-            Function::replay_change_direction().line(),
-            "FUNCTION ReplayChangeDirection\r\n"
+        assert_wire(
+            Function::replay_change_direction(),
+            "FUNCTION ReplayChangeDirection\r\n",
         );
     }
 
     #[test]
     fn replay_set_speed_line() {
-        assert_eq!(
-            Function::replay_set_speed(0.5).line(),
-            "FUNCTION ReplaySetSpeed Value=0%2E5\r\n"
+        assert_wire(
+            Function::replay_set_speed(0.5),
+            "FUNCTION ReplaySetSpeed Value=0%2E5\r\n",
         );
-        assert_eq!(
-            Function::replay_set_speed(2.0).line(),
-            "FUNCTION ReplaySetSpeed Value=1\r\n"
+        assert_wire(
+            Function::replay_set_speed(2.0),
+            "FUNCTION ReplaySetSpeed Value=1\r\n",
         );
-        assert_eq!(
-            Function::replay_set_speed(-1.0).line(),
-            "FUNCTION ReplaySetSpeed Value=0\r\n"
+        assert_wire(
+            Function::replay_set_speed(-1.0),
+            "FUNCTION ReplaySetSpeed Value=0\r\n",
         );
-        assert_eq!(
-            Function::replay_set_speed(f64::NAN).line(),
-            "FUNCTION ReplaySetSpeed Value=1\r\n"
+        assert_wire(
+            Function::replay_set_speed(f64::NAN),
+            "FUNCTION ReplaySetSpeed Value=1\r\n",
         );
     }
 }

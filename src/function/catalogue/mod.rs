@@ -121,7 +121,14 @@ impl Function {
 mod family_tests {
     use std::fmt::Debug;
 
-    use crate::function::{OutOfRangeError, UnknownBusError};
+    use crate::function::{Function, OutOfRangeError, UnknownBusError};
+
+    /// Each catalogue wire fixture also checks the public text round trip.
+    #[track_caller]
+    pub(super) fn assert_wire(function: Function, expected: impl AsRef<str>) {
+        assert_eq!(function.line(), expected.as_ref());
+        assert_eq!(function.to_string().parse::<Function>(), Ok(function));
+    }
 
     /// Members are numbered `1..=len` in order, convert both ways, and
     /// reject 0 and the number past the end.
@@ -183,37 +190,38 @@ mod family_tests {
 
 #[cfg(test)]
 mod tests {
+    use super::family_tests::assert_wire;
     use super::*;
 
     #[test]
     fn preview_input_line() {
-        assert_eq!(
-            Function::preview_input(2).line(),
-            "FUNCTION PreviewInput Input=2\r\n"
+        assert_wire(
+            Function::preview_input(2),
+            "FUNCTION PreviewInput Input=2\r\n",
         );
     }
 
     #[test]
     fn preview_input_next_line() {
-        assert_eq!(
-            Function::preview_input_next().line(),
-            "FUNCTION PreviewInputNext\r\n"
+        assert_wire(
+            Function::preview_input_next(),
+            "FUNCTION PreviewInputNext\r\n",
         );
     }
 
     #[test]
     fn preview_input_previous_line() {
-        assert_eq!(
-            Function::preview_input_previous().line(),
-            "FUNCTION PreviewInputPrevious\r\n"
+        assert_wire(
+            Function::preview_input_previous(),
+            "FUNCTION PreviewInputPrevious\r\n",
         );
     }
 
     #[test]
     fn cut_direct_line() {
-        assert_eq!(
-            Function::cut_direct(InputRef::Number(3)).line(),
-            "FUNCTION CutDirect Input=3\r\n"
+        assert_wire(
+            Function::cut_direct(InputRef::Number(3)),
+            "FUNCTION CutDirect Input=3\r\n",
         );
     }
 

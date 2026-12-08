@@ -90,6 +90,7 @@ impl Function {
 #[cfg(test)]
 mod tests {
     use super::super::family_tests;
+    use super::super::family_tests::assert_wire;
     use super::*;
 
     const CHANNELS: [(OverlayChannel, u8); 8] = [
@@ -106,9 +107,9 @@ mod tests {
     #[test]
     fn overlay_input_line() {
         for (channel, n) in CHANNELS {
-            assert_eq!(
-                Function::overlay_input(channel, 5).line(),
-                format!("FUNCTION OverlayInput{n} Input=5\r\n")
+            assert_wire(
+                Function::overlay_input(channel, 5),
+                format!("FUNCTION OverlayInput{n} Input=5\r\n"),
             );
         }
     }
@@ -116,9 +117,9 @@ mod tests {
     #[test]
     fn overlay_input_in_line() {
         for (channel, n) in CHANNELS {
-            assert_eq!(
-                Function::overlay_input_in(channel, 5).line(),
-                format!("FUNCTION OverlayInput{n}In Input=5\r\n")
+            assert_wire(
+                Function::overlay_input_in(channel, 5),
+                format!("FUNCTION OverlayInput{n}In Input=5\r\n"),
             );
         }
     }
@@ -126,9 +127,9 @@ mod tests {
     #[test]
     fn overlay_input_out_line() {
         for (channel, n) in CHANNELS {
-            assert_eq!(
-                Function::overlay_input_out(channel).line(),
-                format!("FUNCTION OverlayInput{n}Out\r\n")
+            assert_wire(
+                Function::overlay_input_out(channel),
+                format!("FUNCTION OverlayInput{n}Out\r\n"),
             );
         }
     }
@@ -136,18 +137,18 @@ mod tests {
     #[test]
     fn overlay_input_off_line() {
         for (channel, n) in CHANNELS {
-            assert_eq!(
-                Function::overlay_input_off(channel).line(),
-                format!("FUNCTION OverlayInput{n}Off\r\n")
+            assert_wire(
+                Function::overlay_input_off(channel),
+                format!("FUNCTION OverlayInput{n}Off\r\n"),
             );
         }
     }
 
     #[test]
     fn overlay_input_all_off_line() {
-        assert_eq!(
-            Function::overlay_input_all_off().line(),
-            "FUNCTION OverlayInputAllOff\r\n"
+        assert_wire(
+            Function::overlay_input_all_off(),
+            "FUNCTION OverlayInputAllOff\r\n",
         );
     }
 

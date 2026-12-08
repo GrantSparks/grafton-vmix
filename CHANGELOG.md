@@ -16,7 +16,7 @@ All notable changes to this crate are documented here. The format follows
 - State and preset parse errors report the underlying `XmlError`. Strict state parsing reports structural conflicts as `StructureError`.
 - The simulator reports listener and document failures through `sim::StartError`, and wait timeouts through `sim::WaitError`.
 - `Client::wait_for_state` polls until a state predicate matches on the original connection. It shares one deadline across reads and reports the last valid state and why the most recent completed read was skipped. It uses the same strict parser as `Client::state_unique`.
-- `Function`: function calls encoded the way vMix expects, with typed constructors for switching, audio, inputs, overlays, titles, outputs, PTZ and replay, and an escape hatch for any other function.
+- `Function`: function calls encoded the way vMix expects, with typed constructors for switching, audio, inputs, overlays, titles, outputs, PTZ and replay, and a parser for any function, and ordered, decoded parameters. The simulator exposes the same text through `SimServer::functions`.
 - `Endpoint`, `Tally` and `Activator`, the `switcher` module (which functions change Program or Preview), and the `preset` parser for saved `.vmix` files.
 - The `sim` feature: `sim::SimServer`, a simulator of behaviour captured from vMix 29.0.0.47, for Rust tests or, as the `grafton-vmix-sim` binary, for clients in any language. Requests no capture characterises are listed by `uncharacterised()`.
 - `sim::Faults::drop_function_reply_named` drops the reply to a single matching FUNCTION after it runs. Unrelated commands leave the fault armed.
