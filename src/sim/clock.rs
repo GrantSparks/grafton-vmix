@@ -185,7 +185,7 @@ pub(super) async fn run_realtime(inner: Arc<Inner>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sim::OperatorAction;
+    use crate::sim::{OperatorAction, xml::served};
 
     const XML: &str = "<vmix><inputs>\
         <input key=\"a\" number=\"1\" type=\"Colour\" title=\"A\" />\
@@ -205,7 +205,7 @@ mod tests {
 
     #[test]
     fn the_queue_keeps_due_order_and_every_effect_is_a_stop() {
-        let mut state = State::new(XML.to_owned());
+        let mut state = State::new(served(XML));
         for (at, input) in [(30, 1), (10, 2), (30, 3), (5, 4), (10, 5)] {
             state.queue(ms(at), preview(input), EffectOrigin::Console, None);
         }
@@ -251,7 +251,7 @@ mod tests {
 
     #[test]
     fn a_queued_effect_applies_before_an_operator_action_due_at_the_same_instant() {
-        let mut state = State::new(XML.to_owned());
+        let mut state = State::new(served(XML));
         state.queue(ms(10), preview(1), EffectOrigin::Console, None);
         state.schedule(ms(10), OperatorAction::Preview { input: 2 });
         state.step_to(ms(10));

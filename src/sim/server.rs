@@ -25,6 +25,7 @@ use super::{
     records::{AppliedEffect, Exchange, History, SimConnectionId},
     switcher::{ExchangeHook, Signals, State},
     timing::Variants,
+    xml::Served,
 };
 
 /// How long the `wait_for_*` methods wait unless
@@ -279,13 +280,13 @@ impl SimServerBuilder {
     /// occupied overlay or a bus of another mix names an input the document
     /// does not list. Returns [`StartError::Listen`] if the listener cannot be opened.
     pub async fn start(self) -> Result<SimServer, StartError> {
-        let xml = served_document(self.xml.as_deref().unwrap_or(BASELINE_XML))
+        let document = Served::new(self.xml.as_deref().unwrap_or(BASELINE_XML))
             .map_err(StartError::Document)?;
         let listener = TcpListener::bind(self.bind)
             .await
             .map_err(StartError::Listen)?;
         let address = listener.local_addr().map_err(StartError::Listen)?;
-        let mut state = State::new(xml);
+        let mut state = State::new(document);
         state.variants = self.variants;
         state.history = self.history;
         state.on_exchange = self.on_exchange;
@@ -306,28 +307,6 @@ impl SimServerBuilder {
             clock,
         })
     }
-}
-
-/// `xml` as the simulator stores it: without a byte order mark or
-/// surrounding whitespace, and ending in CRLF. It must start with `<vmix>`,
-/// and its markup must be one the simulator reads to its end, so that every
-/// later read and edit finds what it looks for. Program, Preview, every
-/// occupied overlay and every bus of another mix must name an input the
-/// document lists, as in every captured document. An output need not: vMix
-/// served rows that name no listed input (`output2-mix-sweep` in
-/// `output-parameters-20261208`).
-fn served_document(xml: &str) -> Result<String, DocumentError> {
-    let xml = xml.trim_start_matches('\u{feff}').trim();
-    if !xml.starts_with("<vmix>") {
-        return Err(DocumentError::NotState);
-    }
-    if !super::xml::scannable(xml) {
-        return Err(DocumentError::Unreadable);
-    }
-    if let Some(reference) = super::xml::unlisted_reference(xml) {
-        return Err(DocumentError::UnlistedInput(reference));
-    }
-    Ok(format!("{xml}\r\n"))
 }
 
 /// The state every task of one simulator shares.
@@ -550,7 +529,7 @@ impl SimServer {
     /// The current state document, including effects that clients have not
     /// observed yet.
     pub async fn xml(&self) -> String {
-        self.inner.state.lock().await.xml.clone()
+        self.inner.state.lock().await.document().text().to_owned()
     }
 
     /// Every command line received, on any connection, in order of receipt
@@ -944,8 +923,8 @@ impl SimServer {
     /// occupied overlay or a bus of another mix names an input the document
     /// does not list, and then changes nothing.
     pub async fn replace_document(&self, xml: impl Into<String>) -> Result<(), DocumentError> {
-        let xml = served_document(&xml.into())?;
-        self.inner.synchronized().await.replace_document(xml);
+        let document = Served::new(&xml.into())?;
+        self.inner.synchronized().await.replace_document(document);
         Ok(())
     }
 }
@@ -953,7 +932,10 @@ impl SimServer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sim::{Document, xml};
+    use crate::sim::{
+        Document,
+        xml::{self, served},
+    };
 
     const XML: &str = "<vmix><inputs><input key=\"a\" number=\"1\" type=\"NDI\" title=\"A\" shortTitle=\"A\" /><input key=\"b\" number=\"2\" type=\"NDI\" title=\"B\" shortTitle=\"B\" /></inputs><overlays><overlay number=\"1\" /></overlays><preview>2</preview><active>1</active></vmix>\r\n";
 
@@ -1025,14 +1007,16 @@ mod tests {
 
     #[test]
     fn a_served_document_drops_a_byte_order_mark_and_surrounding_whitespace() {
-        let served = served_document("\u{feff} \r\n<vmix></vmix>\n\n").expect("a vMix document");
-        assert_eq!(served, "<vmix></vmix>\r\n");
+        let served = Served::new("\u{feff} \r\n<vmix></vmix>\n\n").expect("a vMix document");
+        assert_eq!(served.text(), "<vmix></vmix>\r\n");
         assert_eq!(
-            served_document("<vmix></vmix>\r\n").expect("a captured document"),
+            Served::new("<vmix></vmix>\r\n")
+                .expect("a captured document")
+                .text(),
             "<vmix></vmix>\r\n"
         );
         for rejected in ["", "<?xml version=\"1.0\"?><vmix />", "<html></html>"] {
-            let error = served_document(rejected).expect_err(rejected);
+            let error = Served::new(rejected).err().expect(rejected);
             assert_eq!(error, DocumentError::NotState);
         }
     }
@@ -1048,13 +1032,15 @@ mod tests {
             "<vmix></vmix>trailing",
             "<vmix><![CDATA[x]]></vmix>",
         ] {
-            let error = served_document(rejected).expect_err(rejected);
+            let error = Served::new(rejected).err().expect(rejected);
             assert_eq!(error, DocumentError::Unreadable, "{rejected}");
             assert!(error.to_string().contains("read to its end"), "{rejected}");
         }
         let commented = "<vmix><!-- a > b --><a title='x > \"y\"' /></vmix>\r\n";
         assert_eq!(
-            served_document(commented).expect("a document with a comment"),
+            Served::new(commented)
+                .expect("a document with a comment")
+                .text(),
             commented
         );
     }
@@ -1082,7 +1068,7 @@ mod tests {
             (mixed(1, 3), "<active> of mix 2 names input 3"),
             (mixed(0, 2), "<preview> of mix 2 names input 0"),
         ] {
-            let error = served_document(&rejected).expect_err(named);
+            let error = Served::new(&rejected).err().expect(named);
             assert_eq!(error, DocumentError::UnlistedInput(named.to_owned()));
             assert_eq!(
                 error.to_string(),
@@ -1096,9 +1082,9 @@ mod tests {
             "<overlay number=\"1\" />",
             "<overlay number=\"1\">2</overlay>",
         );
-        served_document(&listed).expect("an overlay on a listed input");
-        served_document(&mixed(1, 2)).expect("another mix on listed inputs");
-        served_document("<vmix><inputs></inputs></vmix>").expect("a document without buses");
+        served(&listed);
+        served(&mixed(1, 2));
+        served("<vmix><inputs></inputs></vmix>");
     }
 
     #[test]
@@ -1125,8 +1111,7 @@ mod tests {
             showing("output", 2, "\"Input\" inputNumber=\"2\""),
             showing("fullscreen", 2, "\"Mix\" mix=\"59\""),
         ] {
-            let served = served_document(&document).expect("an output on any number");
-            assert_eq!(served, document);
+            assert_eq!(served(&document).text(), document);
         }
     }
 
@@ -1165,17 +1150,17 @@ mod tests {
             "<output type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"22\" />",
         );
         assert_ne!(output, BASELINE_XML);
-        let served = served_document(&output).expect("an output on an unlisted input");
+        let served = served(&output);
         let sim = SimServer::builder()
             .xml(output.as_str())
             .start()
             .await
             .expect("start accepts");
-        assert_eq!(sim.xml().await, served);
+        assert_eq!(sim.xml().await, served.text());
         let sim = real_time().await;
         sim.replace_document(output).await.expect("replace accepts");
-        assert_eq!(sim.xml().await, served);
-        assert_eq!(xml::output_inputs(&served), [22]);
+        assert_eq!(sim.xml().await, served.text());
+        assert_eq!(served.output_inputs(), [22]);
     }
 
     #[test]
@@ -1185,15 +1170,13 @@ mod tests {
             for number in 1..=inputs {
                 document = document.input("Colour", &format!("Colour {number}"));
             }
-            let xml = document.to_xml();
-            assert_eq!(xml::inputs(&xml).len(), 2, "{inputs} inputs");
-            assert_eq!(xml::program(&xml), Some(1), "{inputs} inputs");
-            assert_eq!(xml::preview(&xml), Some(2), "{inputs} inputs");
-            assert_eq!(xml::unlisted_reference(&xml), None, "{inputs} inputs");
-            served_document(&xml).expect("a document the simulator accepts");
-            for (number, attributes) in (1..).zip(xml::inputs(&xml)) {
+            let xml = served(&document.to_xml());
+            assert_eq!(xml.inputs().len(), 2, "{inputs} inputs");
+            assert_eq!(xml.program(), Some(1), "{inputs} inputs");
+            assert_eq!(xml.preview(), Some(2), "{inputs} inputs");
+            for (number, input) in (1..).zip(xml.inputs()) {
                 let kind = if number <= inputs { "Colour" } else { "Blank" };
-                assert_eq!(xml::attr(&attributes, "type").as_deref(), Some(kind));
+                assert_eq!(input.kind.as_deref(), Some(kind));
             }
         }
     }
@@ -1214,14 +1197,14 @@ mod tests {
         let rows = block
             .strip_prefix("<outputs>")
             .and_then(|rest| rest.strip_suffix("</outputs>"));
-        assert_eq!(xml::outputs(BASELINE_XML).as_deref(), rows);
+        assert_eq!(served(BASELINE_XML).outputs(), rows);
         // They sit where every captured document has them, between the
         // inputs and the overlays.
         let placed = format!("</inputs>{block}<overlays>");
         assert!(BASELINE_XML.contains(&placed));
         for document in [Document::new(), Document::new().input("Colour", "A")] {
             let xml = document.to_xml();
-            assert_eq!(xml::outputs(&xml), xml::outputs(BASELINE_XML));
+            assert_eq!(served(&xml).outputs(), served(BASELINE_XML).outputs());
             assert!(xml.contains(&placed));
         }
     }
@@ -1238,7 +1221,7 @@ mod tests {
                 .preview(0)
                 .to_xml(),
         ] {
-            let error = served_document(&xml).expect_err("an unlisted bus");
+            let error = Served::new(&xml).err().expect("an unlisted bus");
             assert!(matches!(error, DocumentError::UnlistedInput(_)));
         }
     }

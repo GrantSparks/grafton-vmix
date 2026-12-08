@@ -210,14 +210,14 @@ impl Connection {
             }
             Command::Activator(Argument::Spaced(name)) => {
                 let state = self.inner.state.lock().await;
-                let observed = state.observed_xml();
+                let observed = state.observed_document();
                 let input = match name {
-                    "Input" => xml::program(observed),
-                    "InputPreview" => xml::preview(observed),
+                    "Input" => observed.program(),
+                    "InputPreview" => observed.preview(),
                     _ => name
                         .strip_prefix("Overlay")
                         .and_then(|channel| channel.parse().ok())
-                        .and_then(|channel| xml::overlay(observed, channel)),
+                        .and_then(|channel| observed.overlay(channel)),
                 };
                 input.map_or_else(
                     || "ACTS ER No Input\r\n".to_owned(),
@@ -245,7 +245,7 @@ impl Connection {
         let (reply, limit) = {
             let state = self.inner.state.lock().await;
             // The document ends in CRLF, as the body vMix sends does.
-            let body = state.observed_xml();
+            let body = state.observed_document().text();
             let reply = format!("XML {}\r\n{body}", body.len());
             (reply, state.faults.of(self.id).xml_body_limit)
         };
@@ -654,7 +654,7 @@ fn uncaptured(command: Command<'_>) -> Option<&'static str> {
 /// line break in an attribute. That vMix answers so is an inference, not a
 /// capture.
 fn xmltext(state: &mut State, path: &str) -> String {
-    let Some(read) = xml::xmltext(state.observed_xml(), path) else {
+    let Some(read) = state.observed_document().xmltext(path) else {
         return "XMLTEXT ER XML Entry Not Found\r\n".to_owned();
     };
     let value = xml::unescape(&read.text);
@@ -678,6 +678,7 @@ mod tests {
     use std::iter;
 
     use super::*;
+    use crate::sim::xml::served;
 
     /// A channel that buffers two pushes, sent the five lines `1` to `5`,
     /// and its receiver, which has read none of them.
@@ -705,7 +706,7 @@ mod tests {
 
     #[test]
     fn a_lag_is_recorded_once_with_its_count_and_the_next_push_is_taken() {
-        let mut state = State::new("<vmix></vmix>\r\n".to_owned());
+        let mut state = State::new(served("<vmix></vmix>"));
         let connection = SimConnectionId::FIRST;
         state.subscribed.insert(connection);
         let (taken, recorded) = take_all(&mut state, connection);
@@ -715,7 +716,7 @@ mod tests {
 
     #[test]
     fn a_connection_subscribed_to_nothing_loses_nothing_it_would_forward() {
-        let mut state = State::new("<vmix></vmix>\r\n".to_owned());
+        let mut state = State::new(served("<vmix></vmix>"));
         let (taken, recorded) = take_all(&mut state, SimConnectionId::FIRST);
         assert_eq!(taken, ["4", "5"]);
         assert!(recorded.is_empty(), "{recorded:?}");
