@@ -981,7 +981,7 @@ impl State {
                 };
                 let line = format!("ACTS OK InputAudio {input} {}", u8::from(!muted));
                 let pushes = self.audio_pushes(event, changed, line, "an input mute change");
-                (EffectKind::Mute { input, muted }, pushes)
+                (EffectKind::Mute { input, on: muted }, pushes)
             }
             Action::Solo { input, on, event } => {
                 let Some(changed) = self.set_input_attr(input, "solo", xml::boolean(on)) else {
@@ -1021,7 +1021,7 @@ impl State {
                 let line = format!("ACTS OK MasterAudio {}", u8::from(!muted));
                 let pushes =
                     self.audio_pushes(AudioEvent::Sent, changed, line, "a master mute change");
-                (EffectKind::MasterMute { muted }, pushes)
+                (EffectKind::MasterMute { on: muted }, pushes)
             }
             Action::Event(_) | Action::Tally => return None,
             Action::ToggleBlack => {

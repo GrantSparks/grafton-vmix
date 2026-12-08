@@ -98,8 +98,9 @@ pub enum OperatorAction {
     Mute {
         /// The input.
         input: u32,
-        /// Whether to mute it.
-        muted: bool,
+        /// Whether its mute is to be on: `true` mutes it, `false` unmutes
+        /// it.
+        on: bool,
     },
 }
 
@@ -246,9 +247,9 @@ impl State {
                 level,
                 event: AudioEvent::Uncaptured,
             },
-            OperatorAction::Mute { input, muted } => Action::Mute {
+            OperatorAction::Mute { input, on } => Action::Mute {
                 input,
-                muted,
+                muted: on,
                 event: AudioEvent::Uncaptured,
             },
         };

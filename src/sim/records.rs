@@ -247,8 +247,8 @@ pub enum EffectKind {
     Mute {
         /// The input.
         input: u32,
-        /// Whether it is muted now.
-        muted: bool,
+        /// Whether its mute is on now: `true` muted, `false` unmuted.
+        on: bool,
     },
     /// `input` was soloed, or stopped being soloed.
     Solo {
@@ -266,8 +266,8 @@ pub enum EffectKind {
     },
     /// The master bus was muted or unmuted.
     MasterMute {
-        /// Whether it is muted now.
-        muted: bool,
+        /// Whether its mute is on now: `true` muted, `false` unmuted.
+        on: bool,
     },
     /// The master fader moved to `level`, 0 to 100.
     MasterVolume {

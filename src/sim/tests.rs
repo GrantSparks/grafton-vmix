@@ -558,13 +558,10 @@ async fn audio_events_precede_the_reply_of_their_function() {
                 input: 1,
                 level: 50.0
             },
+            EffectKind::Mute { input: 1, on: true },
             EffectKind::Mute {
                 input: 1,
-                muted: true
-            },
-            EffectKind::Mute {
-                input: 1,
-                muted: false
+                on: false
             },
         ]
     );
@@ -695,7 +692,11 @@ async fn operator_audio_changes_push_nothing_and_record_the_gap_only_when_observ
     .await;
     assert_eq!(volume(&sim.xml().await, 1).as_deref(), Some("100"));
     for muted in [true, false] {
-        sim.operate(OperatorAction::Mute { input: 2, muted }).await;
+        sim.operate(OperatorAction::Mute {
+            input: 2,
+            on: muted,
+        })
+        .await;
         let header = xml::input(&sim.xml().await, 2).expect("input 2");
         let expected = if muted { "True" } else { "False" };
         assert_eq!(xml::attr(&header, "muted").as_deref(), Some(expected));
@@ -2306,11 +2307,8 @@ async fn an_operator_change_the_document_cannot_record_is_uncharacterised() {
         level: 50.0,
     })
     .await;
-    sim.operate(OperatorAction::Mute {
-        input: 6,
-        muted: true,
-    })
-    .await;
+    sim.operate(OperatorAction::Mute { input: 6, on: true })
+        .await;
     sim.operate(OperatorAction::Overlay {
         channel: 17,
         input: Some(1),
@@ -3522,7 +3520,7 @@ async fn an_operator_action_naming_an_unlisted_input_changes_nothing() {
             "mute",
             OperatorAction::Mute {
                 input: missing,
-                muted: true,
+                on: true,
             },
         ),
     ];

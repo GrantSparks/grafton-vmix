@@ -454,10 +454,7 @@ mod sim {
                 input: 2,
                 level: 50.0,
             },
-            OperatorAction::Mute {
-                input: 2,
-                muted: true,
-            },
+            OperatorAction::Mute { input: 2, on: true },
             OperatorAction::AddColour,
             OperatorAction::Remove { input: 9 },
         ] {
@@ -729,10 +726,37 @@ fn operator_actions_and_their_effects_share_json_shapes() {
             EffectKind::Remove { input: 2 },
             json!({"remove": {"input": 2}}),
         ),
+        (
+            OperatorAction::Mute { input: 2, on: true },
+            EffectKind::Mute { input: 2, on: true },
+            json!({"mute": {"input": 2, "on": true}}),
+        ),
     ] {
         check(&action);
         check(&effect);
         assert_eq!(serde_json::to_value(action).unwrap(), expected);
+        assert_eq!(serde_json::to_value(effect).unwrap(), expected);
+    }
+    // Every toggle effect names its state `on`.
+    for (effect, expected) in [
+        (
+            EffectKind::MasterMute { on: false },
+            json!({"masterMute": {"on": false}}),
+        ),
+        (
+            EffectKind::Solo { input: 2, on: true },
+            json!({"solo": {"input": 2, "on": true}}),
+        ),
+        (
+            EffectKind::SoloPfl { input: 2, on: true },
+            json!({"soloPfl": {"input": 2, "on": true}}),
+        ),
+        (
+            EffectKind::FadeToBlack { on: true },
+            json!({"fadeToBlack": {"on": true}}),
+        ),
+    ] {
+        check(&effect);
         assert_eq!(serde_json::to_value(effect).unwrap(), expected);
     }
 }
