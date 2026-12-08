@@ -1840,6 +1840,79 @@ fn a_task_stopped_by_its_runtime_loses_its_command() {
     drop(hold);
 }
 
+/// The commands queued behind the one a task stopped by its runtime held
+/// were never written, and are answered as unsent.
+#[test]
+fn a_task_stopped_by_its_runtime_leaves_its_queued_commands_unsent() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let sim = runtime.block_on(sim());
+    let hold = runtime.block_on(sim.hold_next_xml_reply());
+    let client = builder().command_timeout(ms(2000)).build();
+    let mut events = client.events();
+    let address = sim.local_addr();
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let owner = std::thread::spawn({
+        let client = client.clone();
+        move || {
+            let own = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            own.block_on(client.connect(address)).unwrap();
+            // Drive the connection's task until told to stop, then shut
+            // its runtime down.
+            let _ = own.block_on(stopped);
+        }
+    });
+    runtime.block_on(async {
+        assert_eq!(connection_id(next(&mut events).await), 1);
+        let held = tokio::spawn({
+            let client = client.clone();
+            async move { client.xml().await }
+        });
+        sim.wait_for_command(|line| line == "XML").await.unwrap();
+        let gate = Recorder::default();
+        let mut version = Box::pin(client.version());
+        let mut subscribe = Box::pin(client.subscribe(Subscription::Activators));
+        let mut unsubscribe = Box::pin(client.unsubscribe(Subscription::Tally));
+        let mut function = Box::pin(client.function_gated(Function::cut_direct(3), gate.clone()));
+        // One poll each queues them, in this order, behind the held XML.
+        tokio::select! {
+            biased;
+            _ = &mut version => panic!("VERSION finished early"),
+            _ = &mut subscribe => panic!("SUBSCRIBE finished early"),
+            _ = &mut unsubscribe => panic!("UNSUBSCRIBE finished early"),
+            _ = &mut function => panic!("the function finished early"),
+            () = std::future::ready(()) => {}
+        }
+        stop.send(()).unwrap();
+        let error = failure(lost(held.await.unwrap()));
+        assert!(matches!(*error, ConnectionError::TaskStopped), "{error:?}");
+        for queued in [version.await.map(drop), subscribe.await, unsubscribe.await] {
+            let error = queued.unwrap_err();
+            assert_eq!(error.disposition(), Some(Disposition::Unsent));
+            assert!(matches!(error, Error::ConnectionEnded), "{error:?}");
+        }
+        assert!(matches!(
+            function.await,
+            Delivery::Unsent(Unsent::ConnectionEnded)
+        ));
+        assert_eq!(gate.settled(), [Disposition::Unsent]);
+        assert!(gate.admitted().is_empty());
+        let (id, reason) = disconnected(next(&mut events).await);
+        assert_eq!(id, 1);
+        assert!(matches!(*failure(reason), ConnectionError::TaskStopped));
+        assert!(client.connection().is_none());
+        assert_eq!(received(&sim, 1).await, ["XML"]);
+    });
+    owner.join().unwrap();
+    drop(hold);
+}
+
 #[tokio::test]
 async fn without_a_connection_commands_fail_and_gates_settle_unsent() {
     let client = builder().build();

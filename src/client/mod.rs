@@ -961,9 +961,10 @@ async fn query_strict_state(jobs: &mpsc::UnboundedSender<Job>) -> Result<State, 
     Ok(State::parse_strict(&query(jobs, Command::Xml).await?)?)
 }
 
-/// The reply text to a queued command. A reply dropped unanswered means the
-/// I/O task was stopped from outside while it held the command, which may
-/// have been written.
+/// The reply text to a queued command. The I/O task answers every command
+/// it takes, and a task stopped from outside answers those still queued as
+/// never sent. So a reply dropped unanswered means the task was stopped
+/// while it held the command, which may have been written.
 async fn answered(answer: oneshot::Receiver<Result<String, Error>>) -> Result<String, Error> {
     answer.await.unwrap_or_else(|_| {
         Err(Error::OutcomeUnknown(DisconnectReason::failed(

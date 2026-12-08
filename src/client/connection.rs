@@ -1,5 +1,6 @@
 //! One connection: opening its socket, and the task that owns the socket.
 
+use std::convert::Infallible;
 use std::future::{Future, poll_fn};
 use std::io;
 use std::net::SocketAddr;
@@ -374,11 +375,18 @@ impl<G: SendGate> Admission for Gated<G> {
     }
 
     fn settle(&mut self, result: Result<Answer, DisconnectReason>) {
-        self.finish(match result {
-            Ok(Answer::Reply(text)) => Delivery::Acknowledged(text),
-            Ok(Answer::Rejected(text)) => Delivery::Rejected(text),
-            Err(reason) => Delivery::OutcomeUnknown(reason),
-        });
+        self.finish(delivery(result));
+    }
+}
+
+/// What happened to a command that was written and ended with `result`:
+/// acknowledged or rejected by its answer, or, when the connection ended
+/// without one, written with its outcome unknown.
+fn delivery<R>(result: Result<Answer, DisconnectReason>) -> Delivery<R> {
+    match result {
+        Ok(Answer::Reply(text)) => Delivery::Acknowledged(text),
+        Ok(Answer::Rejected(text)) => Delivery::Rejected(text),
+        Err(reason) => Delivery::OutcomeUnknown(reason),
     }
 }
 
@@ -643,12 +651,7 @@ impl Task {
     async fn query(&mut self, command: &Command) -> (Result<String, Error>, ControlFlow<()>) {
         let result = self.command(command, || {}).await;
         let flow = flow_after(&result);
-        let result = match result {
-            Ok(Answer::Reply(text)) => Ok(text),
-            Ok(Answer::Rejected(text)) => Err(Error::Rejected(text)),
-            Err(reason) => Err(Error::OutcomeUnknown(reason)),
-        };
-        (result, flow)
+        (delivery::<Infallible>(result).into_result(), flow)
     }
 
     /// Run one command, calling `written` once its line is written in full.
@@ -777,12 +780,52 @@ impl Task {
 
 impl Drop for Task {
     fn drop(&mut self) {
-        // The connection has normally ended by now, which makes this a no-op.
-        // It covers a task stopped from outside, such as by its runtime
-        // shutting down.
+        // The connection has normally ended by now, and every queued job has
+        // been answered, which makes this a no-op. It covers a task stopped
+        // from outside, such as by its runtime shutting down. The job the
+        // task held, which may have been written, is dropped with it, and
+        // its caller reports the outcome unknown. The jobs still queued were
+        // never written: the connection ends first, so their callers see it
+        // gone when they are answered.
         self.shared.end(
             self.id,
             DisconnectReason::failed(ConnectionError::TaskStopped),
         );
+        self.jobs.close();
+        while let Ok(job) = self.jobs.try_recv() {
+            job.unsent();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_written_commands_answer_or_its_absence_is_its_delivery() {
+        let reply = || Ok(Answer::Reply("Completed".to_owned()));
+        let rejected = || Ok(Answer::Rejected("Busy".to_owned()));
+        let lost = || Err(DisconnectReason::Closed);
+        assert!(matches!(
+            delivery::<&str>(reply()),
+            Delivery::Acknowledged(text) if text == "Completed"
+        ));
+        assert!(matches!(
+            delivery::<&str>(rejected()),
+            Delivery::Rejected(text) if text == "Busy"
+        ));
+        assert!(matches!(
+            delivery::<&str>(lost()),
+            Delivery::OutcomeUnknown(DisconnectReason::Closed)
+        ));
+        // A query takes the same outcome as a plain function call does.
+        let query = |result| delivery::<Infallible>(result).into_result();
+        assert!(matches!(query(reply()), Ok(text) if text == "Completed"));
+        assert!(matches!(query(rejected()), Err(Error::Rejected(text)) if text == "Busy"));
+        assert!(matches!(
+            query(lost()),
+            Err(Error::OutcomeUnknown(DisconnectReason::Closed))
+        ));
     }
 }
