@@ -25,7 +25,9 @@
 //! `Mix` parameter, and in `edges-20261123` `PreviewInput Input=3&Mix=99`
 //! left the main Preview unchanged while `PreviewInput Input=3&Mix=0` put
 //! input 3 on it. [`Function::bus_effect`] therefore classifies a function
-//! with a `Mix` parameter other than `0` as `None`.
+//! with a `Mix` parameter other than `0` as `None`: a
+//! [`Take`](crate::function::Take) for any mix but
+//! [`MixNumber::MAIN`](crate::function::MixNumber::MAIN).
 
 use crate::function::Function;
 
@@ -147,7 +149,7 @@ impl Function {
 mod tests {
     use super::*;
     use crate::InputRef;
-    use crate::function::{Stinger, TransitionButton};
+    use crate::function::{MixNumber, Stinger, TransitionButton};
 
     #[test]
     fn classifies_switching_functions() {
@@ -230,7 +232,7 @@ mod tests {
     #[test]
     fn functions_report_their_effect() {
         assert_eq!(
-            Function::preview_input(InputRef::Number(1)).bus_effect(),
+            Function::from(Function::preview_input(InputRef::Number(1))).bus_effect(),
             Some(BusEffect::Preview)
         );
         assert_eq!(
@@ -247,14 +249,14 @@ mod tests {
     #[test]
     fn a_transition_button_with_an_input_is_still_a_transition() {
         for button in TransitionButton::ALL {
-            let function = Function::transition(button).input(3);
+            let function = Function::from(Function::transition(button).input(3));
             assert_eq!(function.bus_effect(), Some(BusEffect::Transition));
         }
     }
 
     #[test]
     fn only_the_main_mix_is_classified() {
-        let preview = || Function::preview_input(3);
+        let preview = || Function::from(Function::preview_input(3));
         assert_eq!(
             preview().param("Mix", 0).bus_effect(),
             Some(BusEffect::Preview)
@@ -262,7 +264,15 @@ mod tests {
         assert_eq!(preview().param("Mix", 99).bus_effect(), None);
         assert_eq!(preview().param("Mix", 1).bus_effect(), None);
         assert_eq!(preview().param("Mix", "").bus_effect(), None);
-        assert_eq!(Function::cut().param("mix", 2).bus_effect(), None);
+        assert_eq!(
+            Function::from(Function::cut()).param("mix", 2).bus_effect(),
+            None
+        );
+        let main = Function::from(Function::preview_input(3).mix(MixNumber::MAIN));
+        assert_eq!(main.bus_effect(), Some(BusEffect::Preview));
+        let second = MixNumber::try_from(2).unwrap();
+        let other = Function::from(Function::active_input(3).mix(second));
+        assert_eq!(other.bus_effect(), None);
         // A query taken as written is decoded before the check.
         for (query, expected) in [
             ("Input=3&Mix=99", None),

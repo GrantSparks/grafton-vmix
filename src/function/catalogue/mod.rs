@@ -17,8 +17,16 @@
 //! takes the bus letter as its `Value`; that constructor is
 //! [`Function::bus_audio`].
 //!
-//! Optional vMix parameters that are not arguments can be appended with
-//! [`Function::param`].
+//! Parameters follow one rule. Required parameters are constructor
+//! arguments. A function with optional parameters returns a small builder
+//! whose methods set them: [`Take`] for the switching functions with an
+//! optional `Input` and `Mix`, and [`EffectTake`] for the named transition
+//! effects, which add `Duration`. A builder becomes a [`Function`] through
+//! `From`. There are no `Option` arguments and no optional-parameter
+//! methods on `Function`; [`Function::param`] is the one generic way to
+//! append any other parameter. Functions whose vMix call differs by a
+//! selector, such as `SetText` with or without `SelectedName`, are sibling
+//! constructors ([`Function::set_text`] and [`Function::set_text_field`]).
 
 use super::{Function, InputRef};
 
@@ -75,7 +83,7 @@ pub use self::audio::{AudioBus, MixBus};
 pub use self::inputs::AddInputKind;
 pub use self::outputs::{OutputSlot, OutputSource, StreamIndex};
 pub use self::overlays::OverlayChannel;
-pub use self::switching::{Stinger, TransitionButton};
+pub use self::switching::{EffectTake, Stinger, Take, TransitionButton};
 
 /// A fader level as vMix accepts it: a whole number from 0 to 100. NaN reads
 /// as 0, a level outside the range is clamped to it, and the rest is rounded
@@ -90,12 +98,21 @@ fn fader_level(level: f64) -> u8 {
 }
 
 impl Function {
-    /// `PreviewInput`: put an input on Preview.
+    /// `PreviewInput`: put an input on Preview. With [`Take::mix`] it acts on
+    /// that mix instead of the main one.
     ///
-    /// Wire: `FUNCTION PreviewInput Input=2`
-    #[must_use]
-    pub fn preview_input(input: impl Into<InputRef>) -> Self {
-        Self::known("PreviewInput").param("Input", input.into())
+    /// Wire: `FUNCTION PreviewInput Input=2`, or
+    /// `FUNCTION PreviewInput Input=4&Mix=1`
+    ///
+    /// # Evidence
+    ///
+    /// `PreviewInput Input=2` is the `preview` scenario of
+    /// `drive-20261123-corrected`. In `bus-inputs-20261208`,
+    /// `PreviewInput Input=4&Mix=1` put input 4 on the Preview of
+    /// `<mix number="2">` (`preview-input-mix`), and in `edges-20261123`
+    /// `PreviewInput Input=3&Mix=0` put input 3 on the main Preview.
+    pub fn preview_input(input: impl Into<InputRef>) -> Take {
+        Take::new("PreviewInput", Some(input.into()))
     }
 
     /// `PreviewInputNext`: put the next input on Preview.

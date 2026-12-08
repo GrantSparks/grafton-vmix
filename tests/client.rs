@@ -12,7 +12,7 @@ use grafton_vmix::client::{
     Subscription,
 };
 use grafton_vmix::endpoint::EndpointError;
-use grafton_vmix::function::{CommandError, Stinger, TransitionButton};
+use grafton_vmix::function::{CommandError, EffectTake, MixNumber, Stinger, TransitionButton};
 use grafton_vmix::gate::{Delivery, Disposition, SendGate, Unsent};
 use grafton_vmix::sim::{
     self, ClockMode, ConnectFaults, Direction, Faults, OperatorAction, SimServer,
@@ -1309,17 +1309,17 @@ async fn a_switching_function_on_another_mix_moves_neither_main_bus() {
         .unwrap();
     let client = builder().build();
     client.connect(sim.local_addr()).await.unwrap();
-    let mut functions = vec![
-        Function::preview_input(3),
+    let mut functions: Vec<Function> = vec![
+        Function::preview_input(3).into(),
         Function::preview_input_next(),
         Function::preview_input_previous(),
         Function::cut_direct(3),
-        Function::active_input(3),
-        Function::cut(),
-        Function::cut().input(3),
+        Function::active_input(3).into(),
+        Function::cut().into(),
+        Function::cut().input(3).into(),
         Function::fade_to_black(),
     ];
-    let named: [fn() -> Function; 5] = [
+    let named: [fn() -> EffectTake; 5] = [
         Function::fade,
         Function::zoom,
         Function::wipe,
@@ -1327,13 +1327,15 @@ async fn a_switching_function_on_another_mix_moves_neither_main_bus() {
         Function::merge,
     ];
     for transition in named {
-        functions.push(transition());
-        functions.push(transition().input(3).duration(ms(100)));
+        functions.push(transition().into());
+        functions.push(transition().input(3).duration(ms(100)).into());
     }
-    functions.extend(TransitionButton::ALL.map(Function::transition));
+    for button in TransitionButton::ALL {
+        functions.push(Function::transition(button).into());
+    }
     for stinger in Stinger::ALL {
-        functions.push(Function::stinger(stinger));
-        functions.push(Function::stinger(stinger).input(3));
+        functions.push(Function::stinger(stinger).into());
+        functions.push(Function::stinger(stinger).input(3).into());
     }
     for function in functions {
         assert!(function.bus_effect().is_some(), "{function}");
@@ -1374,9 +1376,10 @@ async fn preview_and_active_input_move_the_buses_of_a_listed_mix() {
     let before = client.state().await.unwrap();
     let mix = before.mix(2).expect("the mix");
     assert_eq!((mix.preview, mix.program), (Some(1), Some(2)));
+    let second = MixNumber::try_from(2).unwrap();
     for function in [
-        Function::preview_input(4).param("Mix", 1),
-        Function::active_input(5).param("Mix", 1),
+        Function::preview_input(4).mix(second),
+        Function::active_input(5).mix(second),
     ] {
         assert_eq!(client.function(function).await.unwrap(), "Completed");
     }
@@ -1701,7 +1704,7 @@ async fn disconnecting_answers_the_pending_and_queued_sends() {
         .unwrap();
     assert_eq!(
         sim.functions().await,
-        [Function::preview_input(2).to_string()]
+        [Function::from(Function::preview_input(2)).to_string()]
     );
 }
 
@@ -3951,7 +3954,10 @@ async fn simulator_wait_predicates_can_mutate_captured_state() {
         })
         .await
         .unwrap();
-    assert_eq!(command, Function::preview_input(3).line().trim_end());
+    assert_eq!(
+        command,
+        Function::from(Function::preview_input(3)).line().trim_end()
+    );
     assert_eq!(commands, 1);
 
     let mut exchanges = 0;
@@ -3976,7 +3982,7 @@ async fn simulator_wait_predicates_can_mutate_captured_state() {
 #[tokio::test]
 async fn ungated_functions_report_each_delivery_outcome() {
     let client = builder().build();
-    let function = Function::preview_input(2);
+    let function = Function::from(Function::preview_input(2));
     assert!(matches!(
         client.function_gated(function.clone(), ()).await,
         Delivery::Unsent(Unsent::NotConnected)

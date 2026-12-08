@@ -2101,7 +2101,7 @@ fn outputs_expose_routable_slots_and_typed_sources() {
             OutputSlot::Output2,
             OutputSource::Input(InputRef::Number(1)),
         ),
-        (2, OutputSlot::Output3, OutputSource::Mix(0)),
+        (2, OutputSlot::Output3, OutputSource::Mix(MixNumber::MAIN)),
         (3, OutputSlot::Output4, OutputSource::Preview),
         (4, OutputSlot::Fullscreen, OutputSource::MultiView),
         (5, OutputSlot::Fullscreen2, OutputSource::Replay),
@@ -2117,5 +2117,8 @@ fn outputs_expose_routable_slots_and_typed_sources() {
         assert_eq!(row.shows(), None);
     }
     assert_eq!(state.outputs[6].source, "39");
-    assert_eq!(state.outputs[9].shows(), Some(OutputSource::Mix(1)));
+    assert_eq!(
+        state.outputs[9].shows(),
+        Some(OutputSource::Mix(MixNumber::try_from(2).unwrap()))
+    );
 }

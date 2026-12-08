@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
-use grafton_vmix::function::{OutputSlot, OutputSource};
+use grafton_vmix::function::{MixNumber, OutputSlot, OutputSource};
 use grafton_vmix::state::{InputKind, Output, Playback, TitleFieldKind};
 use grafton_vmix::{InputRef, State, Tally, TallyState};
 use percent_encoding::percent_decode_str;
@@ -815,7 +815,10 @@ fn check_values(document: &Document) -> TestResult {
             "MultiView" => Some(OutputSource::MultiView),
             "Replay" => Some(OutputSource::Replay),
             "Input" => input.map(|number| OutputSource::Input(InputRef::Number(number))),
-            "Mix" => mix.map(OutputSource::Mix),
+            "Mix" => mix
+                .and_then(|mix| mix.checked_add(1))
+                .and_then(|number| MixNumber::try_from(number).ok())
+                .map(OutputSource::Mix),
             _ => None,
         };
         assert_eq!(output.slot(), slot, "{at}: output slot");

@@ -1,7 +1,7 @@
 //! Outputs: recording, streaming, external output, snapshots and output
 //! routing.
 
-use crate::function::{Function, InputRef};
+use crate::function::{Function, InputRef, MixNumber};
 
 /// The zero-based index of one of vMix's three independently controllable streams.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -87,24 +87,18 @@ pub enum OutputSource {
     /// `output2-input-minus-one`), as [`Preview`](Self::Preview) and
     /// [`Output`](Self::Output) do.
     Input(InputRef),
-    /// One mix (`Mix`, with a `Mix` parameter). The number is passed through
-    /// as vMix's `Mix` parameter unchanged.
+    /// One mix, sent as `Value=Mix` with a `Mix` parameter one less than
+    /// the mix's number, since that parameter counts from 0, the main mix.
+    /// The state document reads the output back as the same
+    /// [`MixNumber`].
     ///
-    /// That parameter counts from 0, the main mix, so it is one less than
-    /// the number the state document gives a mix
-    /// ([`Mix::number`](crate::state::Mix::number)). In
-    /// `bus-inputs-20261208`, `PreviewInput` and `ActiveInput` with `Mix=1`
-    /// moved the buses of `<mix number="2">` (`preview-input-mix`,
-    /// `active-input-mix`), and `PreviewInput` with `Mix=2` changed nothing
-    /// in that document, whose only `<mix>` is that one
-    /// (`preview-input-mix-number`). For an output this reading is inferred
-    /// from those functions: the document writes the number back and does
-    /// not show which mix the output then shows.
-    ///
+    /// Evidence: that `Mix` counts from 0 is inferred from `PreviewInput`
+    /// and `ActiveInput` (see [`MixNumber`]): the document writes the
+    /// parameter back and does not show which mix the output then shows.
     /// `output-parameters-20261208` shows what vMix 29.0.0.47 writes back
-    /// for `SetOutput2`. Each number from 0 to 59 became the output's `mix`,
-    /// beside `source="Mix"`. Each number sent from 60 up gave
-    /// `source="Input"` with the number less 59 as its `inputNumber`,
+    /// for `SetOutput2`. Each `Mix` from 0 to 59, mixes 1 to 60, became the
+    /// output's `mix`, beside `source="Mix"`. Each `Mix` from 60 up gave
+    /// `source="Input"` with the parameter less 59 as its `inputNumber`,
     /// whether or not the document lists that input: 60 gave input 1, and
     /// 1000 gave input 941 in a document of 22 inputs (`output2-mix-sweep`).
     /// 2147483647 was refused with
@@ -114,7 +108,7 @@ pub enum OutputSource {
     /// (`output2-mix-text`). A `Mix` below 0, which this type cannot send,
     /// left a number as the source (see
     /// [`Output::source`](crate::state::Output::source)).
-    Mix(u32),
+    Mix(MixNumber),
 }
 
 impl Function {
@@ -217,39 +211,51 @@ impl Function {
         Self::known("StartStopExternal")
     }
 
-    /// `Snapshot`: save an image of Program. `filename` is a path on the
-    /// vMix machine and may contain a date format such as `{0:dd MMM yyyy}`;
-    /// without one vMix opens a save dialog.
+    /// `Snapshot`: save an image of Program, asking for a filename in a
+    /// save dialog on the vMix machine. Use [`Self::snapshot_to`] to name
+    /// the file.
+    ///
+    /// Wire: `FUNCTION Snapshot`
+    #[must_use]
+    pub fn snapshot() -> Self {
+        Self::known("Snapshot")
+    }
+
+    /// `Snapshot` with `Value`: save an image of Program to `filename`, a
+    /// path on the vMix machine that may contain a date format such as
+    /// `{0:dd MMM yyyy}`.
     ///
     /// Wire: `FUNCTION Snapshot Value=C%3A%5Cshot%2Ejpg`
     #[must_use]
-    pub fn snapshot(filename: Option<&str>) -> Self {
-        let function = Self::known("Snapshot");
-        match filename {
-            Some(filename) => function.param("Value", filename),
-            None => function,
-        }
+    pub fn snapshot_to(filename: &str) -> Self {
+        Self::snapshot().param("Value", filename)
     }
 
-    /// `SnapshotInput`: save an image of one input. `filename` is a path on
-    /// the vMix machine; without one vMix opens a save dialog.
+    /// `SnapshotInput`: save an image of one input, asking for a filename
+    /// in a save dialog on the vMix machine. Use [`Self::snapshot_input_to`]
+    /// to name the file.
+    ///
+    /// Wire: `FUNCTION SnapshotInput Input=3`
+    #[must_use]
+    pub fn snapshot_input(input: impl Into<InputRef>) -> Self {
+        Self::known("SnapshotInput").param("Input", input.into())
+    }
+
+    /// `SnapshotInput` with `Value`: save an image of one input to
+    /// `filename`, a path on the vMix machine.
     ///
     /// Wire: `FUNCTION SnapshotInput Input=3&Value=C%3A%5Cshot%2Ejpg`
     #[must_use]
-    pub fn snapshot_input(input: impl Into<InputRef>, filename: Option<&str>) -> Self {
-        let function = Self::known("SnapshotInput").param("Input", input.into());
-        match filename {
-            Some(filename) => function.param("Value", filename),
-            None => function,
-        }
+    pub fn snapshot_input_to(input: impl Into<InputRef>, filename: &str) -> Self {
+        Self::snapshot_input(input).param("Value", filename)
     }
 
     /// Change what an output shows using its `SetOutput…` function.
     /// vMix also accepts `SetOutputExternal2` for [`OutputSlot::Output2`].
     ///
     /// Wire: `FUNCTION SetOutput2 Value=Preview` or
-    /// `FUNCTION SetOutput2 Value=Input&Input=3` or
-    /// `FUNCTION SetOutput2 Value=Mix&Mix=2`
+    /// `FUNCTION SetOutput2 Value=Input&Input=3` or, for mix 2,
+    /// `FUNCTION SetOutput2 Value=Mix&Mix=1`
     #[must_use]
     pub fn set_output(slot: OutputSlot, source: OutputSource) -> Self {
         let function = Self::known(slot.function_name());
@@ -259,7 +265,7 @@ impl Function {
             OutputSource::MultiView => function.param("Value", "MultiView"),
             OutputSource::Replay => function.param("Value", "Replay"),
             OutputSource::Input(input) => function.param("Value", "Input").param("Input", input),
-            OutputSource::Mix(mix) => function.param("Value", "Mix").param("Mix", mix),
+            OutputSource::Mix(mix) => function.param("Value", "Mix").param("Mix", mix.parameter()),
         }
     }
 
@@ -381,20 +387,20 @@ mod tests {
     #[test]
     fn snapshot_line() {
         assert_wire(
-            Function::snapshot(Some("C:\\shot.jpg")),
+            Function::snapshot_to("C:\\shot.jpg"),
             "FUNCTION Snapshot Value=C%3A%5Cshot%2Ejpg\r\n",
         );
-        assert_wire(Function::snapshot(None), "FUNCTION Snapshot\r\n");
+        assert_wire(Function::snapshot(), "FUNCTION Snapshot\r\n");
     }
 
     #[test]
     fn snapshot_input_line() {
         assert_wire(
-            Function::snapshot_input(3, Some("C:\\shot.jpg")),
+            Function::snapshot_input_to(3, "C:\\shot.jpg"),
             "FUNCTION SnapshotInput Input=3&Value=C%3A%5Cshot%2Ejpg\r\n",
         );
         assert_wire(
-            Function::snapshot_input(3, None),
+            Function::snapshot_input(3),
             "FUNCTION SnapshotInput Input=3\r\n",
         );
     }
@@ -430,7 +436,11 @@ mod tests {
             (OutputSource::MultiView, "Value=MultiView"),
             (OutputSource::Replay, "Value=Replay"),
             (OutputSource::Input(3.into()), "Value=Input&Input=3"),
-            (OutputSource::Mix(2), "Value=Mix&Mix=2"),
+            (OutputSource::Mix(MixNumber::MAIN), "Value=Mix&Mix=0"),
+            (
+                OutputSource::Mix(MixNumber::try_from(3).unwrap()),
+                "Value=Mix&Mix=2",
+            ),
         ];
         for (source, query) in sources {
             assert_wire(

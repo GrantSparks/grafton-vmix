@@ -179,9 +179,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = Client::new();
     client.connect(sim.local_addr()).await?;
 
-    client.function(Function::preview_input(2)).await?;
+    let preview = Function::from(Function::preview_input(2));
+    client.function(preview.clone()).await?;
     assert_eq!(client.state().await?.preview, Some(2));
-    assert_eq!(sim.functions().await, [Function::preview_input(2).to_string()]);
+    assert_eq!(sim.functions().await, [preview.to_string()]);
     assert!(sim.uncharacterised().await.is_empty());
     Ok(())
 }

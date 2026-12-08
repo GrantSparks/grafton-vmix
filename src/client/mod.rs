@@ -1111,7 +1111,7 @@ impl Client {
     /// [`Error::Rejected`] when vMix answers `ER`; otherwise
     /// [`Error::NotConnected`], [`Error::ConnectionEnded`] or
     /// [`Error::OutcomeUnknown`].
-    pub async fn function(&self, function: Function) -> Result<String, Error> {
+    pub async fn function(&self, function: impl Into<Function>) -> Result<String, Error> {
         self.function_gated(function, ()).await.into_result()
     }
 
@@ -1127,9 +1127,10 @@ impl Client {
     /// until it completes.
     pub fn function_gated<G: SendGate>(
         &self,
-        function: Function,
+        function: impl Into<Function>,
         gate: G,
     ) -> impl Future<Output = Delivery<G::Refusal>> + Send + 'static {
+        let function = function.into();
         let client = self.clone();
         let (mut gated, delivery) = Gated::new(gate);
         async move {

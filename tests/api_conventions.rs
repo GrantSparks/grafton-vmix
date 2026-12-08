@@ -22,6 +22,8 @@ const NO_JSON: &[(&str, &str)] = &[
     ("Hold", "owns the release of a withheld reply"),
     ("FnGate", "owns caller-supplied code"),
     ("Document", "builds a simulator XML document"),
+    ("Take", "builds a Function, which has a JSON form"),
+    ("EffectTake", "builds a Function, which has a JSON form"),
     ("ActivatorError", "an activator parse failure"),
     ("CommandError", "a command validation failure"),
     ("ConnectError", "a connection attempt failure"),

@@ -5,7 +5,10 @@
 //! are percent-encoded, so user text can never break the line.
 //!
 //! Build a function with a typed constructor such as
-//! [`Function::cut_direct`], or name any function and add parameters:
+//! [`Function::cut_direct`], or name any function and add parameters.
+//! Required parameters are constructor arguments; a function with optional
+//! parameters returns a builder, [`Take`] or [`EffectTake`], that sets them
+//! and converts into a [`Function`].
 //!
 //! ```
 //! use grafton_vmix::{Function, InputRef};
@@ -17,7 +20,7 @@
 //! # Ok::<(), grafton_vmix::function::CommandError>(())
 //! ```
 
-use std::time::Duration;
+use std::num::NonZeroU32;
 use std::{borrow::Cow, fmt};
 
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
@@ -25,8 +28,8 @@ use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode
 mod catalogue;
 
 pub use catalogue::{
-    AddInputKind, AudioBus, MixBus, OutputSlot, OutputSource, OverlayChannel, Stinger, StreamIndex,
-    TransitionButton,
+    AddInputKind, AudioBus, EffectTake, MixBus, OutputSlot, OutputSource, OverlayChannel, Stinger,
+    StreamIndex, Take, TransitionButton,
 };
 
 /// A vMix function call: a single-token name and ordered, decoded parameters.
@@ -86,20 +89,6 @@ impl Function {
     pub fn param(mut self, key: &str, value: impl fmt::Display) -> Self {
         self.params.push((key.to_owned(), value.to_string()));
         self
-    }
-
-    /// Append an `Input` parameter, such as the input a transition takes to
-    /// Program instead of Preview.
-    #[must_use]
-    pub fn input(self, input: impl Into<InputRef>) -> Self {
-        self.param("Input", input.into())
-    }
-
-    /// Append a `Duration` parameter in whole milliseconds, the unit vMix
-    /// uses, such as how long a transition runs.
-    #[must_use]
-    pub fn duration(self, duration: Duration) -> Self {
-        self.param("Duration", duration.as_millis())
     }
 
     /// The function name, such as `CutDirect`.
@@ -247,6 +236,77 @@ pub enum InputRef {
 impl From<u32> for InputRef {
     fn from(number: u32) -> Self {
         Self::Number(number)
+    }
+}
+
+/// A mix, numbered as vMix's interface and state document number mixes: 1
+/// is the main mix, 2 the first extra mix. Functions address a mix with a
+/// `Mix` parameter that counts from 0, so constructors send one less.
+///
+/// [`State::mix`](crate::State::mix) finds a mix by this number, and
+/// [`OutputSource::Mix`] reads it from an output row. JSON writes the
+/// number.
+///
+/// # Evidence
+///
+/// In `bus-inputs-20261208`, `PreviewInput` and `ActiveInput` with `Mix=1`
+/// moved the buses of `<mix number="2">` (`preview-input-mix`,
+/// `active-input-mix`), and `PreviewInput` with `Mix=2` changed nothing in
+/// that document, whose only `<mix>` is that one
+/// (`preview-input-mix-number`). In `edges-20261123`,
+/// `PreviewInput Input=3&Mix=0` put input 3 on the main Preview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "schemars",
+    derive(schemars::JsonSchema),
+    schemars(extend("minimum" = 1))
+)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS), ts(type = "number"))]
+#[cfg_attr(feature = "serde", serde(try_from = "u32", into = "u32"))]
+pub struct MixNumber(NonZeroU32);
+
+impl MixNumber {
+    /// The main mix, number 1, which functions address as `Mix=0`.
+    pub const MAIN: Self = Self(NonZeroU32::MIN);
+
+    /// The mix's number, from 1.
+    #[must_use]
+    pub const fn number(self) -> u32 {
+        self.0.get()
+    }
+
+    /// The `Mix` parameter that addresses this mix, which counts from 0.
+    pub(crate) const fn parameter(self) -> u32 {
+        self.0.get() - 1
+    }
+}
+
+impl From<MixNumber> for u32 {
+    fn from(mix: MixNumber) -> Self {
+        mix.number()
+    }
+}
+
+impl TryFrom<u32> for MixNumber {
+    type Error = OutOfRangeError;
+
+    /// The mix with this number; 0 is no mix.
+    fn try_from(number: u32) -> Result<Self, OutOfRangeError> {
+        NonZeroU32::new(number)
+            .map(Self)
+            .ok_or_else(|| OutOfRangeError {
+                family: "mix",
+                value: number.to_string(),
+                expected: "1 or more",
+            })
+    }
+}
+
+impl fmt::Display for MixNumber {
+    /// The mix's number, from 1.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
     }
 }
 

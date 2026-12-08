@@ -15,8 +15,8 @@ use std::{fmt::Debug, fs, path::Path, time::Duration};
 use grafton_vmix::{
     Activator, Endpoint, Function, InputRef, State, Tally,
     function::{
-        AddInputKind, AudioBus, MixBus, OutputSlot, OutputSource, OverlayChannel, Stinger,
-        StreamIndex, TitleFieldRef, TransitionButton,
+        AddInputKind, AudioBus, MixBus, MixNumber, OutputSlot, OutputSource, OverlayChannel,
+        Stinger, StreamIndex, TitleFieldRef, TransitionButton,
     },
     preset::{Preset, ReferenceField},
     state::{InputKind, Playback, TitleFieldKind},
@@ -250,7 +250,7 @@ fn every_enumeration_matches_its_schema() {
         OutputSource::Preview,
         OutputSource::MultiView,
         OutputSource::Replay,
-        OutputSource::Mix(2),
+        OutputSource::Mix(MixNumber::try_from(2).unwrap()),
     ] {
         check(&source);
     }
@@ -260,6 +260,16 @@ fn every_enumeration_matches_its_schema() {
     ] {
         check(&field);
     }
+}
+
+#[test]
+fn mix_numbers_are_whole_numbers_from_one() {
+    for number in [1, 2, 60, u32::MAX] {
+        let mix = MixNumber::try_from(number).unwrap();
+        check(&mix);
+        assert_eq!(serde_json::to_value(mix).unwrap(), json!(number));
+    }
+    assert_eq!(schema::<MixNumber>()["minimum"], json!(1));
 }
 
 #[test]
@@ -280,6 +290,9 @@ fn schemas_reject_what_deserialization_rejects() {
     rejects::<OverlayChannel>(&json!(0));
     rejects::<OverlayChannel>(&json!(9));
     rejects::<Stinger>(&json!(9));
+    rejects::<MixNumber>(&json!(0));
+    rejects::<MixNumber>(&json!(-1));
+    rejects::<MixNumber>(&json!("2"));
     rejects::<StreamIndex>(&json!(-1));
     rejects::<StreamIndex>(&json!(3));
     rejects::<StreamIndex>(&json!("0"));

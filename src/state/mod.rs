@@ -83,7 +83,7 @@
 use std::str::FromStr;
 use std::time::Duration;
 
-use crate::function::{AudioBus, InputRef, MixBus, OutputSlot, OutputSource};
+use crate::function::{AudioBus, InputRef, MixBus, MixNumber, OutputSlot, OutputSource};
 use crate::input_key::InputKey;
 use crate::tally::{Tally, TallyState};
 use crate::xml::{boolean, identifier, number, real};
@@ -1151,7 +1151,11 @@ impl Output {
                 .input
                 .filter(|&number| number != 0)
                 .map(|number| OutputSource::Input(InputRef::Number(number))),
-            "Mix" => self.mix.map(OutputSource::Mix),
+            "Mix" => self
+                .mix
+                .and_then(|mix| mix.checked_add(1))
+                .and_then(|number| MixNumber::try_from(number).ok())
+                .map(OutputSource::Mix),
             _ => None,
         }
     }
