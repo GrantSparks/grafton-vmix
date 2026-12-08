@@ -32,7 +32,7 @@ grafton-vmix = "1"
 |------------|---------|---------|
 | `client`   | yes     | `Client` and gated send (tokio) |
 | `sim`      | no      | `sim::SimServer` and the `grafton-vmix-sim` binary (tokio); independent of `client` |
-| `serde`    | no      | `Serialize`/`Deserialize` on every public data type |
+| `serde`    | no      | `Serialize`/`Deserialize` on public value types |
 | `schemars` | no      | JSON Schemas of those types (`schemars::JsonSchema`) |
 | `ts-rs`    | no      | TypeScript types of those types (`ts_rs::TS`) |
 

@@ -56,46 +56,91 @@ fn attributes(lines: &[&str], at: usize) -> String {
     lines[start..end].join("\n")
 }
 
-/// Whether the item that line `at` belongs to is public.
-fn is_public_item(lines: &[&str], at: usize) -> bool {
-    lines[at..]
-        .iter()
-        .map(|line| line.trim_start())
-        .find(|line| {
-            ["pub ", "pub(", "struct ", "enum "]
-                .iter()
-                .any(|start| line.starts_with(start))
+/// The public types that are not values with a JSON representation.
+const NO_JSON: &[(&str, &str)] = &[
+    ("Client", "owns a live client connection"),
+    (
+        "ClientBuilder",
+        "configures a client and its runtime resources",
+    ),
+    ("Events", "receives live client events"),
+    ("SimServer", "owns a listener and simulator tasks"),
+    (
+        "SimBuilder",
+        "configures a simulator, including a caller hook",
+    ),
+    ("Hold", "owns the release of a withheld reply"),
+    ("FnGate", "owns caller-supplied code"),
+    ("Document", "builds a simulator XML document"),
+    ("ActivatorError", "an activator parse failure"),
+    ("CommandError", "a command validation failure"),
+    ("ConnectError", "a connection attempt failure"),
+    ("ConnectionError", "an I/O task failure"),
+    ("DocumentError", "a simulator document refusal"),
+    ("EndpointError", "an endpoint parse or validation failure"),
+    ("Error", "a client operation failure"),
+    ("StreamIndexError", "a stream selector validation failure"),
+    ("OutOfRangeError", "a numbered family validation failure"),
+    ("PresetError", "a preset document failure"),
+    ("StartError", "a simulator startup failure"),
+    ("StateError", "a state document failure"),
+    ("StructureError", "a state document structural conflict"),
+    ("TallyError", "a tally parse failure"),
+    ("UnknownBusError", "a bus selector validation failure"),
+    ("WaitError", "a simulator wait failure"),
+    ("XmlError", "an XML document failure"),
+    ("Event", "can carry a disconnect reason or connection error"),
+    ("DisconnectReason", "can carry an I/O error"),
+    (
+        "Delivery",
+        "can carry a disconnect reason or a caller-defined refusal",
+    ),
+    ("Unsent", "can carry a caller-defined refusal"),
+];
+
+/// Public structs and enums retain their own attributes for the convention checks.
+fn public_type(line: &str) -> Option<&str> {
+    line.trim_start()
+        .strip_prefix("pub struct ")
+        .or_else(|| line.trim_start().strip_prefix("pub enum "))
+        .and_then(|item| {
+            item.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .next()
         })
-        .is_some_and(|line| line.starts_with("pub struct ") || line.starts_with("pub enum "))
 }
 
 #[test]
-fn every_serialized_type_has_a_schema_and_a_typescript_type() {
+fn every_public_value_has_json_schema_and_typescript() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut exceptions = std::collections::BTreeSet::new();
     let mut serialized = 0;
-    let mut undescribed = Vec::new();
     for file in sources(&src) {
         let text = fs::read_to_string(&file).unwrap();
-        let lines: Vec<&str> = text.lines().collect();
+        let lines: Vec<_> = text.lines().collect();
         for (index, line) in lines.iter().enumerate() {
-            if !line.contains(SERDE) || !is_public_item(&lines, index) {
+            let Some(name) = public_type(line) else {
+                continue;
+            };
+            let block = attributes(&lines, index);
+            if NO_JSON.iter().any(|(exception, _)| *exception == name) {
+                assert!(!block.contains(SERDE), "{name} now has JSON");
+                exceptions.insert(name.to_owned());
                 continue;
             }
-            serialized += 1;
-            let block = attributes(&lines, index);
+            assert!(block.contains(SERDE), "{name} lacks serde");
             for description in DESCRIPTIONS {
-                if !block.contains(description) {
-                    undescribed.push(format!(
-                        "{}:{} lacks {description}",
-                        file.strip_prefix(&src).unwrap().display(),
-                        index + 1
-                    ));
-                }
+                assert!(block.contains(description), "{name} lacks {description}");
             }
+            serialized += 1;
         }
     }
-    assert!(serialized > 0, "the scan found no serialized type");
-    assert!(undescribed.is_empty(), "{}", undescribed.join("\n"));
+    assert!(serialized > 0, "the scan found no values");
+    for (exception, reason) in NO_JSON {
+        assert!(
+            exceptions.contains(*exception),
+            "stale exception {exception}: {reason}"
+        );
+    }
 }
 
 #[test]
@@ -107,15 +152,11 @@ fn public_errors_have_consistent_names_and_are_extensible() {
         let lines: Vec<_> = text.lines().collect();
         for (index, line) in lines.iter().enumerate() {
             let line = line.trim_start();
-            if let Some(item) = line
-                .strip_prefix("pub enum ")
-                .or_else(|| line.strip_prefix("pub struct "))
-            {
+            if let Some(name) = public_type(line) {
                 let block = attributes(&lines, index);
                 if !block.contains("thiserror::Error") {
                     continue;
                 }
-                let name = item.split(|c: char| !c.is_alphanumeric()).next().unwrap();
                 assert!(name.ends_with("Error"), "{name}");
                 assert!(block.contains("#[non_exhaustive]"), "{name}");
                 errors += 1;

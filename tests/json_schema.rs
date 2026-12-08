@@ -13,7 +13,7 @@
 use std::{fmt::Debug, fs, path::Path, time::Duration};
 
 use grafton_vmix::{
-    Activator, Endpoint, InputRef, State, Tally,
+    Activator, Endpoint, Function, InputRef, State, Tally,
     function::{
         AddInputKind, AudioBus, MixBus, OutputSlot, OutputSource, OverlayChannel, Stinger,
         StreamIndex, TitleFieldRef, TransitionButton,
@@ -156,6 +156,12 @@ fn a_project_file_matches_the_schema() {
 
 #[test]
 fn values_parsed_from_text_match_their_schemas() {
+    let function = Function::set_text_field(1, "Headline.Text", "Hi");
+    check(&function);
+    assert_eq!(
+        serde_json::to_value(&function).unwrap(),
+        json!(function.to_string())
+    );
     for digits in ["", "0", "0120", "2222"] {
         check(&Tally::parse(digits).expect("tally digits"));
     }
@@ -613,4 +619,75 @@ mod sim {
         check(&Direction::Sent);
         check(&Direction::Received);
     }
+}
+
+#[cfg(feature = "client")]
+#[test]
+fn client_values_match_their_schemas() {
+    use grafton_vmix::{Backoff, ConnectionId, ConnectionInfo, Subscription, gate::Disposition};
+
+    let json = json!({
+        "connection": 1,
+        "local": "127.0.0.1:12345",
+        "peer": "[::1]:8099",
+        "endpoint": "[::1]:8099",
+        "version": null
+    });
+    let info: ConnectionInfo = serde_json::from_value(json.clone()).unwrap();
+    check(&info);
+    check(&info.connection);
+    assert_eq!(serde_json::to_value(info).unwrap(), json);
+    rejects::<ConnectionId>(&json!(0));
+    for (subscription, expected) in [
+        (Subscription::Tally, "tally"),
+        (Subscription::Activators, "activators"),
+    ] {
+        check(&subscription);
+        assert_eq!(serde_json::to_value(subscription).unwrap(), expected);
+    }
+    for (disposition, expected) in [
+        (Disposition::Unsent, "unsent"),
+        (Disposition::Acknowledged, "acknowledged"),
+        (Disposition::Rejected, "rejected"),
+        (Disposition::Unknown, "unknown"),
+    ] {
+        check(&disposition);
+        assert_eq!(serde_json::to_value(disposition).unwrap(), expected);
+    }
+    rejects::<Subscription>(&json!("xml"));
+    rejects::<Disposition>(&json!("sent"));
+
+    for (initial, max) in [(0, 0), (20, 10)] {
+        let backoff: Backoff =
+            serde_json::from_value(json!({"initial": initial, "max": max})).unwrap();
+        assert_eq!(
+            backoff,
+            Backoff::new(Duration::from_millis(initial), Duration::from_millis(max))
+        );
+        check(&backoff);
+    }
+}
+
+#[cfg(feature = "sim")]
+#[test]
+fn simulator_faults_use_milliseconds_and_byte_arrays() {
+    use grafton_vmix::sim::{ConnectFaults, Faults};
+
+    let mut connect = ConnectFaults::default();
+    connect.banner = Some(vec![0, 255]);
+    connect.banner_delay = Duration::from_millis(12);
+    check(&connect);
+    let json = serde_json::to_value(connect).unwrap();
+    assert_eq!(json["banner"], json!([0, 255]));
+    assert_eq!(json["bannerDelay"], 12);
+
+    let mut faults = Faults::default();
+    faults.raw_replies.push_back(vec![0, 255]);
+    faults.reply_delay = Duration::from_millis(12);
+    faults.xml_delay = Duration::from_millis(34);
+    check(&faults);
+    let json = serde_json::to_value(faults).unwrap();
+    assert_eq!(json["rawReplies"], json!([[0, 255]]));
+    assert_eq!(json["replyDelay"], 12);
+    assert_eq!(json["xmlDelay"], 34);
 }

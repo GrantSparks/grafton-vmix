@@ -139,6 +139,10 @@ impl fmt::Display for ConnectionId {
 
 /// An established connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 #[non_exhaustive]
 pub struct ConnectionInfo {
     /// Which connection this is.
@@ -156,6 +160,10 @@ pub struct ConnectionInfo {
 
 /// Something vMix can push once subscribed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 #[non_exhaustive]
 pub enum Subscription {
     /// `SUBSCRIBE TALLY`: a [`Event::Tally`] on every tally change, starting
@@ -171,9 +179,36 @@ pub enum Subscription {
 /// before the second. Re-establishing a lost connection waits `initial`
 /// before its first attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "serde", serde(from = "BackoffFields"))]
+#[cfg_attr(feature = "schemars", schemars(!from))]
 pub struct Backoff {
+    #[cfg_attr(feature = "serde", serde(with = "crate::millis"))]
+    #[cfg_attr(feature = "schemars", schemars(with = "u64"))]
+    #[cfg_attr(feature = "ts-rs", ts(type = "number"))]
     initial: Duration,
+    #[cfg_attr(feature = "serde", serde(with = "crate::millis"))]
+    #[cfg_attr(feature = "schemars", schemars(with = "u64"))]
+    #[cfg_attr(feature = "ts-rs", ts(type = "number"))]
     max: Duration,
+}
+
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+struct BackoffFields {
+    #[serde(with = "crate::millis")]
+    initial: Duration,
+    #[serde(with = "crate::millis")]
+    max: Duration,
+}
+
+#[cfg(feature = "serde")]
+impl From<BackoffFields> for Backoff {
+    fn from(fields: BackoffFields) -> Self {
+        Self::new(fields.initial, fields.max)
+    }
 }
 
 impl Backoff {
@@ -225,6 +260,11 @@ impl Default for Backoff {
 }
 
 /// Something that happened on the client's connection.
+///
+/// To forward an event as JSON, match on its variant and serialize the
+/// payloads ([`ConnectionInfo`], [`ConnectionId`], [`Tally`] and
+/// [`Activator`]) with the `serde` feature. Forward a reason or error
+/// using its `Display` text.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum Event {

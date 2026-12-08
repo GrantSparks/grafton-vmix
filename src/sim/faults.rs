@@ -21,6 +21,10 @@ use super::records::SimConnectionId;
 /// faults.banner = Some(b"HELLO\r\n".to_vec());
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 #[non_exhaustive]
 pub struct ConnectFaults {
     /// Bytes to send instead of the banner `VERSION OK 29.0.0.47\r\n`.
@@ -28,6 +32,9 @@ pub struct ConnectFaults {
     /// Send no banner.
     pub suppress_banner: bool,
     /// Wait this long before sending the banner.
+    #[cfg_attr(feature = "serde", serde(with = "super::millis"))]
+    #[cfg_attr(feature = "schemars", schemars(with = "u64"))]
+    #[cfg_attr(feature = "ts-rs", ts(type = "number"))]
     pub banner_delay: Duration,
     /// Close each connection as soon as it is accepted, before the banner.
     /// The client's connect succeeds, and its first read sees end of file.
@@ -70,6 +77,10 @@ pub struct ConnectFaults {
 /// [`ClockMode::Manual`](super::ClockMode::Manual): they hold back bytes on
 /// the wire, not the simulated switcher.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 #[non_exhaustive]
 pub struct Faults {
     /// Reply to the next FUNCTION with `FUNCTION ER <message>` instead of
@@ -107,13 +118,20 @@ pub struct Faults {
     /// command is not performed: a FUNCTION changes nothing, a subscription
     /// is not made, and `QUIT` does not close the connection. Pushes due
     /// before the reply still precede it.
+    #[cfg_attr(feature = "ts-rs", ts(as = "Vec<Vec<u8>>"))]
     pub raw_replies: VecDeque<Vec<u8>>,
     /// Wait this long before replying to each command.
+    #[cfg_attr(feature = "serde", serde(with = "super::millis"))]
+    #[cfg_attr(feature = "schemars", schemars(with = "u64"))]
+    #[cfg_attr(feature = "ts-rs", ts(type = "number"))]
     pub reply_delay: Duration,
     /// Close the connection when a command arrives after this many.
     pub close_after_commands: Option<usize>,
     /// Wait this long before replying to `XML`, after any
     /// [`reply_delay`](Self::reply_delay).
+    #[cfg_attr(feature = "serde", serde(with = "super::millis"))]
+    #[cfg_attr(feature = "schemars", schemars(with = "u64"))]
+    #[cfg_attr(feature = "ts-rs", ts(type = "number"))]
     pub xml_delay: Duration,
     /// Send each write in two parts, split at this byte offset.
     pub split_write_at: Option<usize>,

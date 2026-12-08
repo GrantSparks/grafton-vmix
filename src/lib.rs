@@ -33,7 +33,7 @@
 //! |----------|---------|---------|
 //! | `client` | yes     | [`Client`] and [`gate`] (needs tokio) |
 //! | `sim`    | no      | [`sim`] and the `grafton-vmix-sim` binary (needs tokio; independent of `client`) |
-//! | `serde`  | no      | `Serialize`/`Deserialize` on every public data type |
+//! | `serde`  | no      | `Serialize`/`Deserialize` on public value types |
 //! | `schemars` | no    | `schemars::JsonSchema` on the same types (implies `serde`) |
 //! | `ts-rs`  | no      | `ts_rs::TS` on the same types (implies `serde`) |
 //!
@@ -44,8 +44,11 @@
 //!
 //! # JSON
 //!
-//! With `serde`, every data type has one JSON form, and the JSON Schema of
-//! `schemars` and the TypeScript type of `ts-rs` describe exactly that form:
+//! With `serde`, each public value type has a JSON form, described by the
+//! `schemars` JSON Schema and the `ts-rs` TypeScript type. Handles, errors
+//! and types carrying errors or caller-defined refusals have no JSON form.
+//!
+//! The JSON follows these conventions:
 //!
 //! - Field and enum variant names are camelCase: `fadeToBlack`, `"program"`,
 //!   `{ "input": { "number": 3 } }`. A unit variant is a string; a variant

@@ -30,7 +30,7 @@ client = ["dep:tokio"]
 # Captured-behaviour simulator. Independent of `client` by design: it is the
 # client's test oracle and shares no code with it (tests/sim_independence.rs).
 sim = ["dep:tokio"]
-# `Serialize`/`Deserialize` on every public data type.
+# `Serialize`/`Deserialize` on public value types.
 serde = []
 # `schemars::JsonSchema` on every type `serde` covers, describing its JSON form.
 schemars = ["serde", "dep:schemars"]
