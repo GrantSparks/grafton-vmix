@@ -3902,6 +3902,8 @@ async fn simulator_functions_parse_to_the_functions_the_client_sent() {
 
 #[tokio::test]
 async fn local_addresses_identify_simulator_connections_and_their_exchanges() {
+    use std::net::SocketAddr;
+
     let (sim, first, _) = connected(builder()).await;
     let second = builder().build();
     let first_info = first.connection().unwrap();
@@ -3909,6 +3911,11 @@ async fn local_addresses_identify_simulator_connections_and_their_exchanges() {
     let first_sim = sim.connection_from(first_info.local).await.unwrap();
     let second_sim = sim.connection_from(second_info.local).await.unwrap();
     assert_ne!(first_sim, second_sim);
+    let SocketAddr::V4(first_local) = first_info.local else {
+        panic!("the simulator defaults to IPv4");
+    };
+    let mapped = SocketAddr::from((first_local.ip().to_ipv6_mapped(), first_local.port()));
+    assert_eq!(sim.connection_from(mapped).await, Some(first_sim));
     assert_eq!(
         sim.connection_from("127.0.0.1:0".parse().unwrap()).await,
         None

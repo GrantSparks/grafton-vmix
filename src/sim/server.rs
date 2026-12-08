@@ -405,6 +405,16 @@ impl Inner {
     }
 }
 
+/// A dual-stack listener can report an IPv4 peer as an IPv4-mapped address.
+fn canonical_peer(peer: SocketAddr) -> SocketAddr {
+    if let SocketAddr::V6(address) = peer
+        && let Some(ip) = address.ip().to_ipv4_mapped()
+    {
+        return SocketAddr::from((ip, address.port()));
+    }
+    peer
+}
+
 /// Accept connections until the server stops this task, serving each on its
 /// own task.
 async fn accept(listener: TcpListener, inner: Arc<Inner>) {
@@ -425,7 +435,7 @@ async fn accept(listener: TcpListener, inner: Arc<Inner>) {
                 {
                     let mut state = inner.state.lock().await;
                     state.connections.insert(id);
-                    state.peers.insert(peer, id);
+                    state.peers.insert(canonical_peer(peer), id);
                     state.faults.accepted(id);
                 }
                 let inner = Arc::clone(&inner);
@@ -516,9 +526,16 @@ impl SimServer {
     }
 
     /// The latest connection accepted from `peer`, even if it has closed.
+    /// IPv4 and IPv4-mapped IPv6 addresses match the same peer.
     /// This works with or without transcript recording.
     pub async fn connection_from(&self, peer: SocketAddr) -> Option<SimConnectionId> {
-        self.inner.state.lock().await.peers.get(&peer).copied()
+        self.inner
+            .state
+            .lock()
+            .await
+            .peers
+            .get(&canonical_peer(peer))
+            .copied()
     }
 
     /// Zero of every time the simulator records.
