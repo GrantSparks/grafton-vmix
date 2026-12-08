@@ -203,6 +203,7 @@ pub mod sim;
 pub mod state;
 pub mod switcher;
 pub mod tally;
+mod vocabulary;
 mod xml;
 
 pub use activator::Activator;
@@ -217,6 +218,7 @@ pub use error::{ConnectError, ConnectionError, Error};
 pub use function::{Function, InputRef};
 pub use state::State;
 pub use tally::{Tally, TallyState};
+pub use vocabulary::Unrecognised;
 pub use xml::XmlError;
 
 // Compile and run the README's examples as doctests so they track the API.

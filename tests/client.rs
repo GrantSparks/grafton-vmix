@@ -1499,12 +1499,8 @@ async fn the_simulator_and_find_input_read_an_input_alike() {
         "00000000-0000-4000-8000-00000000000g",
     ];
     let output2 = |state: &State| {
-        let row = state
-            .outputs
-            .iter()
-            .find(|output| output.output_type == "output" && output.number == 2)
-            .expect("output 2");
-        (row.source.clone(), row.input)
+        let row = state.output(OutputSlot::Output2).expect("output 2");
+        row.source.clone().expect("a source")
     };
     let mut rows = std::collections::BTreeMap::new();
     for token in numbers.into_iter().chain(texts).chain(keys) {
@@ -1512,11 +1508,11 @@ async fn the_simulator_and_find_input_read_an_input_alike() {
         let selected = |state: &State| state.find_input(&named).map(|input| input.number);
         let expected = match (selected(&state), selected(&moved)) {
             (here, there) if here == there => match here {
-                Some(input) => ("Input".to_owned(), Some(input)),
-                None => ("MultiView".to_owned(), None),
+                Some(input) => OutputSource::Input(InputRef::from(input)),
+                None => OutputSource::MultiView,
             },
-            buses if buses == (state.preview, moved.preview) => ("Preview".to_owned(), None),
-            buses if buses == (state.program, moved.program) => ("Output".to_owned(), None),
+            buses if buses == (state.preview, moved.preview) => OutputSource::Preview,
+            buses if buses == (state.program, moved.program) => OutputSource::Output,
             other => panic!("{token:?} selects {other:?}"),
         };
         for source in [OutputSource::MultiView, OutputSource::Input(named.clone())] {
@@ -1531,7 +1527,7 @@ async fn the_simulator_and_find_input_read_an_input_alike() {
     // What the two agree on is what the captures show: a number and a key
     // are never a title, 0 and -1 are the buses, and a text is the first
     // input titled so.
-    let input = |number| ("Input".to_owned(), Some(number));
+    let input = |number: u32| OutputSource::Input(InputRef::from(number));
     for (token, row) in [
         ("3", input(3)),
         (fourth_key, input(4)),
@@ -1539,10 +1535,10 @@ async fn the_simulator_and_find_input_read_an_input_alike() {
         (" ", input(7)),
         ("2147483648", input(8)),
         ("1.0", input(9)),
-        ("0", ("Preview".to_owned(), None)),
-        ("-1", ("Output".to_owned(), None)),
-        ("", ("MultiView".to_owned(), None)),
-        ("shared", ("MultiView".to_owned(), None)),
+        ("0", OutputSource::Preview),
+        ("-1", OutputSource::Output),
+        ("", OutputSource::MultiView),
+        ("shared", OutputSource::MultiView),
     ] {
         assert_eq!(rows[token], row, "{token:?}");
     }

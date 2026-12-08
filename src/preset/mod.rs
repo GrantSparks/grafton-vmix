@@ -29,7 +29,7 @@
 //! Text follows the rule of [`State::parse`](crate::State::parse), with
 //! entities decoded. Identifiers, which are every field but the two titles,
 //! are read through surrounding whitespace, and a blank one reads as `None`
-//! (or as empty, for the key and the type). The titles are free text, kept
+//! (or as empty, for the key). The titles are free text, kept
 //! as written; an empty one reads as `None`. In the two reference fields
 //! vMix's [`NULL_KEY`] also reads as "no reference".
 //!
@@ -37,6 +37,7 @@
 //!
 //! ```
 //! use grafton_vmix::preset::{Preset, ReferenceField};
+//! use grafton_vmix::state::InputKind;
 //!
 //! let preset = Preset::parse(
 //!     r#"<XML>
@@ -49,7 +50,7 @@
 //! )?;
 //!
 //! let wide = preset.input_by_key("virtual-1").ok_or("missing input")?;
-//! assert!(wide.is_virtual());
+//! assert_eq!(wide.kind, Some(InputKind::Virtual));
 //! let reference = wide.source_reference().ok_or("no reference")?;
 //! assert_eq!(reference.field, ReferenceField::VirtualInputKey);
 //!
@@ -63,10 +64,8 @@ mod xml;
 use std::{collections::HashMap, str::FromStr};
 
 use crate::input_key::InputKey;
-use crate::xml::identifier;
-
-/// The `Type` code vMix writes for a virtual input.
-pub const VIRTUAL_INPUT_TYPE: &str = "22";
+use crate::state::InputKind;
+use crate::xml::{identifier, identifier_text};
 
 /// The key vMix writes in a reference field that refers to no input.
 pub const NULL_KEY: &str = "00000000-0000-0000-0000-000000000000";
@@ -175,9 +174,14 @@ pub struct PresetInput {
     /// `Key`, the GUID that identifies the input. Empty when the input has
     /// none.
     pub key: String,
-    /// `Type`, vMix's numeric type code, verbatim (`"22"` is a virtual
-    /// input). Empty when the input has none.
-    pub type_code: String,
+    /// `Type`, the input's type, `None` when the attribute is absent or
+    /// blank.
+    ///
+    /// Presets spell a type as a numeric code, and only one code is
+    /// established: `22`, a virtual input, reads as [`InputKind::Virtual`].
+    /// Any other code reads as [`InputKind::Other`] with the code as
+    /// written.
+    pub kind: Option<InputKind>,
     /// `Title`, the name the operator gave the input, as written.
     pub title: Option<String>,
     /// `OriginalTitle`, the name vMix derived from the input's source, as
@@ -198,12 +202,6 @@ pub struct PresetInput {
 }
 
 impl PresetInput {
-    /// Whether this is a virtual input (Type code 22).
-    #[must_use]
-    pub fn is_virtual(&self) -> bool {
-        self.type_code == VIRTUAL_INPUT_TYPE
-    }
-
     /// `VirtualInputKey` if set and not the null GUID, else `ShaderSource`
     /// likewise.
     #[must_use]
@@ -225,7 +223,7 @@ impl From<xml::RawInput> for PresetInput {
         let title = |value: Option<String>| value.filter(|title| !title.is_empty());
         Self {
             key: identifier(raw.key.as_deref()).unwrap_or_default(),
-            type_code: identifier(raw.input_type.as_deref()).unwrap_or_default(),
+            kind: identifier_text(raw.input_type.as_deref()).map(input_kind),
             title: title(raw.title),
             original_title: title(raw.original_title),
             virtual_input_key: reference(raw.virtual_input_key.as_deref()),
@@ -234,6 +232,16 @@ impl From<xml::RawInput> for PresetInput {
             ptz_connection: identifier(raw.ptz_connection.as_deref()),
             ndi_source_name: identifier(raw.ndi_source_name.as_deref()),
         }
+    }
+}
+
+/// The kind a preset's `Type` code names: `22` is a virtual input, and any
+/// other code is kept as written.
+fn input_kind(code: &str) -> InputKind {
+    if code == "22" {
+        InputKind::Virtual
+    } else {
+        InputKind::from(code)
     }
 }
 

@@ -2,6 +2,7 @@
 //! routing.
 
 use crate::function::{Function, InputRef, MixNumber};
+use crate::vocabulary::{self, Unrecognised, Vocabulary};
 
 /// The zero-based index of one of vMix's three independently controllable streams.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -62,12 +63,33 @@ impl OutputSlot {
     }
 }
 
-/// What an output shows.
+/// What an output shows: the `Value` of a `SetOutput…` function, and the
+/// source of an output row in the state document
+/// ([`Output::source`](crate::state::Output::source)).
+///
+/// The four bus names are an open vocabulary (see the
+/// [`state`](crate::state#vocabularies) module): [`From<&str>`] reads
+/// `Output`, `Preview`, `MultiView` and `Replay` as their variants in any
+/// ASCII case, and any other text, a bare `Input` or `Mix` included, as
+/// [`OutputSource::Other`] with the text as written.
+///
+/// JSON writes a bus name as its camelCase variant name, such as
+/// `"multiView"`, and the other variants as an object with one member:
+/// `{"input": 3}`, `{"mix": 2}` or `{"other": "39"}`. Reading
+/// `{"other": "Preview"}` gives [`OutputSource::Preview`], as
+/// [`From<&str>`] does.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
-#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "serde",
+    serde(from = "json::OutputSource", into = "json::OutputSource")
+)]
+#[cfg_attr(
+    feature = "schemars",
+    derive(schemars::JsonSchema),
+    schemars(with = "json::OutputSource")
+)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS), ts(as = "json::OutputSource"))]
 #[non_exhaustive]
 pub enum OutputSource {
     /// The main Program output (`Output`).
@@ -109,6 +131,91 @@ pub enum OutputSource {
     /// left a number as the source (see
     /// [`Output::source`](crate::state::Output::source)).
     Mix(MixNumber),
+    /// Text this crate does not read as a source, sent as the `Value` as
+    /// written. The state document writes a number here where a function
+    /// sent a `Mix` below 0 (see
+    /// [`Output::source`](crate::state::Output::source)).
+    Other(Unrecognised),
+}
+
+impl Vocabulary for OutputSource {
+    const NAMES: &'static [(&'static str, Self)] = &[
+        ("Output", Self::Output),
+        ("Preview", Self::Preview),
+        ("MultiView", Self::MultiView),
+        ("Replay", Self::Replay),
+    ];
+
+    fn unrecognised(text: Unrecognised) -> Self {
+        Self::Other(text)
+    }
+}
+
+impl From<&str> for OutputSource {
+    /// The bus `text` names, ignoring ASCII case, or
+    /// [`OutputSource::Other`] with `text` as written.
+    fn from(text: &str) -> Self {
+        vocabulary::read(text)
+    }
+}
+
+impl From<String> for OutputSource {
+    /// The bus `text` names, ignoring ASCII case, or
+    /// [`OutputSource::Other`] with `text` as written.
+    fn from(text: String) -> Self {
+        vocabulary::read(text)
+    }
+}
+
+/// The JSON form of [`OutputSource`](super::OutputSource), whose `Other`
+/// holds plain text; reading it back goes through `From<String>`, so a bus
+/// name in `other` reads as that bus.
+#[cfg(any(feature = "serde", feature = "schemars", feature = "ts-rs"))]
+mod json {
+    use crate::function::{InputRef, MixNumber};
+
+    #[derive(Clone)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+    #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+    #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+    #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+    pub(super) enum OutputSource {
+        Output,
+        Preview,
+        MultiView,
+        Replay,
+        Input(InputRef),
+        Mix(MixNumber),
+        Other(String),
+    }
+
+    impl From<super::OutputSource> for OutputSource {
+        fn from(source: super::OutputSource) -> Self {
+            match source {
+                super::OutputSource::Output => Self::Output,
+                super::OutputSource::Preview => Self::Preview,
+                super::OutputSource::MultiView => Self::MultiView,
+                super::OutputSource::Replay => Self::Replay,
+                super::OutputSource::Input(input) => Self::Input(input),
+                super::OutputSource::Mix(mix) => Self::Mix(mix),
+                super::OutputSource::Other(text) => Self::Other(text.as_str().to_owned()),
+            }
+        }
+    }
+
+    impl From<OutputSource> for super::OutputSource {
+        fn from(source: OutputSource) -> Self {
+            match source {
+                OutputSource::Output => Self::Output,
+                OutputSource::Preview => Self::Preview,
+                OutputSource::MultiView => Self::MultiView,
+                OutputSource::Replay => Self::Replay,
+                OutputSource::Input(input) => Self::Input(input),
+                OutputSource::Mix(mix) => Self::Mix(mix),
+                OutputSource::Other(text) => Self::from(text),
+            }
+        }
+    }
 }
 
 impl Function {
@@ -255,7 +362,8 @@ impl Function {
     ///
     /// Wire: `FUNCTION SetOutput2 Value=Preview` or
     /// `FUNCTION SetOutput2 Value=Input&Input=3` or, for mix 2,
-    /// `FUNCTION SetOutput2 Value=Mix&Mix=1`
+    /// `FUNCTION SetOutput2 Value=Mix&Mix=1`; [`OutputSource::Other`] sends
+    /// its text as the `Value`.
     #[must_use]
     pub fn set_output(slot: OutputSlot, source: OutputSource) -> Self {
         let function = Self::known(slot.function_name());
@@ -266,6 +374,7 @@ impl Function {
             OutputSource::Replay => function.param("Value", "Replay"),
             OutputSource::Input(input) => function.param("Value", "Input").param("Input", input),
             OutputSource::Mix(mix) => function.param("Value", "Mix").param("Mix", mix.parameter()),
+            OutputSource::Other(text) => function.param("Value", text.as_str()),
         }
     }
 

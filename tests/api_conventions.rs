@@ -22,6 +22,10 @@ const NO_JSON: &[(&str, &str)] = &[
     ("Hold", "owns the release of a withheld reply"),
     ("FnGate", "owns caller-supplied code"),
     ("Document", "builds a simulator XML document"),
+    (
+        "Unrecognised",
+        "appears only inside a vocabulary or OutputSource, whose JSON carries its text",
+    ),
     ("Take", "builds a Function, which has a JSON form"),
     ("EffectTake", "builds a Function, which has a JSON form"),
     ("ActivatorError", "an activator parse failure"),
@@ -67,6 +71,10 @@ const CLOSED: &[(&str, &str)] = &[
     ),
     ("InputRef", "number, key, title or main bus selector"),
     ("TitleFieldRef", "name or index selector"),
+    (
+        "OutputId",
+        "the type and number that identify an output row",
+    ),
     ("TallyState", "the three wire digits"),
     ("TallyChange", "a complete tally change"),
     ("Direction", "the two directions of a TCP exchange"),

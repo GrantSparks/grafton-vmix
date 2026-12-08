@@ -154,7 +154,7 @@ assert_eq!(state.preview_input().map(|input| input.title.as_str()), Some("Camera
 let audio = state.inputs[1].audio.as_ref().expect("an NDI input carries audio");
 assert_eq!(audio.amplitude, Some(6.25)); // the volume attribute, linear
 assert_eq!(audio.level(), Some(50.0)); // level() is the fader position SetVolume takes
-assert_eq!(state.inputs[1].playback(), Some(grafton_vmix::state::Playback::Running));
+assert_eq!(state.inputs[1].playback, Some(grafton_vmix::state::Playback::Running));
 assert_eq!(audio.solo, None); // a value vMix did not report is None
 assert_eq!(state.tally().as_str(), "12");
 # Ok::<(), grafton_vmix::state::StateError>(())

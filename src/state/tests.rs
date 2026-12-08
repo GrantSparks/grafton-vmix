@@ -29,8 +29,8 @@ fn parses_the_top_level_document() {
 fn parses_inputs_with_audio_and_playback() {
     let state = State::parse(SAMPLE).unwrap();
     let camera = &state.inputs[0];
-    assert_eq!(camera.kind(), Some(InputKind::Ndi));
-    assert_eq!(camera.state, "Running");
+    assert_eq!(camera.kind, Some(InputKind::Ndi));
+    assert_eq!(camera.playback, Some(Playback::Running));
     assert_eq!(camera.text, "Cam 1");
     let audio = camera.audio.as_ref().unwrap();
     assert_eq!(audio.muted, Some(false));
@@ -45,8 +45,8 @@ fn parses_inputs_with_audio_and_playback() {
     assert_eq!(camera.selected_index, Some(0));
 
     let colour = &state.inputs[1];
-    assert_eq!(colour.kind(), Some(InputKind::Colour));
-    assert_eq!(colour.state, "Paused");
+    assert_eq!(colour.kind, Some(InputKind::Colour));
+    assert_eq!(colour.playback, Some(Playback::Paused));
     assert_eq!(colour.position, Some(Duration::from_millis(1500)));
     assert_eq!(colour.duration, Some(Duration::from_secs(60)));
     assert_eq!(colour.looping, Some(true));
@@ -57,7 +57,7 @@ fn parses_inputs_with_audio_and_playback() {
 fn keeps_title_fields_in_document_order_and_the_element_text() {
     let state = State::parse(SAMPLE).unwrap();
     let title = &state.inputs[2];
-    assert_eq!(title.kind(), Some(InputKind::Gt));
+    assert_eq!(title.kind, Some(InputKind::Gt));
     assert_eq!(title.text, "lower.gtzip");
     let fields: Vec<_> = title
         .fields
@@ -87,7 +87,7 @@ fn parses_overlays_transitions_outputs_audio_and_dynamic_slots() {
     assert_eq!(state.overlay(1).map(|overlay| overlay.input), Some(None));
     assert_eq!(state.overlay(2).map(|overlay| overlay.input), Some(Some(3)));
     let cube = state.transition(2).unwrap();
-    assert_eq!(cube.effect, "CubeZoom");
+    assert_eq!(cube.effect, Some(TransitionEffect::CubeZoom));
     assert_eq!(cube.duration, Some(Duration::from_secs(1)));
     assert_eq!(state.outputs.len(), 2);
     // vMix writes `ndi` only on outputs sent over NDI.
@@ -105,63 +105,89 @@ fn parses_overlays_transitions_outputs_audio_and_dynamic_slots() {
 
 #[test]
 fn an_output_reads_the_input_or_the_mix_it_shows() {
-    let output = |row: &str| {
+    let source = |row: &str| {
         let state = State::parse(&format!("<vmix><outputs>{row}</outputs></vmix>")).unwrap();
-        state.outputs[0].clone()
+        state.outputs[0].source.clone()
     };
+    let row = |attributes: &str| {
+        source(&format!(
+            r#"<output type="output" number="2" {attributes} />"#
+        ))
+    };
+    let mix = |number: u32| Some(OutputSource::Mix(MixNumber::try_from(number).unwrap()));
+    let input = |number: u32| Some(OutputSource::Input(InputRef::from(number)));
     // The rows `output-sources-20261207` shows after `SetOutput2` with
-    // `Value=Input&Input=1`, `Value=Mix&Mix=1` and `Value=Preview`.
-    let on_input = output(r#"<output type="output" number="2" source="Input" inputNumber="1" />"#);
+    // `Value=Input&Input=1`, `Value=Mix&Mix=1` and `Value=Preview`. The
+    // `mix` attribute counts from 0, as the `Mix` parameter does.
+    assert_eq!(row(r#"source="Input" inputNumber="1""#), input(1));
+    assert_eq!(row(r#"source="Mix" mix="1""#), mix(2));
+    assert_eq!(row(r#"source="Preview""#), Some(OutputSource::Preview));
+    // Mix 0 is the main mix, the one `Mix=0` sent. Input 0 is no input, as
+    // on a bus or an overlay channel; no capture writes it.
     assert_eq!(
-        (on_input.source.as_str(), on_input.input, on_input.mix),
-        ("Input", Some(1), None)
+        row(r#"source="Mix" mix="0""#),
+        Some(OutputSource::Mix(MixNumber::MAIN))
     );
-    let on_mix = output(r#"<output type="output" number="2" source="Mix" mix="1" />"#);
     assert_eq!(
-        (on_mix.source.as_str(), on_mix.input, on_mix.mix),
-        ("Mix", None, Some(1))
+        row(r#"source="Input" inputNumber="0""#),
+        Some(OutputSource::from("Input"))
     );
-    let plain = output(r#"<output type="output" number="2" source="Preview" />"#);
-    assert_eq!((plain.input, plain.mix), (None, None));
-    // Mix 0 is a mix, the one `Mix=0` sent, not the absence of one. Input 0
-    // is no input, as on a bus or an overlay channel; no capture writes it.
-    let main = output(r#"<output type="output" number="2" source="Mix" mix="0" />"#);
-    assert_eq!(main.mix, Some(0));
-    let none = output(r#"<output type="output" number="2" source="Input" inputNumber="0" />"#);
-    assert_eq!(none.input, None);
     // The rows `output-parameters-20261208` shows after `SetOutput2` with
     // `Value=Mix&Mix=-1` and `Value=Mix&Mix=1000`
     // (`output2-mix-negative-sweep`, `output2-mix-sweep`): a source that is
-    // a number, read as written, and an input the document of 22 inputs
+    // a number, kept as written, and an input the document of 22 inputs
     // does not list.
-    let numbered = output(r#"<output type="output" number="2" source="39" />"#);
-    assert_eq!(
-        (numbered.source.as_str(), numbered.input, numbered.mix),
-        ("39", None, None)
+    let numbered = row(r#"source="39""#);
+    assert!(
+        matches!(&numbered, Some(OutputSource::Other(text)) if text.as_str() == "39"),
+        "{numbered:?}"
     );
-    let unlisted =
-        output(r#"<output type="output" number="2" source="Input" inputNumber="941" />"#);
-    assert_eq!(
-        (unlisted.source.as_str(), unlisted.input, unlisted.mix),
-        ("Input", Some(941), None)
-    );
+    assert_eq!(row(r#"source="Input" inputNumber="941""#), input(941));
 
-    // Each number is read through surrounding whitespace, and one that does
-    // not read costs only itself.
-    let spaced =
-        output(r#"<output type="output" number="2" source="Input" inputNumber=" 3 " mix=" 2 " />"#);
-    assert_eq!((spaced.input, spaced.mix), (Some(3), Some(2)));
+    // Names compare ignoring ASCII case; other text is kept as written.
+    assert_eq!(row(r#"source="multiview""#), Some(OutputSource::MultiView));
+    assert_eq!(row(r#"source="INPUT" inputNumber="2""#), input(2));
+    assert_eq!(row(r#"source="mix" mix="3""#), mix(4));
+    let odd = row(r#"source=" Program Feed ""#);
+    assert!(
+        matches!(&odd, Some(OutputSource::Other(text)) if text.as_str() == "Program Feed"),
+        "{odd:?}"
+    );
+    // No source, or a blank one, is no source.
+    assert_eq!(row(r#"inputNumber="1""#), None);
+    assert_eq!(row(r#"source=" " mix="1""#), None);
+
+    // Each number is read through surrounding whitespace, and a source whose
+    // number does not read is kept as written.
+    assert_eq!(row(r#"source="Input" inputNumber=" 3 ""#), input(3));
+    assert_eq!(row(r#"source="Mix" mix=" 2 ""#), mix(3));
     for value in ["", " ", "one", "-1", "1.5", "4294967296"] {
-        let odd = output(&format!(
-            r#"<output type="output" number="2" source="Input" inputNumber="{value}" mix="{value}" />"#
-        ));
-        assert_eq!((odd.input, odd.mix), (None, None), "{value:?}");
         assert_eq!(
-            (odd.output_type.as_str(), odd.number, odd.source.as_str()),
-            ("output", 2, "Input"),
+            row(&format!(r#"source="Input" inputNumber="{value}""#)),
+            Some(OutputSource::from("Input")),
+            "{value:?}"
+        );
+        assert_eq!(
+            row(&format!(r#"source="Mix" mix="{value}""#)),
+            Some(OutputSource::from("Mix")),
             "{value:?}"
         );
     }
+    // The last `mix` a u32 holds names no mix a MixNumber can hold.
+    assert_eq!(
+        row(r#"source="Mix" mix="4294967295""#),
+        Some(OutputSource::from("Mix"))
+    );
+    // The other attributes do not depend on the source.
+    let state = State::parse(
+        r#"<vmix><outputs><output type="Output" number="2" source="Input" inputNumber="x" /></outputs></vmix>"#,
+    )
+    .unwrap();
+    let output = &state.outputs[0];
+    assert_eq!(
+        (&output.kind, output.number),
+        (&Some(OutputKind::Output), 2)
+    );
 }
 
 #[test]
@@ -229,8 +255,11 @@ fn unknown_elements_and_attributes_are_skipped() {
         r#"<vmix><future a="b"><nested/></future><inputs><input key="k" number="1" type="Video" title="T" novel="x"><position x="1"/>T</input></inputs><audio><busH volume="1"/><bus volume="1"/><future/></audio></vmix>"#,
     )
     .unwrap();
-    assert_eq!(state.inputs[0].kind(), None);
-    assert_eq!(state.inputs[0].input_type, "Video");
+    assert!(
+        matches!(&state.inputs[0].kind, Some(InputKind::Other(text)) if text.as_str() == "Video"),
+        "{:?}",
+        state.inputs[0].kind
+    );
     assert_eq!(state.inputs[0].text, "T");
     assert!(state.inputs[0].fields.is_empty());
     assert!(state.audio.buses.is_empty() && state.audio.master.is_none());
@@ -1525,30 +1554,122 @@ fn parses_the_other_mixes() {
 }
 
 #[test]
-fn playback_classifies_known_values_and_preserves_the_spelling() {
+fn playback_reads_known_values_in_any_case_and_keeps_others_as_written() {
     for (text, expected) in [
-        ("Running", Some(Playback::Running)),
-        ("running", Some(Playback::Running)),
-        (" Paused", Some(Playback::Paused)),
-        ("PAUSED\t", Some(Playback::Paused)),
-        ("Completed", None),
-        (" Stopped ", None),
-        ("", None),
-        ("  ", None),
+        ("Running", Playback::Running),
+        ("running", Playback::Running),
+        ("PAUSED", Playback::Paused),
     ] {
-        assert_eq!(Playback::of(text), expected, "{text:?}");
+        assert_eq!(Playback::from(text), expected, "{text:?}");
     }
     let state = State::parse(
-        r#"<vmix><inputs><input key="a" number="1" state="Completed"/><input key="b" number="2"/><input key="c" number="3" state=" running "/></inputs></vmix>"#,
+        r#"<vmix><inputs><input key="a" number="1" state="Completed"/><input key="b" number="2"/><input key="c" number="3" state=" running "/><input key="d" number="4" state="  "/></inputs></vmix>"#,
     ).unwrap();
-    for (input, (text, playback)) in state.inputs.iter().zip([
-        ("Completed", None),
-        ("", None),
-        (" running ", Some(Playback::Running)),
-    ]) {
-        assert_eq!(input.state, text);
-        assert_eq!(input.playback(), playback);
+    let playback: Vec<_> = state
+        .inputs
+        .iter()
+        .map(|input| input.playback.clone())
+        .collect();
+    assert_eq!(
+        playback,
+        [
+            Some(Playback::from("Completed")),
+            None,
+            Some(Playback::Running),
+            None
+        ]
+    );
+    assert_eq!(
+        playback[0].as_ref().map(Playback::as_str),
+        Some("Completed")
+    );
+}
+
+#[test]
+fn vocabularies_read_recognised_names_in_any_case_as_their_variant() {
+    for (text, kind) in [
+        ("NDI", InputKind::Ndi),
+        ("ndi", InputKind::Ndi),
+        ("virtual", InputKind::Virtual),
+        ("COLOUR", InputKind::Colour),
+        ("blank", InputKind::Blank),
+        ("gt", InputKind::Gt),
+        ("mix", InputKind::Mix),
+    ] {
+        assert_eq!(InputKind::from(text), kind, "{text}");
+        assert_eq!(InputKind::from(text.to_owned()), kind, "{text}");
     }
+    assert_eq!(InputKind::Ndi.to_string(), "NDI");
+    assert_eq!(InputKind::Gt.as_str(), "GT");
+    assert_eq!(String::from(InputKind::Colour), "Colour");
+    assert_eq!(
+        TransitionEffect::from("cubezoom"),
+        TransitionEffect::CubeZoom
+    );
+    assert_eq!(TransitionEffect::CubeZoom.to_string(), "CubeZoom");
+    assert_eq!(OutputKind::from("FULLSCREEN"), OutputKind::Fullscreen);
+    assert_eq!(OutputKind::Fullscreen.to_string(), "fullscreen");
+    assert_eq!(OutputSource::from("preview"), OutputSource::Preview);
+    assert_eq!(
+        OutputSource::from(String::from("MULTIVIEW")),
+        OutputSource::MultiView
+    );
+}
+
+#[test]
+fn vocabularies_keep_unrecognised_text_exactly() {
+    for text in ["Stream", "stream", "Video List", "", " NDI"] {
+        let kind = InputKind::from(text);
+        assert!(
+            matches!(&kind, InputKind::Other(other) if other.as_str() == text),
+            "{text:?}: {kind:?}"
+        );
+        assert_eq!(kind.as_str(), text);
+        assert_eq!(kind.to_string(), text);
+        assert_eq!(String::from(kind), text);
+    }
+    let other = OutputSource::from("Input");
+    match &other {
+        OutputSource::Other(text) => {
+            assert_eq!(text.as_str(), "Input");
+            assert_eq!(text.to_string(), "Input");
+            assert_eq!(AsRef::<str>::as_ref(text), "Input");
+        }
+        _ => panic!("{other:?}"),
+    }
+    assert_ne!(InputKind::from("Stream"), InputKind::from("stream"));
+}
+
+#[test]
+fn vocabulary_hashing_agrees_with_equality() {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    fn hash_of(value: &impl Hash) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        value.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    for (a, b) in [
+        (InputKind::from("ndi"), InputKind::Ndi),
+        (InputKind::from("NDI".to_owned()), InputKind::from("nDi")),
+        (
+            InputKind::from("Stream"),
+            InputKind::from("Stream".to_owned()),
+        ),
+    ] {
+        assert_eq!(a, b);
+        assert_eq!(hash_of(&a), hash_of(&b), "{a:?}");
+    }
+    assert_eq!(
+        hash_of(&OutputSource::from("replay")),
+        hash_of(&OutputSource::Replay)
+    );
+    assert_eq!(
+        hash_of(&Playback::from("paused")),
+        hash_of(&Playback::Paused)
+    );
 }
 
 #[test]
@@ -1600,9 +1721,8 @@ Max
     assert_eq!(state.preset, None);
     let input = &state.inputs[0];
     assert_eq!(input.key, "k1");
-    assert_eq!(input.input_type, "gt");
-    assert_eq!(input.kind(), Some(InputKind::Gt));
-    assert_eq!(input.state, " Paused ");
+    assert_eq!(input.kind, Some(InputKind::Gt));
+    assert_eq!(input.playback, Some(Playback::Paused));
     assert_eq!(
         (input.title.as_str(), input.short_title.as_str()),
         (" T ", " S ")
@@ -1611,16 +1731,16 @@ Max
     assert_eq!(input.fields[0].name, "Headline.Text");
     assert_eq!(input.fields[0].value, " Hello ");
     let transition = state.transition(1).unwrap();
-    assert_eq!(transition.effect, "Fade");
+    assert_eq!(transition.effect, Some(TransitionEffect::Fade));
     assert_eq!(transition.duration, Some(Duration::from_millis(500)));
     let output = &state.outputs[0];
     assert_eq!(
+        (&output.kind, &output.source, output.ndi),
         (
-            output.output_type.as_str(),
-            output.source.as_str(),
-            output.ndi
-        ),
-        ("output", "Preview", Some(true))
+            &Some(OutputKind::Output),
+            &Some(OutputSource::Preview),
+            Some(true)
+        )
     );
     assert_eq!(state.dynamic.inputs[0], " k1 ");
     assert_eq!(state.dynamic.values[0], " a  b ");
@@ -1741,8 +1861,8 @@ fn absent_flags_levels_and_durations_read_as_none() {
     assert_eq!(durations_of(&state), [None; 3]);
     // The identity fields keep their values.
     assert_eq!(state.inputs[0].number, 1);
-    assert_eq!(state.transitions[0].effect, "Fade");
-    assert_eq!(state.outputs[0].source, "Output");
+    assert_eq!(state.transitions[0].effect, Some(TransitionEffect::Fade));
+    assert_eq!(state.outputs[0].source, Some(OutputSource::Output));
 }
 
 #[test]
@@ -1830,7 +1950,10 @@ fn constructors_start_with_every_value_absent() {
     );
     assert_eq!(Master::default().muted, None);
     let output = Output::default();
-    assert_eq!((output.input, output.mix, output.ndi), (None, None, None));
+    assert_eq!(
+        (&output.kind, &output.source, output.ndi),
+        (&None, &None, None)
+    );
     assert_eq!(Transition::default().duration, None);
     let input = Input::default();
     assert_eq!(
@@ -1877,9 +2000,7 @@ fn absent_values_serialize_as_null() {
         assert_eq!(input["audio"].get(key), Some(&null), "{key}");
     }
     assert_eq!(json["transitions"][0].get("duration"), Some(&null));
-    for key in ["input", "mix", "ndi"] {
-        assert_eq!(json["outputs"][0].get(key), Some(&null), "{key}");
-    }
+    assert_eq!(json["outputs"][0].get("ndi"), Some(&null));
     for key in [
         "amplitude",
         "muted",
@@ -1964,14 +2085,14 @@ fn serde_field_names_are_camel_case() {
             "audio",
             "duration",
             "fields",
-            "inputType",
             "key",
+            "kind",
             "looping",
             "number",
+            "playback",
             "position",
             "selectedIndex",
             "shortTitle",
-            "state",
             "text",
             "title"
         ]
@@ -2015,11 +2136,13 @@ fn serde_field_names_are_camel_case() {
     assert_eq!(json["audio"]["buses"][0]["bus"], "B");
     assert_eq!(
         keys(&json["outputs"][0]),
-        ["input", "mix", "ndi", "number", "outputType", "source"]
+        ["kind", "ndi", "number", "source"]
     );
     assert_eq!(keys(&json["mixes"][0]), ["number", "preview", "program"]);
     assert_eq!(json["inputs"][2]["fields"][1]["kind"], "color");
-    assert_eq!(json["inputs"][0]["state"], "Running");
+    assert_eq!(json["inputs"][0]["playback"], "Running");
+    assert_eq!(json["inputs"][0]["kind"], "NDI");
+    assert_eq!(json["outputs"][0]["kind"], "fullscreen");
     assert_eq!(json["inputs"][1]["position"], 1500);
     assert_eq!(json["transitions"][1]["duration"], 1000);
     assert_eq!(json["recording"], true);
@@ -2107,18 +2230,33 @@ fn outputs_expose_routable_slots_and_typed_sources() {
         (5, OutputSlot::Fullscreen2, OutputSource::Replay),
     ] {
         assert_eq!(state.outputs[row].slot(), Some(slot));
-        assert_eq!(state.outputs[row].shows(), Some(source));
+        assert_eq!(state.outputs[row].id(), Some(OutputId::from(slot)));
+        assert_eq!(state.outputs[row].source, Some(source));
         assert_eq!(state.output(slot), Some(&state.outputs[row]));
     }
     assert_eq!(state.outputs[0].slot(), None);
-    assert_eq!(state.outputs[0].shows(), Some(OutputSource::Output));
-    assert_eq!(state.outputs[6].slot(), None);
-    for row in &state.outputs[6..9] {
-        assert_eq!(row.shows(), None);
-    }
-    assert_eq!(state.outputs[6].source, "39");
     assert_eq!(
-        state.outputs[9].shows(),
+        state.outputs[0].id(),
+        Some(OutputId {
+            kind: OutputKind::Output,
+            number: 1
+        })
+    );
+    assert_eq!(state.outputs[0].source, Some(OutputSource::Output));
+    assert_eq!(state.outputs[6].slot(), None);
+    assert_eq!(
+        state.outputs[6].id(),
+        Some(OutputId {
+            kind: OutputKind::from("future"),
+            number: 2
+        })
+    );
+    for (row, text) in [(6, "39"), (7, "Input"), (8, "Mix")] {
+        assert_eq!(state.outputs[row].source, Some(OutputSource::from(text)));
+    }
+    assert_eq!(
+        state.outputs[9].source,
         Some(OutputSource::Mix(MixNumber::try_from(2).unwrap()))
     );
+    assert_eq!(Output::default().id(), None);
 }

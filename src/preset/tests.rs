@@ -37,7 +37,11 @@ fn reads_every_top_level_input_in_order() {
         keys,
         ["source-1", "virtual-wide", "virtual-close", "lower-third"]
     );
-    let virtuals = preset.inputs.iter().filter(|i| i.is_virtual()).count();
+    let virtuals = preset
+        .inputs
+        .iter()
+        .filter(|i| i.kind == Some(InputKind::Virtual))
+        .count();
     assert_eq!(virtuals, 2);
     assert!(preset.duplicate_keys().is_empty());
 }
@@ -53,8 +57,11 @@ fn a_child_elements_key_is_not_the_inputs_key() {
 fn reads_the_structured_fields_of_a_source_input() {
     let preset = sample();
     let source = preset.input_by_key("source-1").unwrap();
-    assert!(!source.is_virtual());
-    assert_eq!(source.type_code, "4000");
+    assert!(
+        matches!(&source.kind, Some(InputKind::Other(code)) if code.as_str() == "4000"),
+        "{:?}",
+        source.kind
+    );
     assert_eq!(source.title, None);
     assert_eq!(source.original_title.as_deref(), Some("STUDIO-PC (Feed 1)"));
     assert_eq!(source.ptz_provider.as_deref(), Some("Example PTZ"));
@@ -78,7 +85,7 @@ fn the_null_key_is_no_reference() {
 fn a_virtual_input_references_its_source_by_virtual_input_key() {
     let preset = sample();
     let wide = preset.input_by_key("virtual-wide").unwrap();
-    assert!(wide.is_virtual());
+    assert_eq!(wide.kind, Some(InputKind::Virtual));
     assert_eq!(
         wide.source_reference(),
         Some(SourceReference {
@@ -179,7 +186,7 @@ fn blank_identifiers_read_as_none() {
     .unwrap();
     let input = &preset.inputs[0];
     assert_eq!(input.key, "v");
-    assert!(input.is_virtual());
+    assert_eq!(input.kind, Some(InputKind::Virtual));
     assert_eq!(input.ptz_provider, None);
     assert_eq!(input.ptz_connection.as_deref(), Some("192.0.2.1"));
     assert_eq!(input.ndi_source_name, None);
@@ -193,7 +200,7 @@ fn blank_identifiers_read_as_none() {
 fn a_virtual_input_without_references_has_no_source() {
     let preset = Preset::parse(r#"<XML><Input Type="22" Key="v" Title="Alone" /></XML>"#).unwrap();
     let input = &preset.inputs[0];
-    assert!(input.is_virtual());
+    assert_eq!(input.kind, Some(InputKind::Virtual));
     assert_eq!(input.source_reference(), None);
     assert!(preset.source_of(input).is_none());
 }
@@ -227,7 +234,7 @@ fn an_input_without_a_key_is_kept_but_never_looked_up() {
     assert_eq!(preset.inputs.len(), 2);
     assert_eq!(preset.inputs[0].key, "");
     assert_eq!(preset.inputs[0].title.as_deref(), Some("No Key"));
-    assert_eq!(preset.inputs[1].type_code, "");
+    assert_eq!(preset.inputs[1].kind, None);
     assert!(preset.input_by_key("").is_none());
     assert!(preset.duplicate_keys().is_empty());
 }
@@ -328,13 +335,13 @@ fn serde_field_names_are_camel_case() {
         keys,
         [
             "key",
+            "kind",
             "ndiSourceName",
             "originalTitle",
             "ptzConnection",
             "ptzProvider",
             "shaderSource",
             "title",
-            "typeCode",
             "virtualInputKey"
         ]
     );

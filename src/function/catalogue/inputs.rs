@@ -5,6 +5,14 @@ use std::time::Duration;
 use crate::function::{Function, InputRef};
 
 /// The kind of input `AddInput` creates, the part of its value before `|`.
+///
+/// This is the `AddInput` vocabulary, not the state document's: an input
+/// added as [`AddInputKind::Colour`] reads back with the kind
+/// [`InputKind::Colour`](crate::state::InputKind::Colour), and the kinds no
+/// capture adds read back as whatever type vMix writes for them.
+///
+/// Evidence: in `added-inputs-20261208`, `AddInput Value=Colour|#FF0000`
+/// added an input that the state document wrote with `type="Colour"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
