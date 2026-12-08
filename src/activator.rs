@@ -18,7 +18,7 @@
 //! [`Activator::is_on`] reads. The level activators `InputVolume`,
 //! `MasterVolume` and `MasterHeadphones` carry a number from 0 to 1, which
 //! [`Activator::number`] reads: one hundredth of the gain the state document
-//! reports as `volume` (see the [state model](crate::state#volumes)). In the
+//! reports as `volume` (see the [state model](crate::state#audio-levels)). In the
 //! `bus-inputs-20261208` capture `SetVolume` with `Value=50` pushed
 //! `InputVolume 2 0.0625`, and the document read next had `volume="6.25"`
 //! for input 2.
