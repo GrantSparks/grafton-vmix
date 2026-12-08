@@ -667,15 +667,22 @@ fn client_values_match_their_schemas() {
 #[cfg(feature = "sim")]
 #[test]
 fn simulator_faults_use_milliseconds_and_byte_arrays() {
-    use grafton_vmix::sim::{ConnectFaults, Faults};
+    use grafton_vmix::sim::{AcceptFaults, Banner, Faults};
 
-    let mut connect = ConnectFaults::default();
-    connect.banner = Some(vec![0, 255]);
-    connect.banner_delay = Duration::from_millis(12);
-    check(&connect);
-    let json = serde_json::to_value(connect).unwrap();
-    assert_eq!(json["banner"], json!([0, 255]));
+    let mut accept = AcceptFaults::default();
+    accept.banner = Banner::Custom(vec![0, 255]);
+    accept.banner_delay = Duration::from_millis(12);
+    check(&accept);
+    let json = serde_json::to_value(accept).unwrap();
+    assert_eq!(json["banner"], json!({ "custom": [0, 255] }));
     assert_eq!(json["bannerDelay"], 12);
+    for (banner, expected) in [
+        (Banner::Standard, json!("standard")),
+        (Banner::Omitted, json!("omitted")),
+    ] {
+        check(&banner);
+        assert_eq!(serde_json::to_value(banner).unwrap(), expected);
+    }
 
     let mut faults = Faults::default();
     faults.raw_replies.push_back(vec![0, 255]);

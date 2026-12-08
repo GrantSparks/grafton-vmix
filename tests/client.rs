@@ -15,7 +15,7 @@ use grafton_vmix::endpoint::EndpointError;
 use grafton_vmix::function::{CommandError, Stinger, TransitionButton};
 use grafton_vmix::gate::{Delivery, Disposition, SendGate, Unsent};
 use grafton_vmix::sim::{
-    self, ClockMode, ConnectFaults, Direction, Faults, OperatorAction, SimServer,
+    self, AcceptFaults, Banner, ClockMode, Direction, Faults, OperatorAction, SimServer,
 };
 use grafton_vmix::{
     ConnectError, ConnectionId, ConnectionInfo, DisconnectReason, Endpoint, Error, Function,
@@ -286,7 +286,7 @@ mod support {
 
     /// Make the simulator close each connection it accepts from now on.
     pub(crate) async fn close_on_accept(sim: &SimServer) {
-        let mut faults = ConnectFaults::default();
+        let mut faults = AcceptFaults::default();
         faults.close_on_accept = true;
         sim.set_connect_faults(faults).await;
     }
@@ -537,15 +537,15 @@ async fn connect_times_out_when_the_peer_never_answers() {
 async fn a_missing_or_foreign_greeting_leaves_the_version_unknown() {
     let sim = sim().await;
     let client = builder().build();
-    let mut faults = ConnectFaults::default();
-    faults.suppress_banner = true;
+    let mut faults = AcceptFaults::default();
+    faults.banner = Banner::Omitted;
     sim.set_connect_faults(faults).await;
     assert_eq!(
         client.connect(sim.local_addr()).await.unwrap().version,
         None
     );
-    let mut faults = ConnectFaults::default();
-    faults.banner = Some(b"HELLO\r\n".to_vec());
+    let mut faults = AcceptFaults::default();
+    faults.banner = Banner::Custom(b"HELLO\r\n".to_vec());
     sim.set_connect_faults(faults).await;
     assert_eq!(
         client.connect(sim.local_addr()).await.unwrap().version,
@@ -557,8 +557,8 @@ async fn a_missing_or_foreign_greeting_leaves_the_version_unknown() {
 #[tokio::test]
 async fn version_is_answered_on_a_connection_without_a_greeting() {
     let sim = sim().await;
-    let mut faults = ConnectFaults::default();
-    faults.suppress_banner = true;
+    let mut faults = AcceptFaults::default();
+    faults.banner = Banner::Omitted;
     sim.set_connect_faults(faults).await;
     let client = builder().greeting_timeout(ms(50)).build();
     assert_eq!(
@@ -577,7 +577,7 @@ async fn version_is_answered_on_a_connection_without_a_greeting() {
 #[tokio::test]
 async fn a_late_greeting_is_dropped() {
     let sim = sim().await;
-    let mut faults = ConnectFaults::default();
+    let mut faults = AcceptFaults::default();
     faults.banner_delay = ms(300);
     sim.set_connect_faults(faults).await;
     let client = builder()
@@ -888,7 +888,7 @@ async fn a_dropped_retrying_connect_resumes_reconnecting_to_the_previous_endpoin
             .await
             .is_err()
     );
-    sim.set_connect_faults(ConnectFaults::default()).await;
+    sim.set_connect_faults(AcceptFaults::default()).await;
     let reconnected = next_connected(&mut events).await;
     assert_eq!(
         (reconnected.connection.get(), reconnected.endpoint),
@@ -2438,7 +2438,7 @@ async fn failed_attempts_are_reported_with_their_backoff() {
             other => panic!("expected Retrying, got {other:?}"),
         }
     }
-    sim.set_connect_faults(ConnectFaults::default()).await;
+    sim.set_connect_faults(AcceptFaults::default()).await;
     assert_eq!(next_connected(&mut events).await.connection.get(), 2);
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
 }
@@ -2459,7 +2459,7 @@ async fn disconnect_stops_reconnecting() {
         Event::Retrying { attempt: 1, .. }
     ));
     client.disconnect().await;
-    sim.set_connect_faults(ConnectFaults::default()).await;
+    sim.set_connect_faults(AcceptFaults::default()).await;
     assert!(quiet(&mut events, ms(400)).await);
     assert!(client.connection().is_none());
 }

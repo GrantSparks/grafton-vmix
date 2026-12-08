@@ -611,7 +611,7 @@
 //! outside the evidence rule of [Fidelity](#fidelity): each does what its
 //! documentation says, not what a capture shows vMix doing.
 //!
-//! [`ConnectFaults`], set with [`SimServer::set_connect_faults`], replace,
+//! [`AcceptFaults`], set with [`SimServer::set_connect_faults`], replace,
 //! delay or suppress the banner of connections accepted afterwards, or close
 //! them at once. [`Faults`] act on commands: delayed replies, exact
 //! replacement replies, a failing FUNCTION, a disconnect after a number of
@@ -754,7 +754,7 @@ mod xml;
 pub use self::{
     clock::ClockMode,
     document::Document,
-    faults::{ConnectFaults, Faults},
+    faults::{AcceptFaults, Banner, Faults},
     observation::ObservationDelay,
     operator::{OperatorAction, Schedule, ScheduleId, ScheduledOperatorAction},
     records::{

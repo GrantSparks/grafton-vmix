@@ -434,11 +434,11 @@ async fn an_xml_body_limit_truncates_the_reply_and_closes() {
 async fn xml_and_banner_delays_hold_back_their_replies_on_the_wall_clock() {
     let delay = ms(150);
     let sim = manual(XML).await;
-    let connect_faults = ConnectFaults {
+    let accept_faults = AcceptFaults {
         banner_delay: delay,
-        ..ConnectFaults::default()
+        ..AcceptFaults::default()
     };
-    sim.set_connect_faults(connect_faults).await;
+    sim.set_connect_faults(accept_faults).await;
     let faults = Faults {
         xml_delay: delay,
         ..Faults::default()

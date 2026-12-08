@@ -12,6 +12,7 @@ use tokio::{
 use super::{
     clock::ClockMode,
     command::{Argument, Command, Function},
+    faults::Banner,
     functions,
     observation::Push,
     records::{Direction, EffectOrigin, Sequence, SimConnectionId},
@@ -54,7 +55,7 @@ pub(super) async fn serve(
     let (read, write) = stream.into_split();
     let mut reader = BufReader::new(read);
     let mut pushes = inner.signals.pushes.subscribe();
-    let faults = inner.state.lock().await.faults.connect.clone();
+    let faults = inner.state.lock().await.faults.accept.clone();
     if faults.close_on_accept {
         return Ok(());
     }
@@ -66,9 +67,10 @@ pub(super) async fn serve(
         acts: false,
     };
     tokio::time::sleep(faults.banner_delay).await;
-    if !faults.suppress_banner {
-        let banner = faults.banner.as_deref().unwrap_or(VERSION_REPLY.as_bytes());
-        connection.send(banner).await?;
+    match &faults.banner {
+        Banner::Standard => connection.send(VERSION_REPLY.as_bytes()).await?,
+        Banner::Custom(banner) => connection.send(banner).await?,
+        Banner::Omitted => {}
     }
     let mut count = 0;
     loop {

@@ -1,5 +1,5 @@
-//! Protocol faults a test injects: at connect time, server-wide, or for one
-//! connection.
+//! Protocol faults a test injects: as a connection is accepted, server-wide,
+//! or for one connection.
 
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -8,17 +8,18 @@ use std::{
 
 use super::records::SimConnectionId;
 
-/// Faults for connections as they are accepted. The default injects none.
+/// Faults applied to each connection as it is accepted, before it reads a
+/// command. The default injects none.
 ///
 /// [`SimServer::set_connect_faults`](super::SimServer::set_connect_faults)
 /// sets them for every connection accepted afterwards. The delay runs on the
 /// wall clock, even with [`ClockMode::Manual`](super::ClockMode::Manual).
 ///
 /// ```
-/// use grafton_vmix::sim::ConnectFaults;
+/// use grafton_vmix::sim::{AcceptFaults, Banner};
 ///
-/// let mut faults = ConnectFaults::default();
-/// faults.banner = Some(b"HELLO\r\n".to_vec());
+/// let mut faults = AcceptFaults::default();
+/// faults.banner = Banner::Custom(b"HELLO\r\n".to_vec());
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -26,12 +27,10 @@ use super::records::SimConnectionId;
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 #[non_exhaustive]
-pub struct ConnectFaults {
-    /// Bytes to send instead of the banner `VERSION OK 29.0.0.47\r\n`.
-    pub banner: Option<Vec<u8>>,
-    /// Send no banner.
-    pub suppress_banner: bool,
-    /// Wait this long before sending the banner.
+pub struct AcceptFaults {
+    /// What the connection receives as its greeting.
+    pub banner: Banner,
+    /// Wait this long before sending the banner; zero by default.
     #[cfg_attr(feature = "serde", serde(with = "super::millis"))]
     #[cfg_attr(feature = "schemars", schemars(with = "u64"))]
     #[cfg_attr(feature = "ts-rs", ts(type = "number"))]
@@ -39,6 +38,23 @@ pub struct ConnectFaults {
     /// Close each connection as soon as it is accepted, before the banner.
     /// The client's connect succeeds, and its first read sees end of file.
     pub close_on_accept: bool,
+}
+
+/// What a connection receives as its greeting.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+#[non_exhaustive]
+pub enum Banner {
+    /// `VERSION OK 29.0.0.47\r\n`, as vMix sends. The default.
+    #[default]
+    Standard,
+    /// These bytes instead, written as given.
+    Custom(Vec<u8>),
+    /// Nothing: the first bytes the client reads are a reply.
+    Omitted,
 }
 
 /// Faults for the commands of a connection. The default injects none: start
@@ -144,7 +160,7 @@ pub struct Faults {
 #[derive(Default)]
 pub(super) struct FaultTable {
     /// Faults for connections accepted from now on.
-    pub(super) connect: ConnectFaults,
+    pub(super) accept: AcceptFaults,
     /// Faults for every connection without its own.
     pub(super) server: Faults,
     /// Faults for single open connections.

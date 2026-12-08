@@ -19,7 +19,7 @@ use super::{
     clock::{self, ClockMode},
     command::Command,
     connection,
-    faults::{ConnectFaults, Faults},
+    faults::{AcceptFaults, Faults},
     observation::ObservationDelay,
     operator::{OperatorAction, ScheduleId, ScheduledOperatorAction},
     records::{AppliedEffect, Exchange, SimConnectionId},
@@ -765,8 +765,8 @@ impl SimServer {
 /// records as its documentation says.
 impl SimServer {
     /// Replace the faults of connections accepted from now on.
-    pub async fn set_connect_faults(&self, faults: ConnectFaults) {
-        self.inner.state.lock().await.faults.connect = faults;
+    pub async fn set_connect_faults(&self, faults: AcceptFaults) {
+        self.inner.state.lock().await.faults.accept = faults;
     }
 
     /// Replace the command faults of every connection without its own.
