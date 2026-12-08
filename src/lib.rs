@@ -53,8 +53,9 @@
 //! - Identifiers have a private representation, `get() -> u64`, `Display`,
 //!   `Copy`, `Ord` and `Hash`. JSON represents them as numbers. Public
 //!   fields holding a connection id are named `connection`.
-//! - Public values have JSON, schema and TypeScript forms. Handles, errors,
-//!   and values carrying errors or caller-defined refusals are exceptions.
+//! - Public values have JSON, schema and TypeScript forms, and so do client
+//!   events and the connection errors they carry. Handles, other errors,
+//!   and values carrying caller-defined refusals are exceptions.
 //! - Errors use names ending in `Error` and are non-exhaustive.
 //!   [`Client`] uses one error type. A gated send also reports whether a
 //!   command was unsent, acknowledged, rejected or its outcome is unknown.
@@ -75,8 +76,9 @@
 //! # JSON
 //!
 //! With `serde`, each public value type has a JSON form, described by the
-//! `schemars` JSON Schema and the `ts-rs` TypeScript type. Handles, errors
-//! and types carrying errors or caller-defined refusals have no JSON form.
+//! `schemars` JSON Schema and the `ts-rs` TypeScript type, and so do client
+//! events and the connection errors they carry. Handles, other errors and
+//! types carrying caller-defined refusals have no JSON form.
 //!
 //! The JSON follows these conventions:
 //!

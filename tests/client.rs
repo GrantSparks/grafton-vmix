@@ -23,7 +23,6 @@ use grafton_vmix::{
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
-use tokio::time::Instant;
 
 /// Helpers shared by the tests. They panic on failure, as tests do.
 #[cfg(test)]
@@ -935,13 +934,13 @@ async fn wait_for_state_observes_a_take_after_acknowledgment() {
         .start()
         .await
         .unwrap();
-    let client = builder().build();
+    let client = builder().poll_interval(Duration::ZERO).build();
     client.connect(sim.local_addr()).await.unwrap();
     client.function(Function::cut_direct(3)).await.unwrap();
 
     let (saw_initial, observed) = oneshot::channel();
     let mut saw_initial = Some(saw_initial);
-    let waiting = client.wait_for_state(Instant::now() + WAIT, Duration::ZERO, |state| {
+    let waiting = client.wait_for_state(WAIT, |state| {
         if let Some(saw_initial) = saw_initial.take() {
             assert_eq!(state.program, Some(1));
             saw_initial.send(()).unwrap();
@@ -959,10 +958,11 @@ async fn wait_for_state_observes_a_take_after_acknowledgment() {
 
 #[tokio::test]
 async fn wait_for_state_keeps_the_last_state_when_a_read_runs_out_of_time() {
-    let (sim, client, _events) = connected(builder().command_timeout(WAIT)).await;
+    let builder = builder().command_timeout(WAIT).poll_interval(ms(20));
+    let (sim, client, _events) = connected(builder).await;
     let (saw_initial, observed) = oneshot::channel();
     let mut saw_initial = Some(saw_initial);
-    let waiting = client.wait_for_state(Instant::now() + ms(300), ms(20), |_| {
+    let waiting = client.wait_for_state(ms(300), |_| {
         saw_initial
             .take()
             .expect("only the first state")
@@ -977,7 +977,8 @@ async fn wait_for_state_keeps_the_last_state_when_a_read_runs_out_of_time() {
     let (result, hold) = tokio::join!(waiting, hold_read);
     assert!(matches!(
         result,
-        Err(Error::WaitTimedOut { last: Some(last), skipped: None }) if last.program == Some(1)
+        Err(Error::WaitTimedOut { timeout, last: Some(last), skipped: None })
+            if timeout == ms(300) && last.program == Some(1)
     ));
     assert_eq!(sim.commands().await, ["XML", "XML"]);
     hold.release();
@@ -986,7 +987,7 @@ async fn wait_for_state_keeps_the_last_state_when_a_read_runs_out_of_time() {
 
 #[tokio::test]
 async fn wait_for_state_skips_rejected_and_ambiguous_replies() {
-    let (sim, client, _events) = connected(builder()).await;
+    let (sim, client, _events) = connected(builder().poll_interval(ms(5))).await;
     let ambiguous = "<vmix><active>2</active><active>1</active></vmix>\r\n";
     sim.update_faults(|faults| {
         faults
@@ -999,9 +1000,7 @@ async fn wait_for_state_skips_rejected_and_ambiguous_replies() {
     .await;
 
     let matched = client
-        .wait_for_state(Instant::now() + WAIT, ms(5), |state| {
-            state.program.is_some()
-        })
+        .wait_for_state(WAIT, |state| state.program.is_some())
         .await
         .unwrap();
     assert_eq!(matched.program, Some(1));
@@ -1010,15 +1009,14 @@ async fn wait_for_state_skips_rejected_and_ambiguous_replies() {
 
 #[tokio::test]
 async fn wait_for_state_rejects_replacement_during_a_read() {
-    let (original, client, _events) = connected(builder().command_timeout(WAIT)).await;
+    let builder = builder().command_timeout(WAIT).poll_interval(ms(30));
+    let (original, client, _events) = connected(builder).await;
     let connection = client.connection().unwrap().connection;
     let _hold = original.hold_next_xml_reply().await;
     let replacement = sim().await;
     replacement.operate(OperatorAction::Cut { input: 3 }).await;
 
-    let waiting = client.wait_for_state(Instant::now() + WAIT, ms(30), |state| {
-        state.program == Some(3)
-    });
+    let waiting = client.wait_for_state(WAIT, |state| state.program == Some(3));
     let replace = async {
         original
             .wait_for_command(|line| line == "XML")
@@ -1039,10 +1037,9 @@ async fn wait_for_state_rejects_replacement_during_a_read() {
 async fn wait_for_state_does_not_query_without_a_connection_or_time() {
     let (sim, client, _events) = connected(builder()).await;
     assert!(matches!(
-        client
-            .wait_for_state(Instant::now(), ms(20), |_| true)
-            .await,
+        client.wait_for_state(Duration::ZERO, |_| true).await,
         Err(Error::WaitTimedOut {
+            timeout: Duration::ZERO,
             last: None,
             skipped: None
         })
@@ -1050,11 +1047,20 @@ async fn wait_for_state_does_not_query_without_a_connection_or_time() {
     assert!(sim.commands().await.is_empty());
     client.disconnect().await;
     assert!(matches!(
-        client
-            .wait_for_state(Instant::now() + WAIT, ms(20), |_| true)
-            .await,
+        client.wait_for_state(WAIT, |_| true).await,
         Err(Error::NotConnected)
     ));
+}
+
+#[tokio::test]
+async fn timeouts_too_long_for_the_clock_wait_without_end() {
+    let (_sim, client, _events) = connected(builder().command_timeout(Duration::MAX)).await;
+    assert_eq!(client.version().await.unwrap(), "29.0.0.47");
+    let state = client
+        .wait_for_state(Duration::MAX, |_| true)
+        .await
+        .unwrap();
+    assert_eq!(state.program, Some(1));
 }
 
 #[tokio::test]
@@ -1546,12 +1552,15 @@ async fn a_reply_timeout_ends_the_connection() {
         .await;
     let error = failure(lost(client.version().await));
     assert!(
-        matches!(*error, ConnectionError::ReplyTimedOut),
+        matches!(*error, ConnectionError::ReplyTimedOut { timeout } if timeout == ms(150)),
         "{error:?}"
     );
     let (id, reason) = disconnected(next(&mut events).await);
     assert_eq!(id, 1);
-    assert!(matches!(*failure(reason), ConnectionError::ReplyTimedOut));
+    assert!(matches!(
+        *failure(reason),
+        ConnectionError::ReplyTimedOut { timeout } if timeout == ms(150)
+    ));
     assert!(client.connection().is_none());
 }
 
@@ -1630,24 +1639,27 @@ async fn a_write_that_cannot_finish_times_out() {
     let function = Function::new("SetText").unwrap().param("Value", &text);
     let gate = Recorder::default();
     match client.function_gated(function, gate.clone()).await {
-        Delivery::Unknown(reason) => {
+        Delivery::OutcomeUnknown(reason) => {
             let error = failure(reason);
             assert!(
-                matches!(*error, ConnectionError::WriteTimedOut),
+                matches!(*error, ConnectionError::WriteTimedOut { timeout } if timeout == ms(200)),
                 "{error:?}"
             );
         }
         other => panic!("expected an unknown outcome, got {other:?}"),
     }
-    assert_eq!(gate.settled(), [Disposition::Unknown]);
+    assert_eq!(gate.settled(), [Disposition::OutcomeUnknown]);
     // The write never finished, so the gate was never told it had.
     assert_eq!(
         gate.steps(),
-        [Step::Admit, Step::Settle(Disposition::Unknown)]
+        [Step::Admit, Step::Settle(Disposition::OutcomeUnknown)]
     );
     assert_eq!(connection_id(next(&mut events).await), 1);
     let (_, reason) = disconnected(next(&mut events).await);
-    assert!(matches!(*failure(reason), ConnectionError::WriteTimedOut));
+    assert!(matches!(
+        *failure(reason),
+        ConnectionError::WriteTimedOut { timeout } if timeout == ms(200)
+    ));
     peer.abort();
 }
 
@@ -1674,14 +1686,14 @@ async fn disconnecting_answers_the_pending_and_queued_sends() {
     client.disconnect().await;
     assert!(matches!(
         held.await.unwrap(),
-        Delivery::Unknown(DisconnectReason::Requested)
+        Delivery::OutcomeUnknown(DisconnectReason::Requested)
     ));
     assert!(matches!(
         queued.await,
         Delivery::Unsent(Unsent::ConnectionEnded)
     ));
     assert!(matches!(plain.await, Err(Error::ConnectionEnded)));
-    assert_eq!(held_gate.settled(), [Disposition::Unknown]);
+    assert_eq!(held_gate.settled(), [Disposition::OutcomeUnknown]);
     assert_eq!(queued_gate.settled(), [Disposition::Unsent]);
     assert!(queued_gate.admitted().is_empty());
     assert!(matches!(
@@ -2151,12 +2163,12 @@ async fn every_outcome_settles_the_gate_once() {
         .function_gated(Function::preview_input(3), unknown.clone())
         .await
     {
-        Delivery::Unknown(reason) => assert!(
+        Delivery::OutcomeUnknown(reason) => assert!(
             matches!(&*failure(reason), ConnectionError::UnexpectedLine(line) if line == "NONSENSE")
         ),
         other => panic!("expected an unknown outcome, got {other:?}"),
     }
-    assert_eq!(unknown.settled(), [Disposition::Unknown]);
+    assert_eq!(unknown.settled(), [Disposition::OutcomeUnknown]);
 
     // That reply ended the connection.
     let unsent = Recorder::default();
@@ -2232,14 +2244,14 @@ async fn written_runs_between_admit_and_settle() {
         client
             .function_gated(Function::preview_input(3), unknown.clone())
             .await,
-        Delivery::Unknown(_)
+        Delivery::OutcomeUnknown(_)
     ));
     assert_eq!(
         unknown.steps(),
         [
             Step::Admit,
             Step::Written,
-            Step::Settle(Disposition::Unknown)
+            Step::Settle(Disposition::OutcomeUnknown)
         ]
     );
 }
@@ -2324,14 +2336,14 @@ async fn an_unsent_gate_is_never_told_written() {
     // The held send was written, so it was told so before it settled.
     assert!(matches!(
         held.await.unwrap(),
-        Delivery::Unknown(DisconnectReason::Requested)
+        Delivery::OutcomeUnknown(DisconnectReason::Requested)
     ));
     assert_eq!(
         held_gate.steps(),
         [
             Step::Admit,
             Step::Written,
-            Step::Settle(Disposition::Unknown)
+            Step::Settle(Disposition::OutcomeUnknown)
         ]
     );
     drop(hold);
@@ -2345,7 +2357,10 @@ async fn a_lagging_receiver_is_told_how_many_events_it_missed() {
     client.connect(sim.local_addr()).await.unwrap();
     client.disconnect().await;
     client.connect(sim.local_addr()).await.unwrap();
-    assert!(matches!(next(&mut events).await, Event::Lagged(2)));
+    assert!(matches!(
+        next(&mut events).await,
+        Event::Lagged { missed: 2 }
+    ));
     assert_eq!(connection_id(next(&mut events).await), 2);
 }
 
@@ -3119,13 +3134,16 @@ async fn a_fenced_query_whose_fence_is_never_answered_times_out() {
     // The reply alone does not answer: the fence's reply must follow.
     let error = failure(lost(client.tally().await));
     assert!(
-        matches!(*error, ConnectionError::ReplyTimedOut),
+        matches!(*error, ConnectionError::ReplyTimedOut { timeout } if timeout == ms(150)),
         "{error:?}"
     );
     assert_eq!(next_tally(&mut events).await, "01");
     let (id, reason) = disconnected(next_change(&mut events).await);
     assert_eq!(id, 1);
-    assert!(matches!(*failure(reason), ConnectionError::ReplyTimedOut));
+    assert!(matches!(
+        *failure(reason),
+        ConnectionError::ReplyTimedOut { timeout } if timeout == ms(150)
+    ));
     assert!(client.connection().is_none());
     assert_eq!(pushes(&client), (2, 0));
     peer.await.unwrap();
@@ -3544,7 +3562,10 @@ async fn a_lagging_receiver_resynchronises_from_the_next_push() {
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
     assert_eq!(client.pushes(Subscription::Activators), 12);
     // The disconnect, the connect and twelve pushes overflow eight places.
-    assert!(matches!(next(&mut events).await, Event::Lagged(6)));
+    assert!(matches!(
+        next(&mut events).await,
+        Event::Lagged { missed: 6 }
+    ));
     let Event::Activator {
         connection,
         ordinal,
@@ -3576,12 +3597,12 @@ async fn queued_reads_whose_callers_stopped_waiting_are_never_written() {
             "the read waits behind the held function"
         );
     }
-    let deadline = Instant::now() + ms(60);
     assert!(matches!(
-        client.wait_for_state(deadline, ms(5), |_| false).await,
+        client.wait_for_state(ms(60), |_| false).await,
         Err(Error::WaitTimedOut {
             last: None,
-            skipped: None
+            skipped: None,
+            ..
         })
     ));
     hold.release();
@@ -3816,45 +3837,41 @@ async fn strict_reads_and_waits_report_duplicate_keys() -> Result<(), Error> {
         Err(Error::State(StateError::Structure(StructureError::DuplicateInputKey(key)))) if key == "Cam-1"
     ));
     assert!(matches!(
-        client.wait_for_state(Instant::now() + ms(100), ms(5), |_| true).await,
-        Err(Error::WaitTimedOut { last: None, skipped: Some(error) })
+        client.wait_for_state(ms(100), |_| true).await,
+        Err(Error::WaitTimedOut { last: None, skipped: Some(error), .. })
             if matches!(*error, Error::State(StateError::Structure(StructureError::DuplicateInputKey(_))))
     ));
     sim.replace_document(grafton_vmix::sim::BASELINE_XML)
         .await
         .unwrap();
-    client
-        .wait_for_state(Instant::now() + WAIT, ms(5), |_| true)
-        .await?;
+    client.wait_for_state(WAIT, |_| true).await?;
     Ok(())
 }
 
 #[tokio::test]
 async fn wait_timeout_reports_a_rejected_read_and_clears_it_after_a_valid_read() {
     for valid_after_rejection in [false, true] {
-        let (sim, client, _events) = connected(builder()).await;
+        let interval = if valid_after_rejection { ms(5) } else { WAIT };
+        let (sim, client, _events) = connected(builder().poll_interval(interval)).await;
         sim.update_faults(|faults| {
             faults
                 .next_raw_replies
                 .push_back(b"XML ER Busy\r\n".to_vec())
         })
         .await;
-        let interval = if valid_after_rejection { ms(5) } else { WAIT };
-        let error = client
-            .wait_for_state(Instant::now() + ms(100), interval, |_| false)
-            .await
-            .unwrap_err();
+        let error = client.wait_for_state(ms(100), |_| false).await.unwrap_err();
         if valid_after_rejection {
             assert!(matches!(
                 error,
                 Error::WaitTimedOut {
                     last: Some(_),
-                    skipped: None
+                    skipped: None,
+                    ..
                 }
             ));
         } else {
             assert!(
-                matches!(error, Error::WaitTimedOut { last: None, skipped: Some(error) } if matches!(error.as_ref(), Error::Rejected(text) if text == "Busy"))
+                matches!(error, Error::WaitTimedOut { last: None, skipped: Some(error), .. } if matches!(error.as_ref(), Error::Rejected(text) if text == "Busy"))
             );
         }
     }
@@ -3862,11 +3879,11 @@ async fn wait_timeout_reports_a_rejected_read_and_clears_it_after_a_valid_read()
 
 #[tokio::test]
 async fn wait_reports_connection_ended_when_replaced_between_reads() {
-    let (_original, client, _events) = connected(builder()).await;
+    let (_original, client, _events) = connected(builder().poll_interval(WAIT)).await;
     let replacement = sim().await;
     let (read, observed) = oneshot::channel();
     let mut read = Some(read);
-    let waiting = client.wait_for_state(Instant::now() + WAIT, WAIT, |_| {
+    let waiting = client.wait_for_state(WAIT, |_| {
         read.take().unwrap().send(()).unwrap();
         false
     });
@@ -4004,7 +4021,7 @@ async fn ungated_functions_report_each_delivery_outcome() {
         if gated {
             assert!(matches!(
                 client.function_gated(function.clone(), ()).await,
-                Delivery::Unknown(DisconnectReason::Closed)
+                Delivery::OutcomeUnknown(DisconnectReason::Closed)
             ));
         } else {
             assert!(matches!(

@@ -59,9 +59,13 @@ pub enum Error {
     #[error("invalid state document")]
     State(#[from] StateError),
 
-    /// The deadline expired while waiting for a matching state.
-    #[error("the vMix state predicate was not satisfied before its deadline")]
+    /// [`Client::wait_for_state`](crate::Client::wait_for_state) read no
+    /// state its predicate accepted within its timeout. The connection stays
+    /// open.
+    #[error("no vMix state satisfied the predicate within {timeout:?}")]
     WaitTimedOut {
+        /// The timeout that passed, as the caller gave it.
+        timeout: Duration,
         /// The latest valid state read before the deadline, if any.
         last: Option<Box<State>>,
         /// Why the most recent completed read was skipped, if it was.
@@ -89,7 +93,7 @@ impl Error {
                 Some(Disposition::Unsent)
             }
             Self::Rejected(_) => Some(Disposition::Rejected),
-            Self::OutcomeUnknown(_) => Some(Disposition::Unknown),
+            Self::OutcomeUnknown(_) => Some(Disposition::OutcomeUnknown),
             Self::Connect(_)
             | Self::Superseded
             | Self::Endpoint(_)
@@ -110,7 +114,17 @@ impl From<Infallible> for Error {
 }
 
 /// Why opening a connection failed.
+///
+/// Its JSON writes an I/O error as [`Event`](crate::client::Event)
+/// describes.
 #[derive(Debug, thiserror::Error)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "serde",
+    serde(rename_all = "camelCase", rename_all_fields = "camelCase")
+)]
 #[non_exhaustive]
 pub enum ConnectError {
     /// The TCP connection could not be opened, or it failed or was closed
@@ -121,6 +135,9 @@ pub enum ConnectError {
         endpoint: Endpoint,
         /// Why it failed.
         #[source]
+        #[cfg_attr(feature = "serde", serde(with = "io_json"))]
+        #[cfg_attr(feature = "schemars", schemars(with = "io_json::IoError"))]
+        #[cfg_attr(feature = "ts-rs", ts(type = "{ kind: string, message: string }"))]
         source: io::Error,
     },
 
@@ -129,31 +146,70 @@ pub enum ConnectError {
     TimedOut {
         /// Where the connection was attempted.
         endpoint: Endpoint,
-        /// The connect timeout.
+        /// The [connect timeout](crate::ClientBuilder::connect_timeout).
+        #[cfg_attr(feature = "serde", serde(with = "crate::millis"))]
+        #[cfg_attr(feature = "schemars", schemars(with = "u64"))]
+        #[cfg_attr(feature = "ts-rs", ts(type = "number"))]
         timeout: Duration,
     },
 }
 
 /// Why an open connection failed, carried by
 /// [`DisconnectReason::Failed`].
+///
+/// Its JSON writes an I/O error as [`Event`](crate::client::Event)
+/// describes.
 #[derive(Debug, thiserror::Error)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "serde",
+    serde(rename_all = "camelCase", rename_all_fields = "camelCase")
+)]
 #[non_exhaustive]
 pub enum ConnectionError {
     /// Writing a command failed.
     #[error("writing a command failed")]
-    WriteFailed(#[source] io::Error),
+    WriteFailed(
+        #[source]
+        #[cfg_attr(feature = "serde", serde(with = "io_json"))]
+        #[cfg_attr(feature = "schemars", schemars(with = "io_json::IoError"))]
+        #[cfg_attr(feature = "ts-rs", ts(type = "{ kind: string, message: string }"))]
+        io::Error,
+    ),
 
     /// Writing a command did not finish within the command timeout.
-    #[error("writing a command did not finish within the command timeout")]
-    WriteTimedOut,
+    #[error("writing a command did not finish within {timeout:?}")]
+    WriteTimedOut {
+        /// The [command timeout](crate::ClientBuilder::command_timeout)
+        /// that passed.
+        #[cfg_attr(feature = "serde", serde(with = "crate::millis"))]
+        #[cfg_attr(feature = "schemars", schemars(with = "u64"))]
+        #[cfg_attr(feature = "ts-rs", ts(type = "number"))]
+        timeout: Duration,
+    },
 
     /// Reading from the socket failed.
     #[error("reading from vMix failed")]
-    ReadFailed(#[source] io::Error),
+    ReadFailed(
+        #[source]
+        #[cfg_attr(feature = "serde", serde(with = "io_json"))]
+        #[cfg_attr(feature = "schemars", schemars(with = "io_json::IoError"))]
+        #[cfg_attr(feature = "ts-rs", ts(type = "{ kind: string, message: string }"))]
+        io::Error,
+    ),
 
     /// No reply arrived within the command timeout.
-    #[error("no reply within the command timeout")]
-    ReplyTimedOut,
+    #[error("no reply within {timeout:?}")]
+    ReplyTimedOut {
+        /// The [command timeout](crate::ClientBuilder::command_timeout)
+        /// that passed.
+        #[cfg_attr(feature = "serde", serde(with = "crate::millis"))]
+        #[cfg_attr(feature = "schemars", schemars(with = "u64"))]
+        #[cfg_attr(feature = "ts-rs", ts(type = "number"))]
+        timeout: Duration,
+    },
 
     /// vMix sent a line the protocol does not allow there: a reply the
     /// pending command does not allow, a line no command asked for, or a
@@ -175,6 +231,184 @@ pub enum ConnectionError {
     /// runtime shutting down.
     #[error("the connection's task was stopped")]
     TaskStopped,
+}
+
+/// Serde for an [`io::Error`] as its kind and message:
+/// `{ "kind": "connectionRefused", "message": "Connection refused" }`.
+///
+/// The kind is the name of its [`ErrorKind`](io::ErrorKind) variant in
+/// camelCase, for every kind, and the message is the error's `Display`
+/// text. Reading builds `io::Error::new(kind, message)`. Every kind stable at
+/// the minimum supported Rust version, 1.88, reads back as itself; any other
+/// name reads as `ErrorKind::Other`.
+#[cfg(feature = "serde")]
+mod io_json {
+    use std::io::{self, ErrorKind};
+
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    /// The kinds a name reads as: every kind stable at Rust 1.88.
+    const KINDS: [ErrorKind; 39] = [
+        ErrorKind::NotFound,
+        ErrorKind::PermissionDenied,
+        ErrorKind::ConnectionRefused,
+        ErrorKind::ConnectionReset,
+        ErrorKind::HostUnreachable,
+        ErrorKind::NetworkUnreachable,
+        ErrorKind::ConnectionAborted,
+        ErrorKind::NotConnected,
+        ErrorKind::AddrInUse,
+        ErrorKind::AddrNotAvailable,
+        ErrorKind::NetworkDown,
+        ErrorKind::BrokenPipe,
+        ErrorKind::AlreadyExists,
+        ErrorKind::WouldBlock,
+        ErrorKind::NotADirectory,
+        ErrorKind::IsADirectory,
+        ErrorKind::DirectoryNotEmpty,
+        ErrorKind::ReadOnlyFilesystem,
+        ErrorKind::StaleNetworkFileHandle,
+        ErrorKind::InvalidInput,
+        ErrorKind::InvalidData,
+        ErrorKind::TimedOut,
+        ErrorKind::WriteZero,
+        ErrorKind::StorageFull,
+        ErrorKind::NotSeekable,
+        ErrorKind::QuotaExceeded,
+        ErrorKind::FileTooLarge,
+        ErrorKind::ResourceBusy,
+        ErrorKind::ExecutableFileBusy,
+        ErrorKind::Deadlock,
+        ErrorKind::CrossesDevices,
+        ErrorKind::TooManyLinks,
+        ErrorKind::InvalidFilename,
+        ErrorKind::ArgumentListTooLong,
+        ErrorKind::Interrupted,
+        ErrorKind::Unsupported,
+        ErrorKind::UnexpectedEof,
+        ErrorKind::OutOfMemory,
+        ErrorKind::Other,
+    ];
+
+    /// An I/O error as JSON.
+    #[derive(Serialize, Deserialize)]
+    #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+    pub(super) struct IoError {
+        /// The camelCase name of the error's kind.
+        kind: String,
+        /// The error's message.
+        message: String,
+    }
+
+    /// The name of `kind`'s variant, in camelCase.
+    fn name(kind: ErrorKind) -> String {
+        let mut name = format!("{kind:?}");
+        if let Some(first) = name.get_mut(..1) {
+            first.make_ascii_lowercase();
+        }
+        name
+    }
+
+    /// The kind `name` reads as.
+    fn kind(name: &str) -> ErrorKind {
+        KINDS
+            .into_iter()
+            .find(|&kind| self::name(kind) == name)
+            .unwrap_or(ErrorKind::Other)
+    }
+
+    /// Serialize `error` as its kind's name and its message.
+    pub(super) fn serialize<S: Serializer>(
+        error: &io::Error,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let json = IoError {
+            kind: name(error.kind()),
+            message: error.to_string(),
+        };
+        json.serialize(serializer)
+    }
+
+    /// Deserialize an error of the named kind with the message.
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<io::Error, D::Error> {
+        let IoError {
+            kind: name,
+            message,
+        } = IoError::deserialize(deserializer)?;
+        Ok(io::Error::new(kind(&name), message))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use serde_json::json;
+
+        use super::*;
+
+        #[derive(serde::Serialize, serde::Deserialize)]
+        struct Wrapped(#[serde(with = "super")] io::Error);
+
+        fn write(error: io::Error) -> serde_json::Value {
+            serde_json::to_value(Wrapped(error)).unwrap()
+        }
+
+        fn read(json: serde_json::Value) -> io::Error {
+            serde_json::from_value::<Wrapped>(json).unwrap().0
+        }
+
+        #[test]
+        fn kinds_are_named_by_their_variant_in_camel_case() {
+            for (kind, name) in [
+                (ErrorKind::ConnectionRefused, "connectionRefused"),
+                (ErrorKind::IsADirectory, "isADirectory"),
+                (ErrorKind::UnexpectedEof, "unexpectedEof"),
+                (ErrorKind::Other, "other"),
+            ] {
+                let json = write(io::Error::new(kind, "refused by peer"));
+                assert_eq!(json, json!({ "kind": name, "message": "refused by peer" }));
+            }
+        }
+
+        #[test]
+        fn every_stable_kind_round_trips_with_its_message() {
+            for kind in KINDS {
+                let error = read(write(io::Error::new(kind, "refused by peer")));
+                assert_eq!(error.kind(), kind);
+                assert_eq!(error.to_string(), "refused by peer");
+            }
+        }
+
+        #[test]
+        fn an_unknown_name_reads_as_other() {
+            // `filesystemLoop` names a kind not stable at Rust 1.88.
+            for name in ["filesystemLoop", "uncategorized", "ConnectionRefused", ""] {
+                let error = read(json!({ "kind": name, "message": "loop" }));
+                assert_eq!(error.kind(), ErrorKind::Other, "{name}");
+                assert_eq!(error.to_string(), "loop");
+            }
+        }
+
+        #[test]
+        fn an_operating_system_error_keeps_its_text() {
+            let error = io::Error::from_raw_os_error(2);
+            let text = error.to_string();
+            let json = write(error);
+            assert_eq!(json["message"], text.as_str());
+            assert_eq!(read(json).to_string(), text);
+        }
+
+        #[test]
+        fn both_fields_are_required() {
+            for json in [
+                json!({ "kind": "timedOut" }),
+                json!({ "message": "late" }),
+                json!("timedOut"),
+            ] {
+                assert!(serde_json::from_value::<Wrapped>(json).is_err());
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -222,6 +456,28 @@ mod tests {
             "the connection ended before the command outcome was known"
         );
         assert_source_not_in_text(&error, "vMix closed the connection");
+    }
+
+    #[test]
+    fn timeouts_say_how_long() {
+        let timeout = Duration::from_millis(150);
+        assert_eq!(
+            ConnectionError::WriteTimedOut { timeout }.to_string(),
+            "writing a command did not finish within 150ms"
+        );
+        assert_eq!(
+            ConnectionError::ReplyTimedOut { timeout }.to_string(),
+            "no reply within 150ms"
+        );
+        let wait = Error::WaitTimedOut {
+            timeout,
+            last: None,
+            skipped: None,
+        };
+        assert_eq!(
+            wait.to_string(),
+            "no vMix state satisfied the predicate within 150ms"
+        );
     }
 
     #[test]

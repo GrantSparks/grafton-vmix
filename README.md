@@ -41,8 +41,9 @@ tally and activator types, switcher semantics, preset parser) that also builds f
 `wasm32-unknown-unknown`, with or without `serde`, `schemars` and `ts-rs`.
 
 JSON uses camelCase field names and whole milliseconds for durations. JSON Schema and
-TypeScript describe what `serde` writes. Handles, errors and values carrying errors or
-caller-defined refusals are outside the JSON API. The
+TypeScript describe what `serde` writes. Client events and the connection errors they carry
+have JSON too; handles, other errors and values carrying caller-defined refusals are outside
+the JSON API. The
 [crate documentation](https://docs.rs/grafton-vmix/latest/grafton_vmix/#json) has the
 details, including the ts-rs setting for `u64` values.
 
@@ -134,7 +135,7 @@ async fn take(client: &Client, operator_has_control: fn() -> bool) {
         Delivery::Rejected(reason) => println!("vMix refused: {reason}"),
         Delivery::Unsent(Unsent::Refused(why)) => println!("not sent: {why}"),
         Delivery::Unsent(_) => println!("not sent: no connection"),
-        Delivery::Unknown(reason) => println!("may or may not have run: {reason}"),
+        Delivery::OutcomeUnknown(reason) => println!("may or may not have run: {reason}"),
     }
 }
 ```

@@ -97,6 +97,16 @@ pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Default wait for vMix's `VERSION OK` greeting on a new connection.
 pub const DEFAULT_GREETING_TIMEOUT: Duration = Duration::from_millis(500);
 
+/// Default spacing between the state reads of [`Client::wait_for_state`].
+pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Shortest spacing between the state reads of [`Client::wait_for_state`].
+const MIN_POLL_INTERVAL: Duration = Duration::from_millis(1);
+
+/// Longest deadline the client sets, about 30 years, as tokio's timers read a
+/// timeout too long to represent. A longer timeout reads as this one.
+const FAR_FUTURE: Duration = Duration::from_secs(86_400 * 365 * 30);
+
 /// Default number of undelivered events kept for each [`Events`] receiver.
 pub const DEFAULT_EVENT_CAPACITY: usize = 256;
 
@@ -259,13 +269,24 @@ impl Default for Backoff {
     }
 }
 
-/// Something that happened on the client's connection.
+/// Something that happened on the client's connection, as an [`Events`]
+/// receiver delivers it.
 ///
-/// To forward an event as JSON, match on its variant and serialize the
-/// payloads ([`ConnectionInfo`], [`ConnectionId`], [`Tally`] and
-/// [`Activator`]) with the `serde` feature. Forward a reason or error
-/// using its `Display` text.
+/// With the `serde` feature an event has the crate's JSON form, the errors
+/// it carries included, such as `{ "lagged": { "missed": 3 } }`. An I/O
+/// error is an object with the name of its
+/// [`ErrorKind`](std::io::ErrorKind) variant in camelCase and its message,
+/// such as `{ "kind": "connectionRefused", "message": "Connection refused" }`.
+/// Every kind stable at Rust 1.88, the minimum supported version, reads
+/// back as itself; any other name reads as `ErrorKind::Other`.
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "serde",
+    serde(rename_all = "camelCase", rename_all_fields = "camelCase")
+)]
 #[non_exhaustive]
 pub enum Event {
     /// A connection was established, by [`Client::connect`] or a reconnect.
@@ -278,19 +299,22 @@ pub enum Event {
         /// Why it ended.
         reason: DisconnectReason,
     },
-    /// An attempt to connect failed and the next starts after `retry_in`.
+    /// An attempt to connect failed, and the next starts after `retry_in`.
     /// Only a client built with [`ClientBuilder::reconnect`] retries: in
     /// [`Client::connect`], and to re-establish a lost connection.
     Retrying {
-        /// Attempts that have failed so far, in this `connect` call or for
-        /// this lost connection.
+        /// Attempts that have failed so far, from 1, in this `connect` call
+        /// or for this lost connection.
         attempt: u32,
         /// Delay before the next attempt.
+        #[cfg_attr(feature = "serde", serde(with = "crate::millis"))]
+        #[cfg_attr(feature = "schemars", schemars(with = "u64"))]
+        #[cfg_attr(feature = "ts-rs", ts(type = "number"))]
         retry_in: Duration,
         /// Why the attempt failed.
         error: Arc<ConnectError>,
     },
-    /// A pushed tally.
+    /// vMix pushed a tally.
     Tally {
         /// The connection it was read on.
         connection: ConnectionId,
@@ -302,7 +326,7 @@ pub enum Event {
         /// The tally.
         tally: Tally,
     },
-    /// A pushed activator change.
+    /// vMix pushed an activator change.
     Activator {
         /// The connection it was read on.
         connection: ConnectionId,
@@ -314,7 +338,8 @@ pub enum Event {
         /// The activator change.
         activator: Activator,
     },
-    /// This receiver fell behind and missed this many events.
+    /// This receiver fell behind, and `missed` events were dropped before
+    /// it read them. The events after them arrive as usual.
     ///
     /// To resynchronise, read lifecycle state again with
     /// [`Client::connection`]: a connection change may be among the events
@@ -324,15 +349,22 @@ pub enum Event {
     /// processed is the number of pushes of that subscription missed. The
     /// receiver has caught up with a subscription when a push's `ordinal`
     /// equals [`Client::pushes`] of that subscription.
-    Lagged(u64),
+    Lagged {
+        /// How many events this receiver missed, at least 1.
+        missed: u64,
+    },
 }
 
 /// Why a connection ended.
 ///
 /// It is also the cause carried by [`Error::OutcomeUnknown`] and
-/// [`Delivery::Unknown`]: a command with no reply always ends the
+/// [`Delivery::OutcomeUnknown`]: a command with no reply always ends the
 /// connection, so why the connection ended is why there was no reply.
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 #[non_exhaustive]
 pub enum DisconnectReason {
     /// The client closed it: [`Client::disconnect`] was called, or the last
@@ -384,7 +416,7 @@ impl Events {
     pub async fn recv(&mut self) -> Option<Event> {
         match self.receiver.recv().await {
             Ok(event) => Some(event),
-            Err(broadcast::error::RecvError::Lagged(missed)) => Some(Event::Lagged(missed)),
+            Err(broadcast::error::RecvError::Lagged(missed)) => Some(Event::Lagged { missed }),
             Err(broadcast::error::RecvError::Closed) => None,
         }
     }
@@ -397,6 +429,7 @@ pub struct ClientBuilder {
     command_timeout: Duration,
     connect_timeout: Duration,
     greeting_timeout: Duration,
+    poll_interval: Duration,
     reconnect: Option<Backoff>,
     event_capacity: usize,
 }
@@ -407,6 +440,7 @@ impl Default for ClientBuilder {
             command_timeout: DEFAULT_COMMAND_TIMEOUT,
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
             greeting_timeout: DEFAULT_GREETING_TIMEOUT,
+            poll_interval: DEFAULT_POLL_INTERVAL,
             reconnect: None,
             event_capacity: DEFAULT_EVENT_CAPACITY,
         }
@@ -440,6 +474,14 @@ impl ClientBuilder {
         self
     }
 
+    /// How long [`Client::wait_for_state`] waits after a read before it
+    /// starts the next, at least 1 ms: shorter intervals read as 1 ms.
+    /// Defaults to [`DEFAULT_POLL_INTERVAL`].
+    pub fn poll_interval(mut self, interval: Duration) -> Self {
+        self.poll_interval = interval.max(MIN_POLL_INTERVAL);
+        self
+    }
+
     /// Keep the client connected, retrying with this backoff:
     /// [`Client::connect`] retries until it succeeds, and a lost connection
     /// is re-established. Without it, `connect` makes one attempt and a lost
@@ -465,6 +507,7 @@ impl ClientBuilder {
             command_timeout: self.command_timeout,
             connect_timeout: self.connect_timeout,
             greeting_timeout: self.greeting_timeout,
+            poll_interval: self.poll_interval,
             reconnect: self.reconnect,
             events,
             pushes: Pushes::default(),
@@ -481,6 +524,7 @@ struct Shared {
     command_timeout: Duration,
     connect_timeout: Duration,
     greeting_timeout: Duration,
+    poll_interval: Duration,
     reconnect: Option<Backoff>,
     events: broadcast::Sender<Event>,
     pushes: Pushes,
@@ -871,6 +915,7 @@ impl fmt::Debug for Shared {
             .field("command_timeout", &self.command_timeout)
             .field("connect_timeout", &self.connect_timeout)
             .field("greeting_timeout", &self.greeting_timeout)
+            .field("poll_interval", &self.poll_interval)
             .field("reconnect", &self.reconnect)
             .finish_non_exhaustive()
     }
@@ -897,6 +942,12 @@ async fn answered(answer: oneshot::Receiver<Result<String, Error>>) -> Result<St
             ConnectionError::TaskStopped,
         )))
     })
+}
+
+/// The instant `timeout` from now, with a timeout longer than
+/// [`FAR_FUTURE`] read as that, so no timeout overflows the clock.
+fn deadline_after(timeout: Duration) -> Instant {
+    Instant::now() + timeout.min(FAR_FUTURE)
 }
 
 /// Re-establish a lost connection to `endpoint`: wait, try, and back off
@@ -978,8 +1029,13 @@ impl Client {
         ClientBuilder::default()
     }
 
-    /// Connect to `endpoint`, replacing the current connection, and wait
-    /// briefly for vMix's greeting.
+    /// Open a connection to `endpoint`, make it the current connection in
+    /// place of any other, and return its [`ConnectionInfo`]. Without
+    /// [`ClientBuilder::reconnect`] it makes one attempt; with it, it retries
+    /// until it connects. Each attempt is bounded by the
+    /// [connect timeout](ClientBuilder::connect_timeout), and then waits up
+    /// to the [greeting timeout](ClientBuilder::greeting_timeout) for vMix's
+    /// greeting.
     ///
     /// `endpoint` is anything that converts to an [`Endpoint`]: `"host"` or
     /// `"host:port"` (the port defaults to 8099), a `(host, port)` pair, a
@@ -1056,15 +1112,16 @@ impl Client {
         }
     }
 
-    /// How many pushes of `subscription` the client has received in its
-    /// lifetime, across all its connections: `TALLY OK` pushes for
-    /// [`Subscription::Tally`], `ACTS OK` pushes for
-    /// [`Subscription::Activators`]. A single atomic load.
+    /// The number of pushes of `subscription` the client has delivered as
+    /// events in its lifetime, across all its connections, from 0:
+    /// `TALLY OK` pushes for [`Subscription::Tally`], `ACTS OK` pushes for
+    /// [`Subscription::Activators`]. It is also the `ordinal` of the latest
+    /// of them. A single atomic load.
     ///
-    /// The reading is also the ordinal of the latest push counted: an event
-    /// carries the value this reaches when its push is counted, so a receiver
-    /// holding an event with `ordinal == client.pushes(subscription)` has
-    /// seen every push counted so far.
+    /// An event carries the value this reaches when its push is counted, so
+    /// a receiver holding an event with
+    /// `ordinal == client.pushes(subscription)` has seen every push counted
+    /// so far.
     ///
     /// Compare two readings to tell whether a push arrived between them. The
     /// connection's I/O task counts each push as it reads it, before sending
@@ -1149,7 +1206,7 @@ impl Client {
             // The guard always answers; a lost answer could only mean a send
             // dropped mid-exchange.
             delivery.await.unwrap_or_else(|_| {
-                Delivery::Unknown(DisconnectReason::failed(ConnectionError::TaskStopped))
+                Delivery::OutcomeUnknown(DisconnectReason::failed(ConnectionError::TaskStopped))
             })
         }
     }
@@ -1183,14 +1240,17 @@ impl Client {
         query_unique_state(&jobs).await
     }
 
-    /// Poll [`Client::state_unique`] on the original connection until
-    /// `predicate` accepts a state or `deadline` expires.
+    /// Read the state document on the current connection, validated as
+    /// [`Client::state_unique`] reads it, until `predicate` accepts one, and
+    /// return that state. Gives up once `timeout` has passed since the call.
     ///
-    /// The first read starts immediately on the current connection. Further
-    /// reads are spaced by at least `poll_interval`, with intervals under
-    /// 1 ms raised to 1 ms. Every read and delay shares the same deadline.
-    /// An `ER` reply or a document rejected by [State::parse_unique] is
-    /// skipped while that connection remains open.
+    /// The first read starts at once. Each later read starts the
+    /// [poll interval](ClientBuilder::poll_interval) after the previous one
+    /// finished. One deadline, `timeout` from the call, bounds every read
+    /// and every interval. All reads go to the connection current at the
+    /// call: the wait fails if that connection ends. An `ER` reply or a
+    /// document [`State::parse_unique`] rejects is skipped, and the next
+    /// read follows.
     ///
     /// This is useful after a function whose acknowledgment precedes its
     /// effect. Only state reads are issued. A read that has been written may
@@ -1199,23 +1259,21 @@ impl Client {
     /// never written.
     ///
     /// # Errors
-    /// Fails if the client starts disconnected, the original connection
-    /// ends, or the deadline expires. A timeout contains the last valid
-    /// state when available and the error if the last completed read was skipped.
+    ///
+    /// [`Error::NotConnected`] when the client has no connection,
+    /// [`Error::ConnectionEnded`] or [`Error::OutcomeUnknown`] when the
+    /// connection ends, and [`Error::WaitTimedOut`] when `timeout` passes
+    /// first, with the last valid state read, if any, and the error of the
+    /// last completed read if it was skipped.
     ///
     /// ```no_run
     /// # async fn example(client: grafton_vmix::Client) -> Result<(), grafton_vmix::Error> {
     /// use std::time::Duration;
     /// use grafton_vmix::Function;
-    /// use tokio::time::Instant;
     ///
     /// client.function(Function::cut_direct(3)).await?;
     /// let state = client
-    ///     .wait_for_state(
-    ///         Instant::now() + Duration::from_secs(2),
-    ///         Duration::from_millis(50),
-    ///         |state| state.program == Some(3),
-    ///     )
+    ///     .wait_for_state(Duration::from_secs(2), |state| state.program == Some(3))
     ///     .await?;
     /// assert_eq!(state.program, Some(3));
     /// # Ok(())
@@ -1223,10 +1281,10 @@ impl Client {
     /// ```
     pub async fn wait_for_state(
         &self,
-        deadline: Instant,
-        poll_interval: Duration,
+        timeout: Duration,
         mut predicate: impl FnMut(&State) -> bool,
     ) -> Result<State, Error> {
+        let deadline = deadline_after(timeout);
         let shared = self.shared();
         let (connection, jobs) = shared
             .session()
@@ -1241,7 +1299,7 @@ impl Client {
                 .then_some(())
                 .ok_or(Error::ConnectionEnded)
         };
-        let interval = poll_interval.max(Duration::from_millis(1));
+        let interval = shared.poll_interval;
         let mut last = None;
         let mut skipped = None;
         loop {
@@ -1283,6 +1341,7 @@ impl Client {
             }
         }
         Err(Error::WaitTimedOut {
+            timeout,
             last: last.map(Box::new),
             skipped: skipped.map(Box::new),
         })
@@ -1309,15 +1368,16 @@ impl Client {
         self.shared().query(Command::Version).await
     }
 
-    /// The current tally.
+    /// The current tally: vMix's reply to `TALLY` or, on a connection
+    /// subscribed to tally, a tally vMix pushed after that reply. It is never
+    /// older than the reply.
     ///
     /// On a connection subscribed to tally, the reply cannot be told apart
     /// from a pushed tally, so `VERSION` is written with the query as a
     /// fence, and every tally line read before the fence's reply, the reply
-    /// included, is delivered as an [`Event::Tally`]. The last of them is
-    /// returned: the reply, or a tally vMix pushed after it, so never a
-    /// tally older than the reply. [`State::tally`] gives a tally from one
-    /// consistent document.
+    /// included, is delivered as an [`Event::Tally`], and the last of them
+    /// is returned. [`State::tally`] gives a tally from one consistent
+    /// document.
     ///
     /// # Errors
     ///
@@ -1329,16 +1389,18 @@ impl Client {
         Ok(Tally::parse(&digits)?)
     }
 
-    /// The current value of one activator, such as `Input` or
-    /// `InputPreview`.
+    /// The current value of the activator `name`, such as `Input` or
+    /// `InputPreview`: vMix's reply to `ACTS name` or, on a connection
+    /// subscribed to activators, a change of that activator vMix pushed
+    /// after that reply.
     ///
     /// On a connection subscribed to activators, the reply cannot be told
     /// apart from a pushed change of this activator, so `VERSION` is written
     /// with the query as a fence, and every activator line read before the
     /// fence's reply, the reply included, is delivered as an
     /// [`Event::Activator`]. The last of them that names this activator is
-    /// returned: the reply, or a change vMix pushed after it, which can be a
-    /// deactivation whose matching activation comes later. Either way it is
+    /// returned, and a change pushed after the reply can be a deactivation
+    /// whose matching activation comes later. Either way it is
     /// also the last event of this activator delivered before the call
     /// returns, so the value and the events agree.
     ///
@@ -1356,12 +1418,14 @@ impl Client {
         Ok(Activator::parse(&fields)?)
     }
 
-    /// Ask vMix to push changes, now and on every later connection.
+    /// Remember `subscription` until [`Client::unsubscribe`], and ask vMix
+    /// for its pushes on the current connection, if any, and on every later
+    /// one. Returns once vMix acknowledges it, or at once while
+    /// disconnected.
     ///
-    /// The subscription is remembered until [`Client::unsubscribe`]. While
-    /// connected it is sent at once; while disconnected it is only
-    /// remembered, and the call succeeds. Either way every new connection
-    /// sends it before any other command.
+    /// While connected the subscription is sent at once; while disconnected
+    /// it is only remembered, and the call succeeds. Either way every new
+    /// connection sends it before any other command.
     ///
     /// # Errors
     ///
@@ -1431,6 +1495,24 @@ mod tests {
         let backoff = Backoff::new(ms(500), ms(100));
         assert_eq!(backoff.max(), ms(500));
         assert_eq!(backoff.next(backoff.initial()), ms(500));
+    }
+
+    #[test]
+    fn poll_intervals_below_a_millisecond_read_as_one() {
+        assert_eq!(
+            ClientBuilder::default().poll_interval,
+            DEFAULT_POLL_INTERVAL
+        );
+        for (interval, read) in [
+            (Duration::ZERO, ms(1)),
+            (Duration::from_micros(999), ms(1)),
+            (ms(1), ms(1)),
+            (ms(20), ms(20)),
+        ] {
+            let builder = ClientBuilder::default().poll_interval(interval);
+            assert_eq!(builder.poll_interval, read);
+            assert_eq!(builder.build().shared().poll_interval, read);
+        }
     }
 
     #[test]

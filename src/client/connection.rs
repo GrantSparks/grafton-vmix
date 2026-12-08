@@ -16,7 +16,9 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
 use super::protocol::{self, Answer, Command, Fence, Push, Reading, Step, Topics};
-use super::{ConnectionId, DisconnectReason, MAX_BODY, MAX_LINE, Shared, Subscription};
+use super::{
+    ConnectionId, DisconnectReason, MAX_BODY, MAX_LINE, Shared, Subscription, deadline_after,
+};
 use crate::endpoint::Endpoint;
 use crate::error::{ConnectError, ConnectionError, Error};
 use crate::function::Function;
@@ -338,7 +340,7 @@ impl<G: SendGate> Drop for Gated<G> {
         }
         let delivery = if self.admitted {
             // Only a task stopped from outside drops an admitted send.
-            Delivery::Unknown(DisconnectReason::failed(ConnectionError::TaskStopped))
+            Delivery::OutcomeUnknown(DisconnectReason::failed(ConnectionError::TaskStopped))
         } else {
             Delivery::Unsent(Unsent::ConnectionEnded)
         };
@@ -387,7 +389,7 @@ impl<G: SendGate> Admission for Gated<G> {
         self.finish(match result {
             Ok(Answer::Reply(text)) => Delivery::Acknowledged(text),
             Ok(Answer::Rejected(text)) => Delivery::Rejected(text),
-            Err(reason) => Delivery::Unknown(reason),
+            Err(reason) => Delivery::OutcomeUnknown(reason),
         });
     }
 }
@@ -412,21 +414,39 @@ fn flow_after<T>(result: &Result<T, DisconnectReason>) -> ControlFlow<()> {
     }
 }
 
+/// When the reply to a command is due: `timeout` after its line was written.
+#[derive(Clone, Copy)]
+struct Deadline {
+    at: Instant,
+    timeout: Duration,
+}
+
+impl Deadline {
+    fn after(timeout: Duration) -> Self {
+        Self {
+            at: deadline_after(timeout),
+            timeout,
+        }
+    }
+}
+
 /// Wait for `read` until `deadline`, unless the client ends the connection
 /// first.
 async fn within<T>(
     stop: &mut oneshot::Receiver<DisconnectReason>,
-    deadline: Instant,
+    deadline: Deadline,
     read: impl Future<Output = Result<Option<T>, ConnectionError>>,
 ) -> Result<T, DisconnectReason> {
     tokio::select! {
         biased;
         reason = stop => Err(stopped(reason)),
-        read = tokio::time::timeout_at(deadline, read) => match read {
+        read = tokio::time::timeout_at(deadline.at, read) => match read {
             Ok(Ok(Some(value))) => Ok(value),
             Ok(Ok(None)) => Err(DisconnectReason::Closed),
             Ok(Err(error)) => Err(DisconnectReason::failed(error)),
-            Err(_) => Err(DisconnectReason::failed(ConnectionError::ReplyTimedOut)),
+            Err(_) => Err(DisconnectReason::failed(ConnectionError::ReplyTimedOut {
+                timeout: deadline.timeout,
+            })),
         },
     }
 }
@@ -671,7 +691,7 @@ impl Task {
         self.write(&line).await?;
         written();
         self.socket.topics.wrote(command);
-        let deadline = Instant::now() + self.shared.command_timeout;
+        let deadline = Deadline::after(self.shared.command_timeout);
         match fence {
             Some(fence) => self.fenced(fence, deadline).await,
             None => self.answer(command, deadline).await,
@@ -690,7 +710,9 @@ impl Task {
                     Ok(Err(error)) => {
                         Err(DisconnectReason::failed(ConnectionError::WriteFailed(error)))
                     }
-                    Err(_) => Err(DisconnectReason::failed(ConnectionError::WriteTimedOut)),
+                    Err(_) => {
+                        Err(DisconnectReason::failed(ConnectionError::WriteTimedOut { timeout }))
+                    }
                 }
             }
             reason = &mut self.stop => Err(stopped(reason)),
@@ -702,7 +724,7 @@ impl Task {
     async fn answer(
         &mut self,
         command: &Command,
-        deadline: Instant,
+        deadline: Deadline,
     ) -> Result<Answer, DisconnectReason> {
         let version = matches!(command, Command::Version);
         loop {
@@ -752,7 +774,7 @@ impl Task {
     async fn fenced(
         &mut self,
         mut fence: Fence<'_>,
-        mut deadline: Instant,
+        mut deadline: Deadline,
     ) -> Result<Answer, DisconnectReason> {
         loop {
             let line = within(&mut self.stop, deadline, self.socket.read_line()).await?;
@@ -765,7 +787,7 @@ impl Task {
                 Step::Greeting => self.socket.late_greeting = false,
                 Step::Refence => {
                     self.write(&Fence::fence_line()).await?;
-                    deadline = Instant::now() + self.shared.command_timeout;
+                    deadline = Deadline::after(self.shared.command_timeout);
                 }
                 Step::Answered(answer) => return Ok(answer),
                 Step::Unexpected => return Err(unexpected(line)),
