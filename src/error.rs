@@ -59,9 +59,13 @@ pub enum Error {
     #[error("invalid state document")]
     State(#[from] StateError),
 
-    /// The deadline expired while waiting for a matching state.
-    #[error("the vMix state predicate was not satisfied before its deadline")]
+    /// [`Client::wait_for_state`](crate::Client::wait_for_state) read no
+    /// state its predicate accepted within its timeout. The connection stays
+    /// open.
+    #[error("no vMix state satisfied the predicate within {timeout:?}")]
     WaitTimedOut {
+        /// The timeout that passed, as the caller gave it.
+        timeout: Duration,
         /// The latest valid state read before the deadline, if any.
         last: Option<Box<State>>,
         /// Why the most recent completed read was skipped, if it was.
@@ -144,16 +148,24 @@ pub enum ConnectionError {
     WriteFailed(#[source] io::Error),
 
     /// Writing a command did not finish within the command timeout.
-    #[error("writing a command did not finish within the command timeout")]
-    WriteTimedOut,
+    #[error("writing a command did not finish within {timeout:?}")]
+    WriteTimedOut {
+        /// The [command timeout](crate::ClientBuilder::command_timeout)
+        /// that passed.
+        timeout: Duration,
+    },
 
     /// Reading from the socket failed.
     #[error("reading from vMix failed")]
     ReadFailed(#[source] io::Error),
 
     /// No reply arrived within the command timeout.
-    #[error("no reply within the command timeout")]
-    ReplyTimedOut,
+    #[error("no reply within {timeout:?}")]
+    ReplyTimedOut {
+        /// The [command timeout](crate::ClientBuilder::command_timeout)
+        /// that passed.
+        timeout: Duration,
+    },
 
     /// vMix sent a line the protocol does not allow there: a reply the
     /// pending command does not allow, a line no command asked for, or a
@@ -222,6 +234,28 @@ mod tests {
             "the connection ended before the command outcome was known"
         );
         assert_source_not_in_text(&error, "vMix closed the connection");
+    }
+
+    #[test]
+    fn timeouts_say_how_long() {
+        let timeout = Duration::from_millis(150);
+        assert_eq!(
+            ConnectionError::WriteTimedOut { timeout }.to_string(),
+            "writing a command did not finish within 150ms"
+        );
+        assert_eq!(
+            ConnectionError::ReplyTimedOut { timeout }.to_string(),
+            "no reply within 150ms"
+        );
+        let wait = Error::WaitTimedOut {
+            timeout,
+            last: None,
+            skipped: None,
+        };
+        assert_eq!(
+            wait.to_string(),
+            "no vMix state satisfied the predicate within 150ms"
+        );
     }
 
     #[test]

@@ -97,6 +97,16 @@ pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Default wait for vMix's `VERSION OK` greeting on a new connection.
 pub const DEFAULT_GREETING_TIMEOUT: Duration = Duration::from_millis(500);
 
+/// Default spacing between the state reads of [`Client::wait_for_state`].
+pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Shortest spacing between the state reads of [`Client::wait_for_state`].
+const MIN_POLL_INTERVAL: Duration = Duration::from_millis(1);
+
+/// Longest deadline the client sets, about 30 years, as tokio's timers read a
+/// timeout too long to represent. A longer timeout reads as this one.
+const FAR_FUTURE: Duration = Duration::from_secs(86_400 * 365 * 30);
+
 /// Default number of undelivered events kept for each [`Events`] receiver.
 pub const DEFAULT_EVENT_CAPACITY: usize = 256;
 
@@ -397,6 +407,7 @@ pub struct ClientBuilder {
     command_timeout: Duration,
     connect_timeout: Duration,
     greeting_timeout: Duration,
+    poll_interval: Duration,
     reconnect: Option<Backoff>,
     event_capacity: usize,
 }
@@ -407,6 +418,7 @@ impl Default for ClientBuilder {
             command_timeout: DEFAULT_COMMAND_TIMEOUT,
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
             greeting_timeout: DEFAULT_GREETING_TIMEOUT,
+            poll_interval: DEFAULT_POLL_INTERVAL,
             reconnect: None,
             event_capacity: DEFAULT_EVENT_CAPACITY,
         }
@@ -440,6 +452,14 @@ impl ClientBuilder {
         self
     }
 
+    /// How long [`Client::wait_for_state`] waits after a read before it
+    /// starts the next, at least 1 ms: shorter intervals read as 1 ms.
+    /// Defaults to [`DEFAULT_POLL_INTERVAL`].
+    pub fn poll_interval(mut self, interval: Duration) -> Self {
+        self.poll_interval = interval.max(MIN_POLL_INTERVAL);
+        self
+    }
+
     /// Keep the client connected, retrying with this backoff:
     /// [`Client::connect`] retries until it succeeds, and a lost connection
     /// is re-established. Without it, `connect` makes one attempt and a lost
@@ -465,6 +485,7 @@ impl ClientBuilder {
             command_timeout: self.command_timeout,
             connect_timeout: self.connect_timeout,
             greeting_timeout: self.greeting_timeout,
+            poll_interval: self.poll_interval,
             reconnect: self.reconnect,
             events,
             pushes: Pushes::default(),
@@ -481,6 +502,7 @@ struct Shared {
     command_timeout: Duration,
     connect_timeout: Duration,
     greeting_timeout: Duration,
+    poll_interval: Duration,
     reconnect: Option<Backoff>,
     events: broadcast::Sender<Event>,
     pushes: Pushes,
@@ -871,6 +893,7 @@ impl fmt::Debug for Shared {
             .field("command_timeout", &self.command_timeout)
             .field("connect_timeout", &self.connect_timeout)
             .field("greeting_timeout", &self.greeting_timeout)
+            .field("poll_interval", &self.poll_interval)
             .field("reconnect", &self.reconnect)
             .finish_non_exhaustive()
     }
@@ -897,6 +920,12 @@ async fn answered(answer: oneshot::Receiver<Result<String, Error>>) -> Result<St
             ConnectionError::TaskStopped,
         )))
     })
+}
+
+/// The instant `timeout` from now, with a timeout longer than
+/// [`FAR_FUTURE`] read as that, so no timeout overflows the clock.
+fn deadline_after(timeout: Duration) -> Instant {
+    Instant::now() + timeout.min(FAR_FUTURE)
 }
 
 /// Re-establish a lost connection to `endpoint`: wait, try, and back off
@@ -1183,14 +1212,17 @@ impl Client {
         query_unique_state(&jobs).await
     }
 
-    /// Poll [`Client::state_unique`] on the original connection until
-    /// `predicate` accepts a state or `deadline` expires.
+    /// Read the state document on the current connection, validated as
+    /// [`Client::state_unique`] reads it, until `predicate` accepts one, and
+    /// return that state. Gives up once `timeout` has passed since the call.
     ///
-    /// The first read starts immediately on the current connection. Further
-    /// reads are spaced by at least `poll_interval`, with intervals under
-    /// 1 ms raised to 1 ms. Every read and delay shares the same deadline.
-    /// An `ER` reply or a document rejected by [State::parse_unique] is
-    /// skipped while that connection remains open.
+    /// The first read starts at once. Each later read starts the
+    /// [poll interval](ClientBuilder::poll_interval) after the previous one
+    /// finished. One deadline, `timeout` from the call, bounds every read
+    /// and every interval. All reads go to the connection current at the
+    /// call: the wait fails if that connection ends. An `ER` reply or a
+    /// document [`State::parse_unique`] rejects is skipped, and the next
+    /// read follows.
     ///
     /// This is useful after a function whose acknowledgment precedes its
     /// effect. Only state reads are issued. A read that has been written may
@@ -1199,23 +1231,21 @@ impl Client {
     /// never written.
     ///
     /// # Errors
-    /// Fails if the client starts disconnected, the original connection
-    /// ends, or the deadline expires. A timeout contains the last valid
-    /// state when available and the error if the last completed read was skipped.
+    ///
+    /// [`Error::NotConnected`] when the client has no connection,
+    /// [`Error::ConnectionEnded`] or [`Error::OutcomeUnknown`] when the
+    /// connection ends, and [`Error::WaitTimedOut`] when `timeout` passes
+    /// first, with the last valid state read, if any, and the error of the
+    /// last completed read if it was skipped.
     ///
     /// ```no_run
     /// # async fn example(client: grafton_vmix::Client) -> Result<(), grafton_vmix::Error> {
     /// use std::time::Duration;
     /// use grafton_vmix::Function;
-    /// use tokio::time::Instant;
     ///
     /// client.function(Function::cut_direct(3)).await?;
     /// let state = client
-    ///     .wait_for_state(
-    ///         Instant::now() + Duration::from_secs(2),
-    ///         Duration::from_millis(50),
-    ///         |state| state.program == Some(3),
-    ///     )
+    ///     .wait_for_state(Duration::from_secs(2), |state| state.program == Some(3))
     ///     .await?;
     /// assert_eq!(state.program, Some(3));
     /// # Ok(())
@@ -1223,10 +1253,10 @@ impl Client {
     /// ```
     pub async fn wait_for_state(
         &self,
-        deadline: Instant,
-        poll_interval: Duration,
+        timeout: Duration,
         mut predicate: impl FnMut(&State) -> bool,
     ) -> Result<State, Error> {
+        let deadline = deadline_after(timeout);
         let shared = self.shared();
         let (connection, jobs) = shared
             .session()
@@ -1241,7 +1271,7 @@ impl Client {
                 .then_some(())
                 .ok_or(Error::ConnectionEnded)
         };
-        let interval = poll_interval.max(Duration::from_millis(1));
+        let interval = shared.poll_interval;
         let mut last = None;
         let mut skipped = None;
         loop {
@@ -1283,6 +1313,7 @@ impl Client {
             }
         }
         Err(Error::WaitTimedOut {
+            timeout,
             last: last.map(Box::new),
             skipped: skipped.map(Box::new),
         })
@@ -1431,6 +1462,24 @@ mod tests {
         let backoff = Backoff::new(ms(500), ms(100));
         assert_eq!(backoff.max(), ms(500));
         assert_eq!(backoff.next(backoff.initial()), ms(500));
+    }
+
+    #[test]
+    fn poll_intervals_below_a_millisecond_read_as_one() {
+        assert_eq!(
+            ClientBuilder::default().poll_interval,
+            DEFAULT_POLL_INTERVAL
+        );
+        for (interval, read) in [
+            (Duration::ZERO, ms(1)),
+            (Duration::from_micros(999), ms(1)),
+            (ms(1), ms(1)),
+            (ms(20), ms(20)),
+        ] {
+            let builder = ClientBuilder::default().poll_interval(interval);
+            assert_eq!(builder.poll_interval, read);
+            assert_eq!(builder.build().shared().poll_interval, read);
+        }
     }
 
     #[test]
