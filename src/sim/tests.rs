@@ -13,6 +13,7 @@ use super::{
         ADD_INPUT_REPLY_DELAY, GT_STINGER_STOP, REMOVE_INPUT_DELAY, REMOVE_INPUT_SPACING,
         REMOVE_INPUT_TALLY_DELAY,
     },
+    xml::served,
     *,
 };
 
@@ -96,7 +97,7 @@ async fn xml_query(stream: &mut BufReader<TcpStream>) -> Vec<u8> {
 }
 
 async fn program(sim: &SimServer) -> Option<u32> {
-    xml::program(&sim.xml().await)
+    served(&sim.xml().await).program()
 }
 
 /// The identity of the connection accepted last.
@@ -194,39 +195,33 @@ async fn colour_replaces_blank_and_removal_retains_the_other_placeholder() {
     let original =
         include_str!("../../tests/corpus/29.0.0.47/disposable-catalog-20261123/baseline.xml");
     let sim = manual(original).await;
-    let original_inputs = xml::inputs(original);
-    let retained_key = xml::attr(&original_inputs[1], "key").expect("second blank key");
+    let original_inputs = served(original).inputs();
+    let retained_key = original_inputs[1].key.clone().expect("second blank key");
 
     sim.operate(OperatorAction::AddColour).await;
-    let added = xml::inputs(&sim.xml().await);
+    let added = served(&sim.xml().await).inputs();
     assert_eq!(added.len(), 2);
-    assert_eq!(xml::attr(&added[0], "type").as_deref(), Some("Colour"));
-    assert_eq!(
-        xml::attr(&added[1], "key").as_deref(),
-        Some(retained_key.as_str())
-    );
-    let colour_key = xml::attr(&added[0], "key").expect("created colour key");
+    assert_eq!(added[0].kind.as_deref(), Some("Colour"));
+    assert_eq!(added[1].key.as_deref(), Some(retained_key.as_str()));
+    let colour_key = added[0].key.clone().expect("created colour key");
 
     sim.operate(OperatorAction::Remove { input: 1 }).await;
-    let removed = xml::inputs(&sim.xml().await);
+    let removed = served(&sim.xml().await).inputs();
     assert_eq!(removed.len(), 2);
-    assert_eq!(xml::attr(&removed[0], "number").as_deref(), Some("1"));
-    assert_eq!(
-        xml::attr(&removed[0], "key").as_deref(),
-        Some(retained_key.as_str())
-    );
-    assert_eq!(xml::attr(&removed[1], "number").as_deref(), Some("2"));
-    assert_eq!(xml::attr(&removed[1], "type").as_deref(), Some("Blank"));
-    let regenerated_key = xml::attr(&removed[1], "key").expect("regenerated placeholder key");
+    assert_eq!(removed[0].number, Some(1));
+    assert_eq!(removed[0].key.as_deref(), Some(retained_key.as_str()));
+    assert_eq!(removed[1].number, Some(2));
+    assert_eq!(removed[1].kind.as_deref(), Some("Blank"));
+    let regenerated_key = removed[1].key.clone().expect("regenerated placeholder key");
     assert_ne!(regenerated_key, retained_key);
     assert_ne!(regenerated_key, colour_key);
     assert_eq!(program(&sim).await, Some(1));
     // Preview followed its input from 2 to 1 (`restored.xml`).
-    assert_eq!(xml::preview(&sim.xml().await), Some(1));
+    assert_eq!(served(&sim.xml().await).preview(), Some(1));
 
     sim.operate(OperatorAction::AddColour).await;
-    let readded = xml::inputs(&sim.xml().await);
-    assert_ne!(xml::attr(&readded[0], "key"), Some(colour_key));
+    let readded = served(&sim.xml().await).inputs();
+    assert_ne!(readded[0].key, Some(colour_key));
 }
 
 #[tokio::test]
@@ -257,9 +252,10 @@ async fn built_documents_are_served_byte_for_byte_and_resolve_decoded_titles() {
         .to_xml();
     let sim = manual(&xml).await;
     assert_eq!(sim.xml().await, xml);
-    assert_eq!(xml::program(&xml), Some(2));
-    assert_eq!(xml::preview(&xml), Some(1));
-    assert_eq!(xml::named(&xml, "A & <B>"), Some(xml::Named::Input(1)));
+    let document = served(&xml);
+    assert_eq!(document.program(), Some(2));
+    assert_eq!(document.preview(), Some(1));
+    assert_eq!(document.named("A & <B>"), Some(xml::Named::Input(1)));
     let mut stream = connect(&sim).await;
     assert_eq!(
         request(&mut stream, "FUNCTION CutDirect Input=A%20%26%20%3CB%3E").await,
@@ -657,7 +653,7 @@ async fn every_line_that_adds_an_input_replies_after_the_reply_delay() {
             );
         }
     }
-    assert_eq!(xml::inputs(&sim.xml().await).len(), 5);
+    assert_eq!(served(&sim.xml().await).inputs().len(), 5);
     assert_eq!(
         sim.uncharacterised().await,
         ["FUNCTION without a name after a single space"]
@@ -667,10 +663,7 @@ async fn every_line_that_adds_an_input_replies_after_the_reply_delay() {
 #[tokio::test]
 async fn operator_audio_changes_push_nothing_and_record_the_gap_only_when_observable() {
     let sim = manual(XML).await;
-    let volume = |sim_xml: &str, input| {
-        let header = xml::input(sim_xml, input).expect("input");
-        xml::attr(&header, "volume")
-    };
+    let volume = |sim_xml: &str, input| served(sim_xml).input_attr(input, "volume");
 
     // No connection is subscribed, so the missing pushes cannot be observed.
     sim.operate(OperatorAction::Volume {
@@ -697,9 +690,9 @@ async fn operator_audio_changes_push_nothing_and_record_the_gap_only_when_observ
             on: muted,
         })
         .await;
-        let header = xml::input(&sim.xml().await, 2).expect("input 2");
+        let muted_attribute = served(&sim.xml().await).input_attr(2, "muted");
         let expected = if muted { "True" } else { "False" };
-        assert_eq!(xml::attr(&header, "muted").as_deref(), Some(expected));
+        assert_eq!(muted_attribute.as_deref(), Some(expected));
     }
     // The first line after the changes is the reply to a query.
     assert_eq!(request(&mut observer, "TALLY").await, "TALLY OK 12\r\n");
@@ -1719,9 +1712,9 @@ async fn a_queued_change_of_an_input_the_replaced_document_does_not_list_changes
         let tally = request(&mut stream, "TALLY").await;
         assert_eq!(tally, "TALLY OK 12\r\n", "{command}");
         acknowledged(&sim, &mut stream, &["FUNCTION Fade Input=2&Duration=100"]).await;
-        let served = sim.xml().await;
-        assert_eq!(xml::program(&served), Some(2), "{command}");
-        assert_eq!(xml::preview(&served), Some(1), "{command}");
+        let served = served(&sim.xml().await);
+        assert_eq!(served.program(), Some(2), "{command}");
+        assert_eq!(served.preview(), Some(1), "{command}");
         assert_eq!(sim.uncharacterised().await.len(), 1, "{command}");
     }
 }
@@ -1742,9 +1735,9 @@ async fn a_queued_change_applies_to_a_replaced_document_that_lists_its_input() {
             .await
             .expect("a document of three inputs");
         sim.advance(ms(1000)).await;
-        let served = sim.xml().await;
-        assert_eq!(xml::program(&served), Some(program), "{command}");
-        assert_eq!(xml::preview(&served), Some(preview), "{command}");
+        let served = served(&sim.xml().await);
+        assert_eq!(served.program(), Some(program), "{command}");
+        assert_eq!(served.preview(), Some(preview), "{command}");
         assert_eq!(title(&sim, 3).await, "F", "{command}");
         assert!(sim.uncharacterised().await.is_empty(), "{command}");
     }
@@ -1973,11 +1966,14 @@ async fn an_attribute_named_inside_a_title_is_not_the_attribute() {
         &["FUNCTION SetInputName Input=2&Value=Not+muted%3D"],
     )
     .await;
-    assert_eq!(xml::input_flag(&sim.xml().await, 2, "muted"), Some(true));
+    assert_eq!(served(&sim.xml().await).input_flag(2, "muted"), Some(true));
     acknowledged(&sim, &mut stream, &["FUNCTION AudioOn Input=2"]).await;
-    let header = xml::input(&sim.xml().await, 2).expect("input 2");
-    assert_eq!(xml::attr(&header, "muted").as_deref(), Some("False"));
-    assert_eq!(xml::attr(&header, "title").as_deref(), Some("Not muted="));
+    let document = served(&sim.xml().await);
+    assert_eq!(document.input_attr(2, "muted").as_deref(), Some("False"));
+    assert_eq!(
+        document.input_attr(2, "title").as_deref(),
+        Some("Not muted=")
+    );
     assert!(sim.uncharacterised().await.is_empty());
 }
 
@@ -2335,15 +2331,19 @@ const INPUT_2_NAMES: [&str; 3] = [
 ];
 
 async fn title(sim: &SimServer, number: u32) -> String {
-    xml::input_attr(&sim.xml().await, number, "title").expect("input title")
+    served(&sim.xml().await)
+        .input_attr(number, "title")
+        .expect("input title")
 }
 
 async fn volume(sim: &SimServer, number: u32) -> String {
-    xml::input_attr(&sim.xml().await, number, "volume").expect("input volume")
+    served(&sim.xml().await)
+        .input_attr(number, "volume")
+        .expect("input volume")
 }
 
 async fn preview(sim: &SimServer) -> Option<u32> {
-    xml::preview(&sim.xml().await)
+    served(&sim.xml().await).preview()
 }
 
 #[tokio::test]
@@ -2376,18 +2376,18 @@ async fn removing_an_input_before_an_overlay_moves_the_overlay_with_its_input() 
     let sim = manual(BASELINE_XML).await;
     let mut host = connect(&sim).await;
     acknowledged(&sim, &mut host, &["FUNCTION OverlayInput1In Input=5"]).await;
-    assert_eq!(xml::overlay(&sim.xml().await, 1), Some(5));
+    assert_eq!(served(&sim.xml().await).overlay(1), Some(5));
     assert_eq!(title(&sim, 5).await, "NDI Camera5 (Chan 1)");
 
     acknowledged(&sim, &mut host, &["FUNCTION RemoveInput Input=3"]).await;
-    assert_eq!(xml::overlay(&sim.xml().await, 1), Some(4));
+    assert_eq!(served(&sim.xml().await).overlay(1), Some(4));
     assert_eq!(title(&sim, 4).await, "NDI Camera5 (Chan 1)");
     // Preview was on input 4 and followed it to 3.
     assert_eq!(preview(&sim).await, Some(3));
     assert_eq!(title(&sim, 3).await, "NDI Camera4 (Chan 1)");
 
     sim.operate(OperatorAction::Remove { input: 2 }).await;
-    assert_eq!(xml::overlay(&sim.xml().await, 1), Some(3));
+    assert_eq!(served(&sim.xml().await).overlay(1), Some(3));
     assert_eq!(title(&sim, 3).await, "NDI Camera5 (Chan 1)");
     assert!(sim.uncharacterised().await.is_empty());
 }
@@ -2406,8 +2406,8 @@ async fn removing_the_last_input_leaves_the_buses_where_they_were() {
         (program(&sim).await, preview(&sim).await),
         (Some(1), Some(4))
     );
-    assert_eq!(xml::overlay(&sim.xml().await, 1), Some(5));
-    assert_eq!(xml::inputs(&sim.xml().await).len(), 20);
+    assert_eq!(served(&sim.xml().await).overlay(1), Some(5));
+    assert_eq!(served(&sim.xml().await).inputs().len(), 20);
     assert!(sim.uncharacterised().await.is_empty());
 }
 
@@ -2458,7 +2458,7 @@ async fn a_removal_leaves_an_output_row_the_input_number_it_has() {
     // and the row names what was input 21.
     acknowledged(&sim, &mut host, &["FUNCTION RemoveInput Input=19"]).await;
     let renumbered = sim.xml().await;
-    assert_eq!(xml::inputs(&renumbered).len(), 20);
+    assert_eq!(served(&renumbered).inputs().len(), 20);
     assert!(renumbered.contains(row));
     assert_eq!(title(&sim, 19).await, "PTZ - NDI Camera4 (Chan 1)");
     assert_eq!(title(&sim, 20).await, "PTZ - NDI Camera5 (Chan 1)");
@@ -2466,21 +2466,21 @@ async fn a_removal_leaves_an_output_row_the_input_number_it_has() {
     // The input the row names: the row then names no input of the document.
     acknowledged(&sim, &mut host, &["FUNCTION RemoveInput Input=20"]).await;
     let removed = sim.xml().await;
-    assert_eq!(xml::inputs(&removed).len(), 19);
+    assert_eq!(served(&removed).inputs().len(), 19);
     assert!(removed.contains(row));
 
     // An operator's removal leaves the row as a function's does.
     sim.operate(OperatorAction::Remove { input: 18 }).await;
     let fewer = sim.xml().await;
-    assert_eq!(xml::inputs(&fewer).len(), 18);
+    assert_eq!(served(&fewer).inputs().len(), 18);
     assert!(fewer.contains(row));
-    assert_eq!(xml::output_inputs(&fewer), [20]);
+    assert_eq!(served(&fewer).output_inputs(), [20]);
     assert!(sim.uncharacterised().await.is_empty());
 
     // The output is set again as any other, as the restore steps of both
     // scenarios set it.
     acknowledged(&sim, &mut host, &["FUNCTION SetOutput2 Value=Output"]).await;
-    assert!(xml::output_inputs(&sim.xml().await).is_empty());
+    assert!(served(&sim.xml().await).output_inputs().is_empty());
     let output = |source: &str, input| EffectKind::Output {
         output_type: "output".to_owned(),
         number: 2,
@@ -2515,7 +2515,7 @@ async fn an_output_request_shows_a_virtual_input_as_any_other() {
     let sim = manual(BASELINE_XML).await;
     let mut stream = connect(&sim).await;
     assert_eq!(
-        xml::input_attr(BASELINE_XML, 6, "type").as_deref(),
+        served(BASELINE_XML).input_attr(6, "type").as_deref(),
         Some("Virtual")
     );
     let row = |source: &str| format!("<output type=\"output\" number=\"2\" {source} />");
@@ -2580,11 +2580,11 @@ async fn a_removal_renumbers_an_earlier_input_of_a_document_not_numbered_in_orde
     // input 7.
     let show = "FUNCTION SetOutput2 Value=Input&Input=3";
     acknowledged(&sim, &mut stream, &[show]).await;
-    assert_eq!(xml::output_inputs(&sim.xml().await), [3]);
+    assert_eq!(served(&sim.xml().await).output_inputs(), [3]);
     acknowledged(&sim, &mut stream, &["FUNCTION RemoveInput Input=5"]).await;
     let removed = sim.xml().await;
-    assert_eq!(xml::inputs(&removed).len(), 3);
-    assert_eq!(xml::output_inputs(&removed), [3]);
+    assert_eq!(served(&removed).inputs().len(), 3);
+    assert_eq!(served(&removed).output_inputs(), [3]);
     assert_eq!(title(&sim, 1).await, "Camera 1");
     assert_eq!(title(&sim, 2).await, "Camera 3");
     assert_eq!(title(&sim, 3).await, "Camera 7");
@@ -2593,8 +2593,8 @@ async fn a_removal_renumbers_an_earlier_input_of_a_document_not_numbered_in_orde
     // the row as well, and it then names no input.
     sim.operate(OperatorAction::Remove { input: 2 }).await;
     let fewer = sim.xml().await;
-    assert_eq!(xml::inputs(&fewer).len(), 2);
-    assert_eq!(xml::output_inputs(&fewer), [3]);
+    assert_eq!(served(&fewer).inputs().len(), 2);
+    assert_eq!(served(&fewer).output_inputs(), [3]);
     assert_eq!(title(&sim, 2).await, "Camera 7");
     assert_eq!(sim.applied_effects().await.len(), 3);
     assert!(sim.uncharacterised().await.is_empty());
@@ -2636,7 +2636,7 @@ async fn a_removal_that_removes_or_renumbers_a_fading_input_is_uncharacterised()
     sim.advance(ms(2000)).await;
     assert_eq!(volume(&sim, 3).await, "0");
     acknowledged(&sim, &mut stream, &["FUNCTION RemoveInput Input=5"]).await;
-    assert_eq!(xml::inputs(&sim.xml().await).len(), 3);
+    assert_eq!(served(&sim.xml().await).inputs().len(), 3);
     assert_eq!(title(&sim, 2).await, "Camera 3");
     assert_eq!(volume(&sim, 2).await, "0");
     assert_eq!(title(&sim, 3).await, "Camera 7");
@@ -2661,7 +2661,7 @@ async fn a_fade_begun_before_a_removal_takes_effect_stops_the_removal() {
     assert_eq!(request(&mut stream, fade).await, OK);
     assert!(sim.uncharacterised().await.is_empty());
     sim.advance(ms(300)).await;
-    assert_eq!(xml::inputs(&sim.xml().await).len(), 4);
+    assert_eq!(served(&sim.xml().await).inputs().len(), 4);
     assert_eq!(
         sim.uncharacterised().await,
         ["RemoveInput of a fading input or one whose removal renumbers it"]
@@ -2669,12 +2669,12 @@ async fn a_fade_begun_before_a_removal_takes_effect_stops_the_removal() {
 
     // The removal of an input after the fading one leaves it its number.
     acknowledged(&sim, &mut stream, &["FUNCTION RemoveInput Input=4"]).await;
-    assert_eq!(xml::inputs(&sim.xml().await).len(), 3);
+    assert_eq!(served(&sim.xml().await).inputs().len(), 3);
     // The fade lands on its target, and input 2 is then removed.
     sim.advance(ms(2000)).await;
     assert_eq!(volume(&sim, 3).await, "0");
     acknowledged(&sim, &mut stream, &[removal]).await;
-    assert_eq!(xml::inputs(&sim.xml().await).len(), 2);
+    assert_eq!(served(&sim.xml().await).inputs().len(), 2);
     assert_eq!(title(&sim, 2).await, "Camera 3");
     assert_eq!(volume(&sim, 2).await, "0");
     assert_eq!(sim.uncharacterised().await.len(), 1);
@@ -2685,7 +2685,7 @@ async fn an_added_input_does_not_replace_a_blank_input_an_output_shows() {
     // A built document: a Colour input and the Blank placeholder, which a
     // new Colour input replaces as input 2.
     let built = Document::new().input("Colour", "A").to_xml();
-    let kind = |xml: &str| xml::input_attr(xml, 2, "type");
+    let kind = |xml: &str| served(xml).input_attr(2, "type");
     let sim = manual(&built).await;
     let mut stream = connect(&sim).await;
     let add = "FUNCTION AddInput Value=Colour|Red";
@@ -2694,7 +2694,7 @@ async fn an_added_input_does_not_replace_a_blank_input_an_output_shows() {
     let show = "FUNCTION SetOutput2 Value=Input&Input=2";
     assert_eq!(request(&mut stream, show).await, OK);
     let shown = sim.xml().await;
-    assert_eq!(xml::output_inputs(&shown), [2]);
+    assert_eq!(served(&shown).output_inputs(), [2]);
     assert_eq!(kind(&shown).as_deref(), Some("Blank"));
     assert!(sim.uncharacterised().await.is_empty());
     assert_eq!(request(&mut stream, add).await, OK);
@@ -2724,10 +2724,10 @@ async fn an_added_input_does_not_replace_a_blank_input_an_output_shows() {
     assert_eq!(request(&mut stream, add).await, OK);
     let added = sim.xml().await;
     assert_eq!(kind(&added).as_deref(), Some("Colour"));
-    assert_eq!(xml::inputs(&added).len(), 2);
+    assert_eq!(served(&added).inputs().len(), 2);
     assert_eq!(request(&mut stream, show).await, OK);
     let shown = sim.xml().await;
-    assert_eq!(xml::output_inputs(&shown), [2]);
+    assert_eq!(served(&shown).output_inputs(), [2]);
     assert_eq!(kind(&shown).as_deref(), Some("Colour"));
     assert_eq!(sim.uncharacterised().await.len(), 2);
 }
@@ -2748,9 +2748,9 @@ async fn an_added_input_is_listed_when_its_request_is_acknowledged() {
     // The clock has not moved.
     assert_eq!(pushes(&mut stream).await, ["TALLY OK 120\r\n"]);
     let added = sim.xml().await;
-    assert_eq!(xml::inputs(&added).len(), 3);
+    assert_eq!(served(&added).inputs().len(), 3);
     assert_eq!(
-        xml::input_attr(&added, 3, "type").as_deref(),
+        served(&added).input_attr(3, "type").as_deref(),
         Some("Colour")
     );
 
@@ -2760,7 +2760,9 @@ async fn an_added_input_is_listed_when_its_request_is_acknowledged() {
     assert_eq!(request(&mut stream, create).await, OK);
     assert_eq!(pushes(&mut stream).await, ["TALLY OK 1200\r\n"]);
     let made = sim.xml().await;
-    let key = xml::input_attr(&made, 4, "key").expect("the key of the new input");
+    let key = served(&made)
+        .input_attr(4, "key")
+        .expect("the key of the new input");
     assert!(!added.contains(&key), "a key of its own");
     let element = format!(
         "<input key=\"{key}\" number=\"4\" type=\"Virtual\" title=\"Virtual - Capture Source\" \
@@ -2768,7 +2770,7 @@ async fn an_added_input_is_listed_when_its_request_is_acknowledged() {
          loop=\"False\">Virtual - Capture Source</input></inputs>"
     );
     assert!(made.contains(&element), "{made}");
-    assert_eq!(xml::inputs(&made).len(), 4);
+    assert_eq!(served(&made).inputs().len(), 4);
 
     let effects: Vec<_> = sim
         .applied_effects()
@@ -2962,7 +2964,7 @@ async fn only_the_captured_removal_of_the_program_input_is_modelled() {
         (program(&sim).await, preview(&sim).await),
         (Some(1), Some(1))
     );
-    assert_eq!(xml::inputs(&sim.xml().await).len(), 2);
+    assert_eq!(served(&sim.xml().await).inputs().len(), 2);
     assert!(sim.uncharacterised().await.is_empty());
 
     // Program on input 2, or Preview on input 1, was not captured.
@@ -2984,7 +2986,7 @@ async fn only_the_captured_removal_of_the_program_input_is_modelled() {
     // shows it.
     let mut crowded = manual(BASELINE_XML).await;
     crowded.operate(OperatorAction::Remove { input: 1 }).await;
-    assert_eq!(xml::inputs(&crowded.xml().await).len(), 21);
+    assert_eq!(served(&crowded.xml().await).inputs().len(), 21);
     crowded = manual(original).await;
     crowded
         .operate(OperatorAction::Overlay {
@@ -2993,8 +2995,8 @@ async fn only_the_captured_removal_of_the_program_input_is_modelled() {
         })
         .await;
     crowded.operate(OperatorAction::Remove { input: 1 }).await;
-    assert_eq!(xml::inputs(&crowded.xml().await).len(), 2);
-    assert_eq!(xml::overlay(&crowded.xml().await, 1), Some(1));
+    assert_eq!(served(&crowded.xml().await).inputs().len(), 2);
+    assert_eq!(served(&crowded.xml().await).overlay(1), Some(1));
     assert_eq!(crowded.uncharacterised().await.len(), 1);
 }
 
@@ -3050,7 +3052,7 @@ async fn a_removed_input_goes_after_the_removal_delay_and_its_tally_push_follows
     assert_eq!(sim.xml().await, BASELINE_XML, "still listed");
     sim.advance(moment).await;
     assert_eq!(pushes(&mut stream).await, ["ACTS OK InputPlaying 21 0\r\n"]);
-    assert_eq!(xml::inputs(&sim.xml().await).len(), 20);
+    assert_eq!(served(&sim.xml().await).inputs().len(), 20);
     sim.advance(REMOVE_INPUT_TALLY_DELAY - moment).await;
     assert!(pushes(&mut stream).await.is_empty(), "no TALLY push yet");
     sim.advance(moment).await;
@@ -3070,7 +3072,7 @@ async fn a_removed_input_goes_after_the_removal_delay_and_its_tally_push_follows
     // late.
     sim.operate(OperatorAction::Remove { input: 20 }).await;
     assert_eq!(pushes(&mut stream).await, ["ACTS OK InputPlaying 20 0\r\n"]);
-    assert_eq!(xml::inputs(&sim.xml().await).len(), 19);
+    assert_eq!(served(&sim.xml().await).inputs().len(), 19);
     sim.advance(REMOVE_INPUT_TALLY_DELAY - moment).await;
     assert!(pushes(&mut stream).await.is_empty(), "no TALLY push yet");
     sim.advance(moment).await;
@@ -3086,7 +3088,9 @@ async fn removals_sent_together_take_effect_one_after_the_other() {
     let moment = ms(1);
     let tally = |inputs: usize| format!("TALLY OK {:0<inputs$}\r\n", "1002");
     let event = |input: u32| format!("ACTS OK InputPlaying {input} 0\r\n");
-    let last_key = xml::input_attr(BASELINE_XML, 21, "key").expect("the key of input 21");
+    let last_key = served(BASELINE_XML)
+        .input_attr(21, "key")
+        .expect("the key of input 21");
     let second = REMOVE_INPUT_DELAY + REMOVE_INPUT_SPACING;
     // In the order of the capture, the later input first; and the earlier
     // one first, whose removal gives the other its number.
@@ -3110,7 +3114,7 @@ async fn removals_sent_together_take_effect_one_after_the_other() {
             sim.advance(moment).await;
             now = at;
             assert_eq!(pushes(&mut stream).await, [push], "at {at:?}");
-            assert_eq!(xml::inputs(&sim.xml().await).len(), listed, "at {at:?}");
+            assert_eq!(served(&sim.xml().await).inputs().len(), listed, "at {at:?}");
         }
         // The inputs left are the first 19 of the baseline.
         assert_eq!(title(&sim, 19).await, "PTZ - NDI Camera3 (Chan 1)");
@@ -3159,7 +3163,7 @@ async fn a_removal_queued_behind_a_fade_follows_the_inputs_the_fade_names() {
     );
     assert_eq!(request(&mut host, "FUNCTION RemoveInput Input=3").await, OK);
     sim.advance(Duration::from_secs(5)).await;
-    assert_eq!(xml::inputs(&sim.xml().await).len(), 21);
+    assert_eq!(served(&sim.xml().await).inputs().len(), 21);
     assert_eq!(program(&sim).await, Some(3));
     // The fade has staged its input on Preview by then, or has yet to: either
     // way the removal is recorded, not performed.
@@ -3213,7 +3217,8 @@ async fn a_rename_of_a_virtual_input_or_its_source_is_uncharacterised() {
 /// The title and the short title of input `number`.
 async fn titles(sim: &SimServer, number: u32) -> (String, String) {
     let xml = sim.xml().await;
-    let attribute = |key| xml::input_attr(&xml, number, key).unwrap_or_default();
+    let document = served(&xml);
+    let attribute = |key| document.input_attr(number, key).unwrap_or_default();
     (attribute("title"), attribute("shortTitle"))
 }
 
@@ -3395,8 +3400,8 @@ async fn an_empty_input_selects_no_input_even_when_a_title_is_empty() {
     let xml = three_inputs(&format!("{}{}{}", ndi(1, "A"), ndi(2, "B"), ndi(3, "")));
     let sim = manual(&xml).await;
     let mut stream = connect(&sim).await;
-    assert_eq!(xml::named(&xml, ""), None);
-    assert_eq!(xml::named(&xml, "B"), Some(xml::Named::Input(2)));
+    assert_eq!(served(&xml).named(""), None);
+    assert_eq!(served(&xml).named("B"), Some(xml::Named::Input(2)));
     // `preview-input-empty` in `bus-inputs-20261208`, as
     // `output2-input-empty` in `output-parameters-20261208`: an empty `Input`
     // names no input, which `PreviewInput` ignores, as it does `Input=99` in

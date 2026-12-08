@@ -6,7 +6,6 @@ use std::{fmt, time::Duration};
 use super::{
     records::EffectOrigin,
     switcher::{Action, AudioEvent, State},
-    xml,
 };
 
 /// An action a person at the vMix console takes. It changes the switcher and
@@ -206,13 +205,15 @@ impl State {
             // `PreviewInput` of the input on Preview, as `FUNCTION
             // PreviewInput` sends, and nothing for a cut of the input on
             // Program, as `CutDirect` does.
-            OperatorAction::Preview { input } if xml::preview(&self.xml) == Some(input) => {
+            OperatorAction::Preview { input } if self.document().preview() == Some(input) => {
                 self.apply(Action::Tally, EffectOrigin::Console, schedule);
                 return;
             }
-            OperatorAction::Cut { input } if xml::program(&self.xml) == Some(input) => return,
+            OperatorAction::Cut { input } if self.document().program() == Some(input) => return,
             // No capture shows a transition to the input on Program.
-            OperatorAction::Transition { input, .. } if xml::program(&self.xml) == Some(input) => {
+            OperatorAction::Transition { input, .. }
+                if self.document().program() == Some(input) =>
+            {
                 self.uncharacterised("an operator's transition of the input on Program");
                 return;
             }
@@ -269,10 +270,10 @@ impl State {
             OperatorAction::Volume { input, .. } => (Some(input), None, "volume change"),
             OperatorAction::Mute { input, .. } => (Some(input), None, "mute"),
         };
-        if channel.is_some_and(|channel| !xml::has_overlay(&self.xml, channel)) {
+        if channel.is_some_and(|channel| !self.document().has_overlay(channel)) {
             return Some("an overlay change that the document cannot record".to_owned());
         }
-        if input.is_some_and(|input| xml::input(&self.xml, input).is_none()) {
+        if input.is_some_and(|input| self.document().input(input).is_none()) {
             return Some(format!(
                 "an operator's {what} of an input the document does not list"
             ));

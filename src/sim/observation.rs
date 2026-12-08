@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use super::{records::Sequence, switcher::State};
+use super::{records::Sequence, switcher::State, xml::Served};
 
 /// When clients observe an applied effect: as it applies, a fixed time
 /// after it on the simulator's clock, or once a later FUNCTION is
@@ -68,7 +68,7 @@ enum Release {
 /// The switcher as clients observe it.
 pub(super) struct Snapshot {
     /// The state document.
-    xml: String,
+    document: Served,
     /// The tally digits.
     tally: String,
 }
@@ -88,7 +88,7 @@ impl State {
     pub(super) fn unobserved(&self) -> Option<Snapshot> {
         (self.observation_delay != ObservationDelay::Immediate && self.observed.is_none()).then(
             || Snapshot {
-                xml: self.xml.clone(),
+                document: self.document().clone(),
                 tally: self.tally(),
             },
         )
@@ -118,7 +118,7 @@ impl State {
             release,
             pushes,
             snapshot: Snapshot {
-                xml: self.xml.clone(),
+                document: self.document().clone(),
                 tally,
             },
         });
@@ -167,14 +167,16 @@ impl State {
     /// replaced document needs, since it is no effect to hold.
     pub(super) fn observe_current_document(&mut self) {
         let tally = self.tally();
-        let held = self
-            .held
-            .iter_mut()
-            .map(|observation| &mut observation.snapshot);
-        for snapshot in self.observed.iter_mut().chain(held) {
-            snapshot.xml.clone_from(&self.xml);
+        // Taken out while they change, so the document can be read.
+        let mut observed = self.observed.take();
+        let mut held = std::mem::take(&mut self.held);
+        let snapshots = held.iter_mut().map(|observation| &mut observation.snapshot);
+        for snapshot in observed.iter_mut().chain(snapshots) {
+            snapshot.document.clone_from(self.document());
             snapshot.tally.clone_from(&tally);
         }
+        self.observed = observed;
+        self.held = held;
     }
 
     /// The release time of the oldest held effect, when the clock releases
@@ -189,10 +191,10 @@ impl State {
     }
 
     /// The state document as clients observe it.
-    pub(super) fn observed_xml(&self) -> &str {
+    pub(super) fn observed_document(&self) -> &Served {
         self.observed
             .as_ref()
-            .map_or(&self.xml, |snapshot| &snapshot.xml)
+            .map_or(self.document(), |snapshot| &snapshot.document)
     }
 
     /// The tally digits as clients observe them.

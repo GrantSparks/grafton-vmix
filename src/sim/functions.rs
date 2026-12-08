@@ -24,7 +24,7 @@ use super::{
         UNCONFIGURED_STREAMING_DELAY, UNTIMED_TRANSITION_DURATION,
         UnconfiguredStreamingNotification,
     },
-    xml::{self, Bus, Named, OutputRow, Shown, attr},
+    xml::{self, Bus, Named, OutputRow, Served, Shown},
 };
 
 /// The reply to a FUNCTION vMix accepted. vMix gives it to functions it does
@@ -220,7 +220,7 @@ impl Outcome {
     }
 }
 
-/// How a request names an input: see [`xml::named`].
+/// How a request names an input: see [`Served::named`].
 enum InputParameter {
     /// It has no `Input` parameter.
     Missing,
@@ -239,12 +239,12 @@ enum InputParameter {
 }
 
 impl InputParameter {
-    /// The input `request` names in the document `xml`.
-    fn of(xml: &str, request: &Request<'_>) -> Self {
-        match request.get("Input").map(|value| xml::named(xml, value)) {
+    /// The input `request` names in `document`.
+    fn of(document: &Served, request: &Request<'_>) -> Self {
+        match request.get("Input").map(|value| document.named(value)) {
             None => Self::Missing,
-            Some(Some(Named::Preview)) => Self::Preview(xml::preview(xml)),
-            Some(Some(Named::Program)) => Self::Program(xml::program(xml)),
+            Some(Some(Named::Preview)) => Self::Preview(document.preview()),
+            Some(Some(Named::Program)) => Self::Program(document.program()),
             Some(Some(Named::Input(input))) => Self::Found(input),
             Some(None) => Self::Unknown,
         }
@@ -266,7 +266,7 @@ impl InputParameter {
         Err(Outcome::Uncharacterised(format!("{name} {gap}")))
     }
 
-    /// The input a `name` request acts on in the document `xml`, for the
+    /// The input a `name` request acts on in `document`, for the
     /// functions `bus-inputs-20261208` sent without `Input` and with one
     /// that names no input: `SetVolume`, `PreviewInput`, `CutDirect`,
     /// `ActiveInput`, `AudioOn` and `OverlayInput1In`. Without `Input` each
@@ -274,9 +274,9 @@ impl InputParameter {
     /// and with an empty `Input` or the number of no input each was
     /// acknowledged, changed nothing and pushed nothing (`…-input-empty`,
     /// `…-input-unlisted`): `None` here.
-    fn or_preview(self, xml: &str, name: &str) -> Result<Option<u32>, Outcome> {
+    fn or_preview(self, document: &Served, name: &str) -> Result<Option<u32>, Outcome> {
         match self {
-            Self::Missing => xml::preview(xml).map(Some).ok_or_else(|| {
+            Self::Missing => document.preview().map(Some).ok_or_else(|| {
                 Outcome::Uncharacterised(format!("{name} without Input or Preview"))
             }),
             Self::Unknown => Ok(None),
@@ -386,32 +386,32 @@ fn plan(state: &mut State, function: Function<'_>) -> Outcome {
         return overlay(state, request, suffix);
     }
     if let Some((kind, number)) = output_function(name) {
-        return output(&state.xml, request, kind, number);
+        return output(state.document(), request, kind, number);
     }
-    let input = InputParameter::of(&state.xml, request);
+    let input = InputParameter::of(state.document(), request);
     let value = request.get("Value");
     let result = match name {
         "PreviewInput" => take(state, request, input, Bus::Preview),
         "ActiveInput" => take(state, request, input, Bus::Program),
-        "CutDirect" => input.or_preview(&state.xml, name).and_then(|input| {
+        "CutDirect" => input.or_preview(state.document(), name).and_then(|input| {
             // `cut-direct-input-empty` and `cut-direct-input-unlisted` in
             // `bus-inputs-20261208`.
             let Some(input) = input else {
                 return Ok(Outcome::Ignore);
             };
-            if Some(input) == xml::program(&state.xml) {
+            if Some(input) == state.document().program() {
                 // The second command of `pipeline-current-drop` in
                 // `events-20261123` names the input still on Program, and so
                 // does `cut-direct-input-minus-one` in `bus-inputs-20261208`.
                 return Ok(Outcome::Ignore);
             }
-            if !xml::has_element(&state.xml, "active") {
+            if !state.document().has_element("active") {
                 return Err(Outcome::Uncharacterised(format!(
                     "{name} without an active element"
                 )));
             }
             // Every captured document has an input on Program.
-            if xml::program(&state.xml).is_none() {
+            if state.document().program().is_none() {
                 return Err(Outcome::Uncharacterised(format!("{name} without Program")));
             }
             let generation = state.next_cut_generation();
@@ -439,7 +439,7 @@ fn plan(state: &mut State, function: Function<'_>) -> Outcome {
         // with no XML change or pushes. The latter independently confirms
         // camera movement and return. This simulator models the TCP side.
         "PTZMoveToVirtualInputPosition" => input.required(name).and_then(|input| {
-            if is_virtual(&state.xml, input) {
+            if is_virtual(state.document(), input) {
                 Ok(Outcome::Ignore)
             } else {
                 Err(Outcome::Uncharacterised(format!(
@@ -450,7 +450,7 @@ fn plan(state: &mut State, function: Function<'_>) -> Outcome {
         // `catalog-20261123`, `disposable-catalog-20261123`: both
         // projects listed inputs, as vMix always does.
         "AddInput" if value.is_some_and(|value| value.starts_with("Colour|")) => {
-            if xml::inputs(&state.xml).is_empty() {
+            if state.document().inputs().is_empty() {
                 Err(Outcome::Uncharacterised(
                     "AddInput to a document without inputs".to_owned(),
                 ))
@@ -492,7 +492,7 @@ fn plan(state: &mut State, function: Function<'_>) -> Outcome {
         "SetText" => input.required(name).and_then(|input| {
             let field = required(name, "SelectedName", request.get("SelectedName"))?;
             let value = required(name, "Value", value)?;
-            if !xml::has_text(&state.xml, input, field) {
+            if !state.document().has_text(input, field) {
                 return Err(Outcome::Uncharacterised(
                     "SetText of a field the input lacks".to_owned(),
                 ));
@@ -506,8 +506,10 @@ fn plan(state: &mut State, function: Function<'_>) -> Outcome {
         }),
         // The media captures configure the fixture's GT input.
         "SetStingerGTInput1" => input.required(name).and_then(|input| {
-            let is_gt = xml::input(&state.xml, input)
-                .is_some_and(|header| attr(&header, "type").as_deref() == Some("GT"));
+            let is_gt = state
+                .document()
+                .input(input)
+                .is_some_and(|row| row.kind.as_deref() == Some("GT"));
             if !is_gt {
                 return Err(Outcome::Uncharacterised(
                     "SetStingerGTInput1 with an input that is not GT".to_owned(),
@@ -527,7 +529,7 @@ fn plan(state: &mut State, function: Function<'_>) -> Outcome {
             };
             Outcome::after(Duration::ZERO, action)
         }),
-        "FadeToBlack" => match xml::flag(&state.xml, "fadeToBlack") {
+        "FadeToBlack" => match state.document().flag("fadeToBlack") {
             // `fade-black-off` in the output captures.
             Some(true) => Ok(Outcome::after(Duration::ZERO, Action::ToggleBlack)),
             // `fade-black-on` in the output captures.
@@ -541,7 +543,7 @@ fn plan(state: &mut State, function: Function<'_>) -> Outcome {
         },
         // `streaming-start-unconfigured` in the output captures, with no
         // streaming destination configured.
-        "StartStreaming" => match xml::flag(&state.xml, "streaming") {
+        "StartStreaming" => match state.document().flag("streaming") {
             Some(false) => Ok(match state.variants.unconfigured_streaming {
                 UnconfiguredStreamingNotification::StoppedAfterDelay => {
                     Outcome::after(UNCONFIGURED_STREAMING_DELAY, Action::StreamingStopped)
@@ -552,7 +554,7 @@ fn plan(state: &mut State, function: Function<'_>) -> Outcome {
                 "StartStreaming unless streaming is off".to_owned(),
             )),
         },
-        "StopStreaming" => match xml::flag(&state.xml, "streaming") {
+        "StopStreaming" => match state.document().flag("streaming") {
             // `streaming-stop-idle` in the output captures.
             Some(false) => Ok(Outcome::Ignore),
             _ => Err(Outcome::Uncharacterised(
@@ -687,7 +689,7 @@ fn set_input_name(state: &State, name: &str, input: u32, value: &str) -> Result<
         .map_err(|gap| Outcome::Uncharacterised(format!("{name} {gap}")))?;
     let titled = ["title", "shortTitle"]
         .iter()
-        .all(|key| xml::input_attr(&state.xml, input, key).is_some());
+        .all(|key| state.document().input_attr(input, key).is_some());
     if !titled {
         return Err(Outcome::Uncharacterised(format!(
             "{name} of an input without a title or short title"
@@ -708,9 +710,9 @@ fn set_input_name(state: &State, name: &str, input: u32, value: &str) -> Result<
     Ok(Outcome::after(Duration::ZERO, action))
 }
 
-/// Whether input `input` of the document `xml` is a Virtual input.
-fn is_virtual(xml: &str, input: u32) -> bool {
-    xml::input_attr(xml, input, "type").as_deref() == Some("Virtual")
+/// Whether input `input` of `document` is a Virtual input.
+fn is_virtual(document: &Served, input: u32) -> bool {
+    document.input_attr(input, "type").as_deref() == Some("Virtual")
 }
 
 /// Parameter `key` of a `name` request, or the outcome of a request
@@ -752,7 +754,7 @@ enum MixParameter {
 }
 
 impl MixParameter {
-    /// The mix `request` addresses in the document `xml`, whose `bus` it
+    /// The mix `request` addresses in `document`, whose `bus` it
     /// changes: the main mix without `Mix` or with `Mix=0` (`main-mix` in
     /// `edges-20261123`), and otherwise the mix the document numbers one
     /// more than `Mix`. In `bus-inputs-20261208`, whose only other mix is
@@ -762,7 +764,7 @@ impl MixParameter {
     /// without mixes (`missing-mix` in `edges-20261123`). Every captured
     /// `Mix` of these two functions is a [plain number](number), and every
     /// captured mix has both its buses.
-    fn of(xml: &str, request: &Request<'_>, bus: Bus) -> Result<Self, Outcome> {
+    fn of(document: &Served, request: &Request<'_>, bus: Bus) -> Result<Self, Outcome> {
         let name = request.name;
         let mix = match request.get("Mix").map(number::<u32>) {
             None | Some(Some(0)) => return Ok(Self::Main),
@@ -773,8 +775,8 @@ impl MixParameter {
                 )));
             }
         };
-        match mix.filter(|listed| xml::mixes(xml).contains(listed)) {
-            Some(listed) if xml::has_mix_bus(xml, listed, bus) => Ok(Self::Listed(listed)),
+        match mix.filter(|listed| document.mixes().contains(listed)) {
+            Some(listed) if document.has_mix_bus(listed, bus) => Ok(Self::Listed(listed)),
             Some(_) => Err(Outcome::Uncharacterised(format!(
                 "{name} for a mix without {}",
                 bus.an_element()
@@ -813,7 +815,7 @@ fn take(
     bus: Bus,
 ) -> Result<Outcome, Outcome> {
     let name = request.name;
-    let mix = match MixParameter::of(&state.xml, request, bus)? {
+    let mix = match MixParameter::of(state.document(), request, bus)? {
         // `missing-mix` and `preview-input-mix-number`, both `PreviewInput`.
         MixParameter::Unlisted if bus == Bus::Preview => return Ok(Outcome::Ignore),
         MixParameter::Unlisted => {
@@ -843,7 +845,7 @@ fn take(
         // `missing-preview-input` in `drive-20261123-corrected`, `Input=99`;
         // `preview-input-empty`, `active-input-empty` and
         // `active-input-unlisted` in `bus-inputs-20261208`.
-        (_, input) => match input.or_preview(&state.xml, name)? {
+        (_, input) => match input.or_preview(state.document(), name)? {
             Some(input) => input,
             None => return Ok(Outcome::Ignore),
         },
@@ -851,17 +853,17 @@ fn take(
     let (element, held, without) = match (mix, bus) {
         (Some(mix), _) => (
             true,
-            xml::mix_input(&state.xml, mix, bus),
+            state.document().mix_input(mix, bus),
             "an input on that bus of the mix",
         ),
         (None, Bus::Preview) => (
-            xml::has_element(&state.xml, "preview"),
-            xml::preview(&state.xml),
+            state.document().has_element("preview"),
+            state.document().preview(),
             "Preview",
         ),
         (None, Bus::Program) => (
-            xml::has_element(&state.xml, "active"),
-            xml::program(&state.xml),
+            state.document().has_element("active"),
+            state.document().program(),
             "Program",
         ),
     };
@@ -906,7 +908,7 @@ fn on_program(name: &str) -> Outcome {
 /// `<active>` or `<preview>`, in one whose Program or Preview holds no
 /// input, or of the input on Program.
 fn transition_swap(state: &State, name: &str, input: u32) -> Result<Swap, Outcome> {
-    if !xml::has_buses(&state.xml) {
+    if !state.document().has_buses() {
         return Err(Outcome::Uncharacterised(format!(
             "{name} without a preview or active element"
         )));
@@ -983,7 +985,7 @@ fn audio(
             // decimal one: any other is as uncharacterised for no input as
             // for one.
             let level = Level::parse(value);
-            let Some(input) = input.or_preview(&state.xml, name)? else {
+            let Some(input) = input.or_preview(state.document(), name)? else {
                 return match level {
                     Level::Decimal => Ok(Outcome::Ignore),
                     level => level.required(name).map(|_| Outcome::Ignore),
@@ -1016,7 +1018,7 @@ fn audio(
             let which = MasterLevel::Headphones;
             // `headphones-volume` sent its event again after the reply,
             // before it answered the next command.
-            let later = if switcher::changes_master_level(&state.xml, which, level) {
+            let later = if switcher::changes_master_level(state.document(), which, level) {
                 let event = Action::Event(switcher::master_level_event(which, level));
                 vec![(Duration::ZERO, event)]
             } else {
@@ -1033,7 +1035,7 @@ fn audio(
             // project was muted (`audio-input-missing`, `audio-input-empty`,
             // `audio-input-unlisted`).
             let input = if name == "AudioOn" {
-                let Some(input) = input.or_preview(&state.xml, name)? else {
+                let Some(input) = input.or_preview(state.document(), name)? else {
                     return Ok(Outcome::Ignore);
                 };
                 input
@@ -1077,7 +1079,7 @@ fn audio(
                     master_attr(state, "muted", name)?;
                     name == "MasterAudioOff"
                 }
-                _ => !xml::master_flag(&state.xml, "muted").ok_or_else(|| {
+                _ => !state.document().master_flag("muted").ok_or_else(|| {
                     Outcome::Uncharacterised(format!("{name} without a master bus"))
                 })?,
             };
@@ -1101,7 +1103,7 @@ fn audio(
                         "{name} with a Value other than a bus letter from A to G"
                     ))
                 })?;
-            if xml::has_bus(&state.xml, letter) {
+            if state.document().has_bus(letter) {
                 return Err(Outcome::Uncharacterised(format!(
                     "{name} of a bus the document lists"
                 )));
@@ -1115,14 +1117,16 @@ fn audio(
 /// Boolean attribute `key` of `input`, or the outcome of a `name` request
 /// for an input without it, which no capture characterises.
 fn input_flag(state: &State, input: u32, key: &str, name: &str) -> Result<bool, Outcome> {
-    xml::input_flag(&state.xml, input, key)
+    state
+        .document()
+        .input_flag(input, key)
         .ok_or_else(|| Outcome::Uncharacterised(format!("{name} of an input without audio")))
 }
 
 /// Check that `input` has attribute `key`, which a `name` request sets: the
 /// outcome of the request otherwise, which no capture characterises.
 fn input_attr(state: &State, input: u32, key: &str, name: &str) -> Result<(), Outcome> {
-    match xml::input_attr(&state.xml, input, key) {
+    match state.document().input_attr(input, key) {
         Some(_) => Ok(()),
         None => Err(Outcome::Uncharacterised(format!(
             "{name} of an input without audio"
@@ -1134,7 +1138,7 @@ fn input_attr(state: &State, input: u32, key: &str, name: &str) -> Result<(), Ou
 /// sets: the outcome of the request otherwise, which no capture
 /// characterises.
 fn master_attr(state: &State, key: &str, name: &str) -> Result<(), Outcome> {
-    match xml::master_attr(&state.xml, key) {
+    match state.document().master_attr(key) {
         Some(_) => Ok(()),
         None => Err(Outcome::Uncharacterised(format!(
             "{name} without a master bus"
@@ -1147,11 +1151,7 @@ fn master_attr(state: &State, key: &str, name: &str) -> Result<(), Outcome> {
 /// vMix reports the input unsoloed, and its document follows
 /// [`SOLO_ALL_OFF_DELAY`] later.
 fn solo_all_off(state: &State) -> Result<Outcome, Outcome> {
-    let soloed: Vec<u32> = xml::inputs(&state.xml)
-        .iter()
-        .filter(|header| attr(header, "solo").as_deref() == Some("True"))
-        .filter_map(|header| attr(header, "number")?.parse().ok())
-        .collect();
+    let soloed = state.document().flagged_inputs("solo");
     let [input] = soloed[..] else {
         return Err(Outcome::Uncharacterised(
             "SoloAllOff unless exactly one input is soloed".to_owned(),
@@ -1176,8 +1176,10 @@ fn solo_all_off(state: &State) -> Result<Outcome, Outcome> {
 /// `gaps-20261206`).
 fn named_transition(state: &mut State, request: &Request<'_>) -> Outcome {
     let name = request.name;
-    let input = match InputParameter::of(&state.xml, request) {
-        InputParameter::Missing if name == "Fade" => xml::preview(&state.xml)
+    let input = match InputParameter::of(state.document(), request) {
+        InputParameter::Missing if name == "Fade" => state
+            .document()
+            .preview()
             .ok_or_else(|| Outcome::Uncharacterised(format!("{name} without Input or Preview"))),
         input => input.required(name),
     };
@@ -1209,14 +1211,14 @@ fn named_transition(state: &mut State, request: &Request<'_>) -> Outcome {
 /// (`slot-ignores-parameters` in `drive-20261123-corrected`, captured for
 /// button 2).
 fn transition_button(state: &mut State, slot: u32) -> Outcome {
-    let Some(input) = xml::preview(&state.xml) else {
+    let Some(input) = state.document().preview() else {
         return Outcome::Uncharacterised(format!("Transition{slot} without Preview"));
     };
     let swap = match transition_swap(state, &format!("Transition{slot}"), input) {
         Ok(swap) => swap,
         Err(outcome) => return outcome,
     };
-    match xml::transition_duration(&state.xml, &slot.to_string()) {
+    match state.document().transition_duration(&slot.to_string()) {
         Some(milliseconds) => {
             Outcome::later(state.transition(input, swap, Duration::from_millis(milliseconds)))
         }
@@ -1228,7 +1230,7 @@ fn transition_button(state: &mut State, slot: u32) -> Outcome {
 /// input over [`STINGER_DURATION`] (`stinger-unconfigured` in
 /// `drive-20261123-corrected`, captured for slot 1).
 fn stinger(state: &mut State, request: &Request<'_>, slot: u32) -> Outcome {
-    let input = match InputParameter::of(&state.xml, request).required(request.name) {
+    let input = match InputParameter::of(state.document(), request).required(request.name) {
         Ok(input) => input,
         Err(outcome) => return outcome,
     };
@@ -1275,7 +1277,7 @@ fn overlay(state: &mut State, request: &Request<'_>, suffix: &str) -> Outcome {
         return Outcome::after(Duration::ZERO, Action::ClearOverlays);
     }
     let Some((channel, operation)) =
-        overlay_function(suffix).filter(|(channel, _)| xml::has_overlay(&state.xml, *channel))
+        overlay_function(suffix).filter(|(channel, _)| state.document().has_overlay(*channel))
     else {
         return Outcome::Uncharacterised(format!("{name}, naming no overlay channel"));
     };
@@ -1292,7 +1294,7 @@ fn overlay(state: &mut State, request: &Request<'_>, suffix: &str) -> Outcome {
             } if queued == channel => Some(input),
             _ => None,
         })
-        .unwrap_or_else(|| xml::overlay(&state.xml, channel));
+        .unwrap_or_else(|| state.document().overlay(channel));
     let clear = |delay| {
         Outcome::after(
             delay,
@@ -1313,7 +1315,7 @@ fn overlay(state: &mut State, request: &Request<'_>, suffix: &str) -> Outcome {
             },
         )
     };
-    let input = InputParameter::of(&state.xml, request);
+    let input = InputParameter::of(state.document(), request);
     match (operation, current) {
         // `overlay-out` in `events-20261123`.
         ("Out", Some(_)) => clear(OVERLAY_OUT_DELAY),
@@ -1324,7 +1326,7 @@ fn overlay(state: &mut State, request: &Request<'_>, suffix: &str) -> Outcome {
         }
         // `overlay-in` in `events-20261123`; `overlay-input-empty` and
         // `overlay-input-unlisted` in `bus-inputs-20261208`.
-        ("In", None) => match input.or_preview(&state.xml, name) {
+        ("In", None) => match input.or_preview(state.document(), name) {
             Ok(Some(input)) => show(input, OVERLAY_IN_TALLY_PUSHES),
             Ok(None) => Outcome::Ignore,
             Err(outcome) => outcome,
@@ -1366,7 +1368,7 @@ fn output_function(name: &str) -> Option<(&'static str, u32)> {
 
 /// `SetOutput2`, `SetOutput3`, `SetOutput4`, `SetOutputExternal2`,
 /// `SetOutputFullscreen` and `SetOutputFullscreen2`: output `number` of type
-/// `kind` shows the source `Value` names, in the document `xml`.
+/// `kind` shows the source `Value` names, in `document`.
 ///
 /// `output-sources-20261207` sent Preview and an input to each of the six
 /// and every other source to `SetOutput2`; the six behave alike here.
@@ -1385,7 +1387,7 @@ fn output_function(name: &str) -> Option<(&'static str, u32)> {
 /// each is answered as captured whatever the document lists for the output.
 /// Only a request that would change a row is held to the rows the sessions
 /// show changing.
-fn output(xml: &str, request: &Request<'_>, kind: &'static str, number: u32) -> Outcome {
+fn output(document: &Served, request: &Request<'_>, kind: &'static str, number: u32) -> Outcome {
     let name = request.name;
     // No capture shows whether vMix reads a `Mix` that overflows before it
     // misses the `Value`, or when the `Value` names another source.
@@ -1409,7 +1411,7 @@ fn output(xml: &str, request: &Request<'_>, kind: &'static str, number: u32) -> 
         // `output2-value-missing-with-mix`, `Mix=1` alone.
         None => return Outcome::Reject(OBJECT_REFERENCE),
     };
-    let shown = match output_source(xml, request, value) {
+    let shown = match output_source(document, request, value) {
         Ok(Some(shown)) => shown,
         // An `Input` that names no input leaves the output as it is:
         // `output2-input-unlisted`, `Input=23` of 22 inputs,
@@ -1419,7 +1421,7 @@ fn output(xml: &str, request: &Request<'_>, kind: &'static str, number: u32) -> 
         Ok(None) => return Outcome::Ignore,
         Err(outcome) => return outcome,
     };
-    match xml::output(xml, kind, number) {
+    match document.output(kind, number) {
         // Every captured document lists the six outputs.
         OutputRow::Missing => {
             Outcome::Uncharacterised(format!("{name} without its output element"))
@@ -1442,7 +1444,7 @@ fn output(xml: &str, request: &Request<'_>, kind: &'static str, number: u32) -> 
 }
 
 /// What `value`, the `Value` of a `SetOutput…` request, asks its output to
-/// show in the document `xml`: `None` when it names an input the document
+/// show in `document`: `None` when it names an input the document
 /// does not list, and the outcome of a request the sessions do not
 /// characterise.
 ///
@@ -1452,7 +1454,7 @@ fn output(xml: &str, request: &Request<'_>, kind: &'static str, number: u32) -> 
 /// `output2-value-unknown-after-multiview`, `output2-value-empty`).
 ///
 /// `Input` reads the `Input` parameter as every function does
-/// ([`xml::named`]). One that is Preview, and none at all, show Preview, and
+/// ([`Served::named`]). One that is Preview, and none at all, show Preview, and
 /// one that is Program shows Output: `output2-input-zero`,
 /// `output2-input-missing` and `output2-input-minus-one` in
 /// `output-parameters-20261208` each left that source in the row, and no
@@ -1483,11 +1485,15 @@ fn output(xml: &str, request: &Request<'_>, kind: &'static str, number: u32) -> 
 /// An `Input` or a `Mix` that the `Value` does not read changes nothing
 /// about what it shows (`output2-preview-with-input`,
 /// `output2-input-with-mix`, `output2-mix-with-input`).
-fn output_source(xml: &str, request: &Request<'_>, value: &str) -> Result<Option<Shown>, Outcome> {
+fn output_source(
+    document: &Served,
+    request: &Request<'_>,
+    value: &str,
+) -> Result<Option<Shown>, Outcome> {
     let name = request.name;
     let names = |source: &str| value.eq_ignore_ascii_case(source);
     if names("Input") {
-        return Ok(match InputParameter::of(xml, request) {
+        return Ok(match InputParameter::of(document, request) {
             InputParameter::Missing | InputParameter::Preview(_) => Some(Shown::Preview),
             InputParameter::Program(_) => Some(Shown::Output),
             InputParameter::Found(input) => Some(Shown::Input(input)),
@@ -1554,8 +1560,9 @@ fn volume_fade(
             "{name} of an input during a SetVolumeFade"
         )));
     }
-    let Some(start) = xml::input(&state.xml, input)
-        .and_then(|header| attr(&header, "volume"))
+    let Some(start) = state
+        .document()
+        .input_attr(input, "volume")
         .and_then(|gain| gain.parse::<f64>().ok())
         .map(switcher::level)
     else {
@@ -1579,9 +1586,8 @@ fn volume_fade(
 /// stop. Only the synthetic title fixture is characterised, one stinger at
 /// a time.
 fn gt_stinger(state: &mut State, source: u32, input: u32, swap: Swap) -> Outcome {
-    let captured = xml::input(&state.xml, source).is_some_and(|header| {
-        attr(&header, "type").as_deref() == Some("GT")
-            && attr(&header, "title").as_deref() == Some(GT_FIXTURE_TITLE)
+    let captured = state.document().input(source).is_some_and(|row| {
+        row.kind.as_deref() == Some("GT") && row.title.as_deref() == Some(GT_FIXTURE_TITLE)
     });
     if !captured {
         return Outcome::Uncharacterised("Stinger1 of an uncaptured GT animation".to_owned());
@@ -1639,6 +1645,7 @@ mod tests {
         command::Command,
         observation::Push,
         timing::{REMOVE_INPUT_DELAY, REMOVE_INPUT_SPACING, REMOVE_INPUT_TALLY_DELAY},
+        xml::served,
     };
 
     /// Two NDI inputs with audio: Program 1, Preview 2.
@@ -1749,14 +1756,14 @@ mod tests {
             .input("Colour", "-1")
             .input("Colour", "2147483648")
             .to_xml();
-        let mut state = State::new(xml.clone());
+        let mut state = State::new(served(&xml));
         // `title-unlisted-number`: a value that reads as a number names the
         // input with that number, and none when no input has it, whatever
         // input it is the title of. `007` reads as 7.
         for input in ["007", "7", "9"] {
             let command = format!("FUNCTION PreviewInput Input={input}");
             assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
-            assert_eq!(state.xml, xml, "{command}");
+            assert_eq!(state.document().text(), xml, "{command}");
         }
         // `title-later-number-behind-zero`: `03` reads as 3, the number of
         // the input titled `007`. `title-past-largest-number`: one more than
@@ -1765,17 +1772,17 @@ mod tests {
         for (input, named) in [("03", 3), ("4", 4), ("2147483648", 6)] {
             let command = format!("FUNCTION PreviewInput Input={input}");
             assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
-            assert_eq!(xml::preview(&state.xml), Some(named), "{command}");
+            assert_eq!(state.document().preview(), Some(named), "{command}");
         }
         // `title-zero` and `title-minus-one`: 0 is Preview, which holds the
         // sixth input, and -1 Program, which holds the first: not the fourth
         // and the fifth inputs, whose titles they are.
         let command = "FUNCTION PreviewInput Input=0";
         assert_eq!(acknowledged(&mut state, command), COMPLETED);
-        assert_eq!(xml::preview(&state.xml), Some(6));
+        assert_eq!(state.document().preview(), Some(6));
         let command = "FUNCTION PreviewInput Input=%2D1";
         assert_eq!(acknowledged(&mut state, command), COMPLETED);
-        assert_eq!(xml::preview(&state.xml), Some(1));
+        assert_eq!(state.document().preview(), Some(1));
         for (query, source) in [
             ("Value=Input&Input=0", "source=\"Preview\""),
             ("Value=Input&Input=%2D1", "source=\"Output\""),
@@ -1793,18 +1800,18 @@ mod tests {
             let command = format!("FUNCTION SetOutput2 {query}");
             assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{query}");
             let row = output_row("output", 2, source);
-            assert!(state.xml.contains(&row), "{query}");
+            assert!(state.document().text().contains(&row), "{query}");
         }
         assert!(state.uncharacterised_requests.is_empty());
     }
 
     #[test]
     fn an_input_reads_as_a_number_a_bus_or_nothing_in_a_function_that_acts_on_one() {
-        let volume = |state: &State, input| xml::input_attr(&state.xml, input, "volume");
+        let volume = |state: &State, input| state.document().input_attr(input, "volume");
         // `volume-input-zero` and `volume-input-minus-one` in
         // `bus-inputs-20261208`: 0 is the input on Preview, input 2 here,
         // and -1 the input on Program, input 1.
-        let mut state = State::new(XML.to_owned());
+        let mut state = State::new(served(XML));
         let command = "FUNCTION SetVolume Input=0&Value=50";
         assert_eq!(acknowledged(&mut state, command), COMPLETED);
         assert_eq!(volume(&state, 2).as_deref(), Some("6.25"));
@@ -1820,7 +1827,7 @@ mod tests {
         // names no input sets none. `volume-input-unlisted-fraction`: nor
         // does vMix then reject a decimal level, as it does for an input it
         // finds.
-        let before = state.xml.clone();
+        let before = state.document().text().to_owned();
         for query in [
             "Input=&Value=75",
             "Input=%20&Value=75",
@@ -1831,7 +1838,7 @@ mod tests {
         ] {
             let command = format!("FUNCTION SetVolume {query}");
             assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{query}");
-            assert_eq!(state.xml, before, "{query}");
+            assert_eq!(state.document().text(), before, "{query}");
         }
         assert!(state.pending.is_empty());
         assert!(state.uncharacterised_requests.is_empty());
@@ -1846,9 +1853,9 @@ mod tests {
             "Input=9&Value=.5",
         ] {
             let command = format!("FUNCTION SetVolume {query}");
-            let mut state = State::new(before.clone());
+            let mut state = State::new(served(&before));
             assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{query}");
-            assert_eq!(state.xml, before, "{query}");
+            assert_eq!(state.document().text(), before, "{query}");
             assert_eq!(
                 recorded(&state),
                 ["SetVolume with a Value other than a plain number from 0 to 100"],
@@ -1864,7 +1871,7 @@ mod tests {
                 INVALID_PARAMETERS,
                 "{query}"
             );
-            assert_eq!(state.xml, before, "{query}");
+            assert_eq!(state.document().text(), before, "{query}");
         }
         assert!(state.uncharacterised_requests.is_empty());
 
@@ -1879,10 +1886,10 @@ mod tests {
         for input in [
             "%2B1", "01", "%201", "1+", "%091", "1%09", "%0A1", "%0B1", "%0C1", "%0D1",
         ] {
-            let mut state = State::new(XML.to_owned());
+            let mut state = State::new(served(XML));
             let command = format!("FUNCTION PreviewInput Input={input}");
             assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{input}");
-            assert_eq!(xml::preview(&state.xml), Some(1), "{input}");
+            assert_eq!(state.document().preview(), Some(1), "{input}");
             assert!(state.uncharacterised_requests.is_empty(), "{input}");
             let command = format!("FUNCTION SetVolume Input={input}&Value=50");
             assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{input}");
@@ -1890,13 +1897,13 @@ mod tests {
         }
         // Preview of the input on Preview moves nothing, and Preview of the
         // input on Program puts it there.
-        let mut state = State::new(XML.to_owned());
+        let mut state = State::new(served(XML));
         let command = "FUNCTION PreviewInput Input=0";
         assert_eq!(acknowledged(&mut state, command), COMPLETED);
-        assert_eq!(state.xml, XML);
+        assert_eq!(state.document().text(), XML);
         let command = "FUNCTION PreviewInput Input=%2D1";
         assert_eq!(acknowledged(&mut state, command), COMPLETED);
-        assert_eq!(xml::preview(&state.xml), Some(1));
+        assert_eq!(state.document().preview(), Some(1));
         // An `Input` that names no input: `PreviewInput` ignores it, as it
         // does `Input=99` in `missing-preview-input` and the empty one of
         // `preview-input-empty`. A number behind a no-break space is none
@@ -1904,7 +1911,7 @@ mod tests {
         // notation (`output2-input-fraction`, `output2-input-exponent`,
         // `output2-input-hexadecimal`, `output2-input-parenthesised`,
         // `output2-input-full-width`, `output2-input-trailing-letter`).
-        let mut state = State::new(XML.to_owned());
+        let mut state = State::new(served(XML));
         for input in [
             "",
             "%20",
@@ -1920,7 +1927,7 @@ mod tests {
         ] {
             let command = format!("FUNCTION PreviewInput Input={input}");
             assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{input:?}");
-            assert_eq!(state.xml, XML, "{input:?}");
+            assert_eq!(state.document().text(), XML, "{input:?}");
         }
         assert!(state.applied.is_empty());
         assert!(state.uncharacterised_requests.is_empty());
@@ -1928,7 +1935,7 @@ mod tests {
 
     #[test]
     fn a_function_line_without_a_name_after_a_single_space_changes_nothing() {
-        let mut state = State::new(XML.to_owned());
+        let mut state = State::new(served(XML));
         for command in [
             "FUNCTION",
             "FUNCTION ",
@@ -1939,7 +1946,7 @@ mod tests {
         }
         assert!(state.pending.is_empty(), "nothing queued");
         state.step_to(Duration::from_secs(10));
-        assert_eq!(state.xml, XML);
+        assert_eq!(state.document().text(), XML);
         assert!(state.applied.is_empty());
         let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
         assert_eq!(recorded, ["FUNCTION without a name after a single space"]);
@@ -1977,7 +1984,7 @@ mod tests {
 
     #[test]
     fn a_manual_preview_applies_at_its_own_instant() {
-        let mut state = State::new(XML.to_owned());
+        let mut state = State::new(served(XML));
         assert_eq!(
             prepared(&mut state, "FUNCTION PreviewInput Input=1"),
             COMPLETED
@@ -1996,19 +2003,24 @@ mod tests {
 
     #[test]
     fn a_fade_keeps_program_until_its_duration() {
-        let mut state = State::new(XML.to_owned());
+        let mut state = State::new(served(XML));
         let fade = "FUNCTION Fade Input=2&Duration=2000";
         assert_eq!(prepared(&mut state, fade), COMPLETED);
         state.step_to(Duration::from_millis(1999));
-        assert_eq!(xml::program(&state.xml), Some(1));
+        assert_eq!(state.document().program(), Some(1));
         state.step_to(Duration::from_millis(2000));
-        assert_eq!(xml::program(&state.xml), Some(2));
-        assert!(state.xml.contains("<unknown preserved=\"yes\" />"));
+        assert_eq!(state.document().program(), Some(2));
+        assert!(
+            state
+                .document()
+                .text()
+                .contains("<unknown preserved=\"yes\" />")
+        );
     }
 
     #[test]
     fn rejections_and_uncharacterised_requests_change_nothing() {
-        let mut state = State::new(XML.to_owned());
+        let mut state = State::new(served(XML));
         for (command, reply) in [
             ("FUNCTION NotReal Input=2", COMPLETED),
             (
@@ -2084,7 +2096,7 @@ mod tests {
         }
         assert!(state.pending.is_empty(), "nothing queued");
         state.step_to(Duration::from_secs(10));
-        assert_eq!(state.xml, XML);
+        assert_eq!(state.document().text(), XML);
         assert!(state.applied.is_empty());
         let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
         assert_eq!(
@@ -2311,11 +2323,11 @@ mod tests {
             ("FUNCTION OverlayInput9In Input=5&Mix=1", "OverlayInput9In"),
         ];
         for (command, record) in UNCAPTURED_SHAPES.into_iter().chain(further) {
-            let mut state = State::new(BASELINE_XML.to_owned());
+            let mut state = State::new(served(BASELINE_XML));
             let mut receiver = state.signals.pushes.subscribe();
             assert_eq!(prepared(&mut state, command), COMPLETED, "{command}");
             state.step_to(Duration::from_secs(10));
-            assert_eq!(state.xml, BASELINE_XML, "{command}");
+            assert_eq!(state.document().text(), BASELINE_XML, "{command}");
             assert!(state.applied.is_empty(), "{command}");
             assert!(sent(&mut receiver).is_empty(), "{command}");
             let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
@@ -2335,12 +2347,14 @@ mod tests {
                 "<audio><master volume=\"100\" muted=\"False\" headphonesVolume=\"100\" />\
                  </audio><streaming>",
             );
-        let inputs = audio
+        // A document without inputs names none on a bus or an overlay, so
+        // the cases that drop the inputs drop those elements too.
+        let listing = audio
             .find("<inputs>")
-            .zip(audio.find("</inputs>"))
-            .map(|(start, end)| audio[start..end + "</inputs>".len()].to_owned())
-            .expect("the inputs element");
-        let preset_and_inputs = format!("<preset>test</preset>{inputs}");
+            .zip(audio.find("<fadeToBlack>"))
+            .map(|(start, end)| audio[start..end].to_owned())
+            .expect("the inputs, the overlays and the buses");
+        let preset_and_listing = format!("<preset>test</preset>{listing}");
         // Each modelled function that edits an element or attribute, with
         // what the document lacks: a text it no longer holds and what
         // replaces that text, then the command and what is recorded.
@@ -2569,7 +2583,7 @@ mod tests {
                 "StartStreaming unless streaming is off".to_owned(),
             ),
             (
-                inputs.as_str(),
+                listing.as_str(),
                 "<inputs />",
                 "AddInput Value=Colour|Red",
                 "AddInput to a document without inputs".to_owned(),
@@ -2587,14 +2601,17 @@ mod tests {
                 "SetText of a field the input lacks".to_owned(),
             ),
             // Found missing only when the effect applies.
+            // An input after the one removed has no number. No bus can
+            // name it, so it is a third input beside one on no bus.
             (
-                " number=\"2\"",
-                "",
-                "RemoveInput Input=1",
+                "</inputs>",
+                "<input key=\"c\" number=\"3\" type=\"Colour\" title=\"C\" />\
+                 <input key=\"d\" type=\"Colour\" title=\"D\" /></inputs>",
+                "RemoveInput Input=3",
                 unrecorded("an input removal"),
             ),
             (
-                preset_and_inputs.as_str(),
+                preset_and_listing.as_str(),
                 "",
                 "SavePreset Value=saved",
                 unrecorded("a saved preset"),
@@ -2603,11 +2620,11 @@ mod tests {
         for (missing, replacement, command, record) in cases {
             let xml = audio.replacen(missing, replacement, 1);
             assert!(missing.is_empty() || xml != audio, "{command}");
-            let mut state = State::new(xml.clone());
+            let mut state = State::new(served(&xml));
             let command = format!("FUNCTION {command}");
             assert_eq!(prepared(&mut state, &command), COMPLETED, "{command}");
             state.step_to(Duration::from_secs(10));
-            assert_eq!(state.xml, xml, "{command}");
+            assert_eq!(state.document().text(), xml, "{command}");
             assert!(state.applied.is_empty(), "{command}");
             let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
             assert_eq!(recorded, [record], "{command}");
@@ -2625,37 +2642,37 @@ mod tests {
             // `stinger-unconfigured` in `drive-20261123-corrected`.
             ("FUNCTION Stinger1 Input=3", 3, 500),
         ] {
-            let mut state = State::new(BASELINE_XML.to_owned());
+            let mut state = State::new(served(BASELINE_XML));
             assert_eq!(prepared(&mut state, command), COMPLETED, "{command}");
             state.step_to(Duration::from_millis(duration - 1));
-            assert_eq!(xml::program(&state.xml), Some(1), "{command}");
+            assert_eq!(state.document().program(), Some(1), "{command}");
             state.step_to(Duration::from_millis(duration));
-            assert_eq!(xml::program(&state.xml), Some(input), "{command}");
+            assert_eq!(state.document().program(), Some(input), "{command}");
             assert!(state.uncharacterised_requests.is_empty(), "{command}");
         }
 
         // `main-mix` in `edges-20261123`.
-        let mut state = State::new(BASELINE_XML.to_owned());
+        let mut state = State::new(served(BASELINE_XML));
         let command = "FUNCTION PreviewInput Input=3&Mix=0";
         assert_eq!(prepared(&mut state, command), COMPLETED);
         state.step_to(Duration::from_secs(1));
-        assert_eq!(xml::preview(&state.xml), Some(3));
+        assert_eq!(state.document().preview(), Some(3));
         // `overlay-in` in `events-20261123`, and the last channel the
         // `OverlayInput` functions name.
         for (channel, at) in [(1, 2), (8, 3)] {
             let command = format!("FUNCTION OverlayInput{channel}In Input=5");
             assert_eq!(prepared(&mut state, &command), COMPLETED);
             state.step_to(Duration::from_secs(at));
-            assert_eq!(xml::overlay(&state.xml, channel), Some(5), "{command}");
+            assert_eq!(state.document().overlay(channel), Some(5), "{command}");
         }
         assert!(state.uncharacterised_requests.is_empty());
 
         // `output2-input-leading-tab` in `output-parameters-20261208`: a
         // number behind a tab names its input.
-        let mut state = State::new(BASELINE_XML.to_owned());
+        let mut state = State::new(served(BASELINE_XML));
         let command = "FUNCTION PreviewInput Input=%091";
         assert_eq!(acknowledged(&mut state, command), COMPLETED);
-        assert_eq!(xml::preview(&state.xml), Some(1));
+        assert_eq!(state.document().preview(), Some(1));
         let command = "FUNCTION SetVolume Input=%092&Value=50";
         assert_eq!(acknowledged(&mut state, command), COMPLETED);
         assert_eq!(volume(&state, 2).as_deref(), Some("6.25"));
@@ -2664,7 +2681,7 @@ mod tests {
         // document does not list (`missing-mix` in `edges-20261123`), and an
         // `Input` that names no input in `OverlayInput1In`
         // (`overlay-input-unlisted` in `bus-inputs-20261208`).
-        let before = state.xml.clone();
+        let before = state.document().text().to_owned();
         let effects = state.applied.len();
         for command in [
             "FUNCTION PreviewInput Input=%20NDI%20Camera3%20%28Chan%201%29",
@@ -2675,7 +2692,7 @@ mod tests {
             assert_eq!(acknowledged(&mut state, command), COMPLETED, "{command}");
         }
         state.step_to(Duration::from_secs(10));
-        assert_eq!(state.xml, before);
+        assert_eq!(state.document().text(), before);
         assert_eq!(state.applied.len(), effects);
         assert!(state.uncharacterised_requests.is_empty());
     }
@@ -2719,7 +2736,7 @@ mod tests {
         // `output-sources-20261207`, and the `Value=Output` that restores
         // each.
         for (name, kind, number) in OUTPUT_FUNCTIONS {
-            let mut state = State::new(BASELINE_XML.to_owned());
+            let mut state = State::new(served(BASELINE_XML));
             let mut receiver = state.signals.pushes.subscribe();
             for (query, source) in [
                 ("Value=Preview", "source=\"Preview\""),
@@ -2731,12 +2748,12 @@ mod tests {
                 assert_eq!(state.pending.len(), 1, "{command}");
                 state.apply_due();
                 assert_eq!(
-                    state.xml,
+                    state.document().text(),
                     baseline_showing(kind, number, source),
                     "{command}"
                 );
             }
-            assert_eq!(state.xml, BASELINE_XML, "{name}");
+            assert_eq!(state.document().text(), BASELINE_XML, "{name}");
             let row = |source: &str, input| EffectKind::Output {
                 output_type: kind.to_owned(),
                 number,
@@ -2766,7 +2783,7 @@ mod tests {
 
     #[test]
     fn an_output_shows_the_source_its_value_names() {
-        let mut state = State::new(BASELINE_XML.to_owned());
+        let mut state = State::new(served(BASELINE_XML));
         let mut receiver = state.signals.pushes.subscribe();
         // The queries `output-sources-20261207` sent `SetOutput2`, each with
         // the row its `XML` samples show.
@@ -2828,13 +2845,13 @@ mod tests {
             let command = format!("FUNCTION SetOutput2 {query}");
             assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
             assert_eq!(
-                state.xml,
+                state.document().text(),
                 baseline_showing("output", 2, source),
                 "{command}"
             );
             assert_eq!(state.applied.len(), index + 1, "{command}");
         }
-        assert_eq!(state.xml, BASELINE_XML);
+        assert_eq!(state.document().text(), BASELINE_XML);
         assert!(sent(&mut receiver).is_empty());
         assert!(state.uncharacterised_requests.is_empty());
     }
@@ -2842,7 +2859,7 @@ mod tests {
     #[test]
     fn output_requests_that_change_nothing_as_captured_are_not_recorded() {
         for (name, _, _) in OUTPUT_FUNCTIONS {
-            let mut state = State::new(BASELINE_XML.to_owned());
+            let mut state = State::new(served(BASELINE_XML));
             let mut receiver = state.signals.pushes.subscribe();
             // `output2-value-missing`: the function without a query.
             let bare = format!("FUNCTION {name}");
@@ -2859,20 +2876,20 @@ mod tests {
                 assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
             }
             assert!(state.pending.is_empty(), "{name}");
-            assert_eq!(state.xml, BASELINE_XML, "{name}");
+            assert_eq!(state.document().text(), BASELINE_XML, "{name}");
             assert!(state.applied.is_empty(), "{name}");
             assert!(sent(&mut receiver).is_empty(), "{name}");
             assert!(state.uncharacterised_requests.is_empty(), "{name}");
         }
 
         // An output showing another source is asked for it again.
-        let mut state = State::new(BASELINE_XML.to_owned());
+        let mut state = State::new(served(BASELINE_XML));
         for query in ["Value=Mix&Mix=1", "Value=Mix&Mix=1", "Value=mix&Mix=1"] {
             let command = format!("FUNCTION SetOutput3 {query}");
             assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
         }
         assert_eq!(
-            state.xml,
+            state.document().text(),
             baseline_showing("output", 3, "source=\"Mix\" mix=\"1\"")
         );
         assert_eq!(state.applied.len(), 1);
@@ -2938,12 +2955,12 @@ mod tests {
         // reading would change the document.
         let showing = baseline_showing("output", 2, "source=\"Input\" inputNumber=\"1\"");
         for (command, record) in named.into_iter().chain(further) {
-            let mut state = State::new(showing.clone());
+            let mut state = State::new(served(&showing));
             let mut receiver = state.signals.pushes.subscribe();
             let command = format!("FUNCTION {command}");
             assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
             state.step_to(Duration::from_secs(10));
-            assert_eq!(state.xml, showing, "{command}");
+            assert_eq!(state.document().text(), showing, "{command}");
             assert!(state.applied.is_empty(), "{command}");
             assert!(sent(&mut receiver).is_empty(), "{command}");
             let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
@@ -3069,11 +3086,15 @@ mod tests {
         ];
         let multiview_shown = baseline_showing("output", 2, multiview);
         for (query, source) in cases {
-            let mut state = State::new(multiview_shown.clone());
+            let mut state = State::new(served(&multiview_shown));
             let mut receiver = state.signals.pushes.subscribe();
             let command = format!("FUNCTION SetOutput2 {query}");
             assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{query}");
-            assert_eq!(state.xml, baseline_showing("output", 2, source), "{query}");
+            assert_eq!(
+                state.document().text(),
+                baseline_showing("output", 2, source),
+                "{query}"
+            );
             assert!(sent(&mut receiver).is_empty(), "{query}");
             assert!(state.uncharacterised_requests.is_empty(), "{query}");
         }
@@ -3081,14 +3102,14 @@ mod tests {
         // `output2-value-missing-with-mix`: without `Value`, the reply to
         // the function without a query, and no change.
         for query in ["Input=1", "Mix=1", "Input=1&Mix=1"] {
-            let mut state = State::new(multiview_shown.clone());
+            let mut state = State::new(served(&multiview_shown));
             let command = format!("FUNCTION SetOutput2 {query}");
             assert_eq!(
                 acknowledged(&mut state, &command),
                 OBJECT_REFERENCE,
                 "{query}"
             );
-            assert_eq!(state.xml, multiview_shown, "{query}");
+            assert_eq!(state.document().text(), multiview_shown, "{query}");
             assert!(state.uncharacterised_requests.is_empty(), "{query}");
         }
     }
@@ -3128,12 +3149,12 @@ mod tests {
             (format!("%2D{below}"), source, row(&number, None, None))
         });
         for (mix, source, effect) in mixes.chain(inputs).chain(numbers) {
-            let mut state = State::new(multiview.clone());
+            let mut state = State::new(served(&multiview));
             let mut receiver = state.signals.pushes.subscribe();
             let command = format!("FUNCTION SetOutput2 Value=Mix&Mix={mix}");
             assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
             assert_eq!(
-                state.xml,
+                state.document().text(),
                 baseline_showing("output", 2, &source),
                 "{command}"
             );
@@ -3144,7 +3165,7 @@ mod tests {
         }
         // The ends of the sweep: mix 59 and input 1, input 941 and source
         // 32.
-        let mut state = State::new(multiview.clone());
+        let mut state = State::new(served(&multiview));
         for (mix, source) in [
             ("59", "source=\"Mix\" mix=\"59\""),
             ("60", "source=\"Input\" inputNumber=\"1\""),
@@ -3155,7 +3176,7 @@ mod tests {
             let command = format!("FUNCTION SetOutput2 Value=Mix&Mix={mix}");
             assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
             assert_eq!(
-                state.xml,
+                state.document().text(),
                 baseline_showing("output", 2, source),
                 "{command}"
             );
@@ -3164,12 +3185,12 @@ mod tests {
         // other row is, as the restore step of the sweep shows.
         let restore = "FUNCTION SetOutput2 Value=Output";
         assert_eq!(acknowledged(&mut state, restore), COMPLETED);
-        assert_eq!(state.xml, BASELINE_XML);
+        assert_eq!(state.document().text(), BASELINE_XML);
         assert!(state.uncharacterised_requests.is_empty());
 
         // `output2-mix-largest`: the largest number is refused, and the row
         // stays.
-        let mut state = State::new(multiview.clone());
+        let mut state = State::new(served(&multiview));
         let mut receiver = state.signals.pushes.subscribe();
         let command = "FUNCTION SetOutput2 Value=Mix&Mix=2147483647";
         assert_eq!(acknowledged(&mut state, command), OVERFLOW);
@@ -3178,7 +3199,7 @@ mod tests {
             "FUNCTION ER Arithmetic operation resulted in an overflow.\r\n"
         );
         state.step_to(Duration::from_secs(10));
-        assert_eq!(state.xml, multiview);
+        assert_eq!(state.document().text(), multiview);
         assert!(state.applied.is_empty());
         assert!(sent(&mut receiver).is_empty());
         assert!(state.uncharacterised_requests.is_empty());
@@ -3204,13 +3225,13 @@ mod tests {
         ];
         for (name, kind, number) in OUTPUT_FUNCTIONS {
             for (input, shown) in named {
-                let mut state = State::new(BASELINE_XML.to_owned());
+                let mut state = State::new(served(BASELINE_XML));
                 let mut receiver = state.signals.pushes.subscribe();
                 let command = format!("FUNCTION {name} Value=Input&Input={input}");
                 assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
                 let source = format!("source=\"Input\" inputNumber=\"{shown}\"");
                 assert_eq!(
-                    state.xml,
+                    state.document().text(),
                     baseline_showing(kind, number, &source),
                     "{command}"
                 );
@@ -3229,11 +3250,11 @@ mod tests {
 
         // An output that shows a camera shows a view of it when asked.
         let showing = baseline_showing("output", 2, "source=\"Input\" inputNumber=\"1\"");
-        let mut state = State::new(showing);
+        let mut state = State::new(served(&showing));
         let command = "FUNCTION SetOutput2 Value=Input&Input=6";
         assert_eq!(acknowledged(&mut state, command), COMPLETED);
         assert_eq!(
-            state.xml,
+            state.document().text(),
             baseline_showing("output", 2, "source=\"Input\" inputNumber=\"6\"")
         );
         assert!(state.uncharacterised_requests.is_empty());
@@ -3245,29 +3266,32 @@ mod tests {
             .input("Colour", "B")
             .input("Colour", "Colour")
             .to_xml();
-        let mut state = State::new(xml);
+        let mut state = State::new(served(&xml));
         let create = "FUNCTION CreateVirtualInput Input=3";
         assert_eq!(acknowledged(&mut state, create), COMPLETED);
-        let key = xml::input_attr(&state.xml, 4, "key").expect("the Virtual input's key");
+        let key = state
+            .document()
+            .input_attr(4, "key")
+            .expect("the Virtual input's key");
         for input in [key.as_str(), "Virtual+-+Colour"] {
             let restore = "FUNCTION SetOutput2 Value=MultiView";
             assert_eq!(acknowledged(&mut state, restore), COMPLETED, "{input}");
             let command = format!("FUNCTION SetOutput2 Value=Input&Input={input}");
             assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{input}");
             let row = output_row("output", 2, "source=\"Input\" inputNumber=\"4\"");
-            assert!(state.xml.contains(&row), "{input}");
+            assert!(state.document().text().contains(&row), "{input}");
         }
         assert!(state.uncharacterised_requests.is_empty());
 
         // Each NDI camera is shown as `output-sources-20261207` shows the
         // first.
-        let mut state = State::new(BASELINE_XML.to_owned());
+        let mut state = State::new(served(BASELINE_XML));
         for input in 1..=5 {
             let command = format!("FUNCTION SetOutput2 Value=Input&Input={input}");
             assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
             let source = format!("source=\"Input\" inputNumber=\"{input}\"");
             assert_eq!(
-                state.xml,
+                state.document().text(),
                 baseline_showing("output", 2, &source),
                 "{command}"
             );
@@ -3281,17 +3305,17 @@ mod tests {
         // A built document: a Colour input and the Blank placeholder, which
         // a new Colour input replaces as input 2.
         let xml = Document::new().input("Colour", "A").to_xml();
-        let kind = |state: &State| xml::input_attr(&state.xml, 2, "type");
+        let kind = |state: &State| state.document().input_attr(2, "type");
         let gap = ["AddInput replacing a Blank input an output shows"];
-        let mut state = State::new(xml);
+        let mut state = State::new(served(&xml));
         let add = "FUNCTION AddInput Value=Colour|Red";
         let show = "FUNCTION SetOutput2 Value=Input&Input=2";
         assert_eq!(acknowledged(&mut state, show), COMPLETED);
-        let shown = state.xml.clone();
+        let shown = state.document().text().to_owned();
         assert_eq!(prepared(&mut state, add), COMPLETED);
         assert!(state.pending.is_empty(), "nothing queued");
         state.step_to(Duration::from_secs(1));
-        assert_eq!(state.xml, shown);
+        assert_eq!(state.document().text(), shown);
         let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
         assert_eq!(recorded, gap);
 
@@ -3309,10 +3333,10 @@ mod tests {
             shown: Shown::Input(2),
         };
         state.apply(shows_blank, EffectOrigin::Console, None);
-        let shown = state.xml.clone();
+        let shown = state.document().text().to_owned();
         state.apply_due();
         assert!(state.pending.is_empty());
-        assert_eq!(state.xml, shown);
+        assert_eq!(state.document().text(), shown);
         assert_eq!(kind(&state).as_deref(), Some("Blank"));
         let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
         assert_eq!(recorded, gap);
@@ -3334,7 +3358,7 @@ mod tests {
         assert!(sent(&mut receiver).is_empty());
         state.apply_due();
         assert_eq!(kind(&state).as_deref(), Some("Colour"));
-        assert_eq!(xml::inputs(&state.xml).len(), 2);
+        assert_eq!(state.document().inputs().len(), 2);
         let added = state.applied.last().expect("the addition");
         assert_eq!(
             (added.elapsed, &added.kind),
@@ -3347,7 +3371,7 @@ mod tests {
         // An output asked for input 2 from then on shows the Colour input.
         assert_eq!(acknowledged(&mut state, show), COMPLETED);
         let row = output_row("output", 2, "source=\"Input\" inputNumber=\"2\"");
-        assert!(state.xml.contains(&row));
+        assert!(state.document().text().contains(&row));
         assert_eq!(kind(&state).as_deref(), Some("Colour"));
     }
 
@@ -3385,38 +3409,39 @@ mod tests {
         for (xml, record) in cases {
             assert_ne!(xml, BASELINE_XML, "{record}");
             for query in ["Value=Preview", "Value=Input&Input=1", "Value=Output"] {
-                let mut state = State::new(xml.clone());
+                let mut state = State::new(served(&xml));
                 let command = format!("FUNCTION SetOutput2 {query}");
                 assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
                 state.step_to(Duration::from_secs(10));
-                assert_eq!(state.xml, xml, "{command}");
+                assert_eq!(state.document().text(), xml, "{command}");
                 assert!(state.applied.is_empty(), "{command}");
                 let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
                 assert_eq!(recorded, [record], "{command}");
             }
             // The requests that reach no output are answered as captured.
-            let mut state = State::new(xml.clone());
+            let mut state = State::new(served(&xml));
             assert_eq!(
                 acknowledged(&mut state, "FUNCTION SetOutput2"),
                 OBJECT_REFERENCE
             );
             let unlisted = "FUNCTION SetOutput2 Value=Input&Input=22";
             assert_eq!(acknowledged(&mut state, unlisted), COMPLETED);
-            assert_eq!(state.xml, xml);
+            assert_eq!(state.document().text(), xml);
             assert!(state.uncharacterised_requests.is_empty(), "{record}");
         }
 
         // The other outputs' rows are as captured, and change.
-        let mut state = State::new(baseline_showing(
+        let mut state = State::new(served(&baseline_showing(
             "output",
             2,
             "source=\"Output\" ndi=\"True\"",
-        ));
+        )));
         let command = "FUNCTION SetOutput3 Value=Preview";
         assert_eq!(acknowledged(&mut state, command), COMPLETED);
         assert!(
             state
-                .xml
+                .document()
+                .text()
                 .contains(&output_row("output", 3, "source=\"Preview\""))
         );
         assert!(state.uncharacterised_requests.is_empty());
@@ -3431,12 +3456,12 @@ mod tests {
 
     /// The `volume` of input `number`.
     fn volume(state: &State, number: u32) -> Option<String> {
-        xml::input(&state.xml, number).and_then(|header| attr(&header, "volume"))
+        state.document().input_attr(number, "volume")
     }
 
     #[test]
     fn a_volume_fade_publishes_its_level_on_its_own_timer() {
-        let mut state = State::new(XML.to_owned());
+        let mut state = State::new(served(XML));
         let mut receiver = state.signals.pushes.subscribe();
         let fade = "FUNCTION SetVolumeFade Input=1&Value=50%2C200";
         assert_eq!(prepared(&mut state, fade), COMPLETED);
@@ -3469,7 +3494,7 @@ mod tests {
 
     #[test]
     fn a_long_fade_publishes_until_it_lands_on_its_target() {
-        let mut state = State::new(XML.to_owned());
+        let mut state = State::new(served(XML));
         let mut receiver = state.signals.pushes.subscribe();
         let fade = "FUNCTION SetVolumeFade Input=1&Value=0%2C2000";
         assert_eq!(prepared(&mut state, fade), COMPLETED);
@@ -3491,7 +3516,7 @@ mod tests {
 
     #[test]
     fn volume_changes_during_a_fade_are_uncharacterised() {
-        let mut state = State::new(XML.to_owned());
+        let mut state = State::new(served(XML));
         let fade = "FUNCTION SetVolumeFade Input=1&Value=50%2C1000";
         assert_eq!(prepared(&mut state, fade), COMPLETED);
         for command in [
@@ -3536,7 +3561,7 @@ mod tests {
 
     #[test]
     fn a_publish_of_an_ended_fade_does_nothing() {
-        let mut state = State::new(XML.to_owned());
+        let mut state = State::new(served(XML));
         let fade = "FUNCTION SetVolumeFade Input=1&Value=50%2C1000";
         assert_eq!(prepared(&mut state, fade), COMPLETED);
         state.volume_fades.clear();
@@ -3552,15 +3577,15 @@ mod tests {
     fn named_transitions_without_duration_last_the_captured_time() {
         let xml = XML.replace("duration=\"500\"", "duration=\"1000\"");
         for effect in TRANSITION_EFFECTS {
-            let mut state = State::new(xml.clone());
+            let mut state = State::new(served(&xml));
             assert_eq!(
                 prepared(&mut state, &format!("FUNCTION {effect} Input=2")),
                 COMPLETED
             );
             state.step_to(UNTIMED_TRANSITION_DURATION - Duration::from_millis(1));
-            assert_eq!(xml::program(&state.xml), Some(1), "{effect}");
+            assert_eq!(state.document().program(), Some(1), "{effect}");
             state.step_to(UNTIMED_TRANSITION_DURATION);
-            assert_eq!(xml::program(&state.xml), Some(2), "{effect}");
+            assert_eq!(state.document().program(), Some(2), "{effect}");
             assert!(state.uncharacterised_requests.is_empty(), "{effect}");
         }
     }
@@ -3587,7 +3612,7 @@ mod tests {
             for effect in TRANSITION_EFFECTS {
                 for duration in ["", "&Duration=500"] {
                     let command = format!("FUNCTION {effect} Input=3{duration}");
-                    let mut state = State::new(three.clone());
+                    let mut state = State::new(served(&three));
                     state.variants.started_transition_tallies = profile;
                     let mut receiver = state.signals.pushes.subscribe();
                     assert_eq!(prepared(&mut state, &command), COMPLETED);
@@ -3608,7 +3633,7 @@ mod tests {
                         "{command} with {profile:?}"
                     );
                     assert_eq!(
-                        (xml::program(&state.xml), xml::preview(&state.xml)),
+                        (state.document().program(), state.document().preview()),
                         (Some(1), Some(3))
                     );
                     state.step_to(UNTIMED_TRANSITION_DURATION);
@@ -3633,7 +3658,7 @@ mod tests {
                         ]
                     );
                     assert_eq!(
-                        (xml::program(&state.xml), xml::preview(&state.xml)),
+                        (state.document().program(), state.document().preview()),
                         (Some(3), Some(1))
                     );
                     assert!(state.uncharacterised_requests.is_empty(), "{command}");
@@ -3645,17 +3670,17 @@ mod tests {
     #[test]
     fn a_fade_without_input_takes_the_input_on_preview() {
         for (command, duration) in [("FUNCTION Fade Duration=300", 300), ("FUNCTION Fade", 500)] {
-            let mut state = State::new(XML.to_owned());
+            let mut state = State::new(served(XML));
             state.variants.started_transition_tallies.fade = true;
             let mut receiver = state.signals.pushes.subscribe();
             assert_eq!(prepared(&mut state, command), COMPLETED);
             state.step_to(Duration::ZERO);
             assert_eq!(sent(&mut receiver), ["TALLY OK 11\r\n"], "{command}");
             state.step_to(Duration::from_millis(duration - 1));
-            assert_eq!(xml::program(&state.xml), Some(1), "{command}");
+            assert_eq!(state.document().program(), Some(1), "{command}");
             state.step_to(Duration::from_millis(duration));
             assert_eq!(
-                (xml::program(&state.xml), xml::preview(&state.xml)),
+                (state.document().program(), state.document().preview()),
                 (Some(2), Some(1)),
                 "{command}"
             );
@@ -3669,17 +3694,17 @@ mod tests {
             "</inputs>",
             "<input key=\"c\" number=\"3\" type=\"NDI\" title=\"C\" shortTitle=\"C\" muted=\"False\" volume=\"100\" /></inputs>",
         );
-        let mut state = State::new(three);
+        let mut state = State::new(served(&three));
         let mut receiver = state.signals.pushes.subscribe();
         assert_eq!(prepared(&mut state, "FUNCTION Cut Input=3"), COMPLETED);
         state.step_to(CUT_DELAY - Duration::from_millis(1));
         assert_eq!(
-            (xml::program(&state.xml), xml::preview(&state.xml)),
+            (state.document().program(), state.document().preview()),
             (Some(1), Some(3))
         );
         state.step_to(CUT_DELAY);
         assert_eq!(
-            (xml::program(&state.xml), xml::preview(&state.xml)),
+            (state.document().program(), state.document().preview()),
             (Some(3), Some(1))
         );
         assert_eq!(
@@ -3697,7 +3722,7 @@ mod tests {
         );
 
         // Naming the input on Preview is a bare cut.
-        let mut state = State::new(XML.to_owned());
+        let mut state = State::new(served(XML));
         assert_eq!(prepared(&mut state, "FUNCTION Cut Input=2"), COMPLETED);
         state.step_to(CUT_DELAY);
         let kinds: Vec<_> = state.applied.iter().map(|effect| &effect.kind).collect();
@@ -3708,7 +3733,7 @@ mod tests {
     fn audio_functions_apply_before_the_reply_and_send_their_events() {
         let audio = XML.replace("volume=\"100\" />", "volume=\"100\" solo=\"False\" soloPFL=\"False\" audiobusses=\"M\" />")
             .replace("<streaming>", "<audio><master volume=\"100\" muted=\"False\" headphonesVolume=\"100\" /></audio><streaming>");
-        let mut state = State::new(audio);
+        let mut state = State::new(served(&audio));
         let mut receiver = state.signals.pushes.subscribe();
         for (command, events) in [
             (
@@ -3743,7 +3768,6 @@ mod tests {
             let expected: Vec<_> = events.iter().map(|event| format!("{event}\r\n")).collect();
             assert_eq!(sent(&mut receiver), expected, "{command}");
         }
-        let first = xml::input(&state.xml, 1).expect("input 1");
         for (key, value) in [
             ("volume", "6.25"),
             ("muted", "False"),
@@ -3751,13 +3775,20 @@ mod tests {
             ("soloPFL", "True"),
             ("audiobusses", "M"),
         ] {
-            assert_eq!(attr(&first, key).as_deref(), Some(value), "{key}");
+            assert_eq!(
+                state.document().input_attr(1, key).as_deref(),
+                Some(value),
+                "{key}"
+            );
         }
-        let second = xml::input(&state.xml, 2).expect("input 2");
-        assert_eq!(attr(&second, "soloPFL").as_deref(), Some("False"));
+        assert_eq!(
+            state.document().input_attr(2, "soloPFL").as_deref(),
+            Some("False")
+        );
         assert!(
             state
-                .xml
+                .document()
+                .text()
                 .contains("<master volume=\"6.25\" muted=\"False\" headphonesVolume=\"6.25\" />")
         );
         // The headphones event comes again after the reply.
@@ -3782,14 +3813,14 @@ mod tests {
             "muted=\"False\" volume=\"100\" solo=\"True\" />",
         );
         let soloed = soloed.replacen("solo=\"True\"", "solo=\"False\"", 1);
-        let mut state = State::new(soloed);
+        let mut state = State::new(served(&soloed));
         let mut receiver = state.signals.pushes.subscribe();
         assert_eq!(prepared(&mut state, "FUNCTION SoloAllOff"), COMPLETED);
         state.step_to(Duration::ZERO);
         assert_eq!(sent(&mut receiver), ["ACTS OK InputSolo 2 0\r\n"]);
-        assert_eq!(xml::input_flag(&state.xml, 2, "solo"), Some(true));
+        assert_eq!(state.document().input_flag(2, "solo"), Some(true));
         state.step_to(SOLO_ALL_OFF_DELAY);
-        assert_eq!(xml::input_flag(&state.xml, 2, "solo"), Some(false));
+        assert_eq!(state.document().input_flag(2, "solo"), Some(false));
         assert!(sent(&mut receiver).is_empty());
         let kinds: Vec<_> = state.applied.iter().map(|effect| &effect.kind).collect();
         assert_eq!(
@@ -3807,12 +3838,12 @@ mod tests {
             "</inputs>",
             "<input key=\"v\" number=\"3\" type=\"Virtual\" title=\"PTZ - B\" shortTitle=\"B\" /></inputs>",
         );
-        let mut state = State::new(with_virtual.clone());
+        let mut state = State::new(served(&with_virtual));
         let mut receiver = state.signals.pushes.subscribe();
         let command = "FUNCTION PTZMoveToVirtualInputPosition Input=3";
         assert_eq!(prepared(&mut state, command), COMPLETED);
         assert!(state.pending.is_empty());
-        assert_eq!(state.xml, with_virtual);
+        assert_eq!(state.document().text(), with_virtual);
         assert!(sent(&mut receiver).is_empty());
         assert!(state.uncharacterised_requests.is_empty());
     }
@@ -3866,7 +3897,7 @@ mod tests {
 
     /// The inputs on Program and Preview of the main mix.
     fn buses(state: &State) -> (Option<u32>, Option<u32>) {
-        (xml::program(&state.xml), xml::preview(&state.xml))
+        (state.document().program(), state.document().preview())
     }
 
     /// The requests recorded as uncharacterised, in order.
@@ -3876,7 +3907,7 @@ mod tests {
 
     /// The title and the short title of input `number`.
     fn titles(state: &State, number: u32) -> (String, String) {
-        let attribute = |key| xml::input_attr(&state.xml, number, key).unwrap_or_default();
+        let attribute = |key| state.document().input_attr(number, key).unwrap_or_default();
         (attribute("title"), attribute("shortTitle"))
     }
 
@@ -3892,13 +3923,13 @@ mod tests {
     /// check that it was acknowledged, changed nothing, pushed nothing and
     /// recorded `records`.
     fn changes_nothing(xml: &str, request: &str, records: &[&str]) {
-        let mut state = State::new(xml.to_owned());
+        let mut state = State::new(served(xml));
         let mut receiver = state.signals.pushes.subscribe();
         let command = format!("FUNCTION {request}");
         assert_eq!(prepared(&mut state, &command), COMPLETED, "{request}");
         assert!(state.pending.is_empty(), "{request}");
         state.step_to(Duration::from_secs(10));
-        assert_eq!(state.xml, xml, "{request}");
+        assert_eq!(state.document().text(), xml, "{request}");
         assert!(state.applied.is_empty(), "{request}");
         assert!(sent(&mut receiver).is_empty(), "{request}");
         assert_eq!(recorded(&state), records, "{request}");
@@ -4069,7 +4100,7 @@ mod tests {
             ),
         ];
         for (request, before, delay, after, effects, on_buses) in cases {
-            let mut state = State::new(fixture.clone());
+            let mut state = State::new(served(&fixture));
             let mut receiver = state.signals.pushes.subscribe();
             let command = format!("FUNCTION {request}");
             assert_eq!(prepared(&mut state, &command), COMPLETED, "{request}");
@@ -4176,7 +4207,7 @@ mod tests {
         // input 3 and Preview on input 2, `ActiveInput Input=4` sent the
         // `Input` events and the TALLY push of a cut just after its reply,
         // and Preview stayed.
-        let mut state = State::new(with_a_second_mix());
+        let mut state = State::new(served(&with_a_second_mix()));
         let mut receiver = state.signals.pushes.subscribe();
         let command = "FUNCTION ActiveInput Input=4";
         assert_eq!(prepared(&mut state, command), COMPLETED);
@@ -4239,24 +4270,24 @@ mod tests {
             // Another `ActiveInput` whose cut has not applied yet.
             ("ActiveInput Input=4", 0, 0),
         ] {
-            let mut state = State::new(with_a_second_mix());
+            let mut state = State::new(served(&with_a_second_mix()));
             let command = format!("FUNCTION {take}");
             assert_eq!(prepared(&mut state, &command), COMPLETED, "{take}");
             if after > 0 {
                 state.step_to(Duration::from_millis(after));
             }
-            let before = state.xml.clone();
+            let before = state.document().text().to_owned();
             let applied = state.applied.len();
             assert_eq!(prepared(&mut state, request), COMPLETED, "{take}");
-            assert_eq!(state.xml, before, "{take}");
+            assert_eq!(state.document().text(), before, "{take}");
             assert_eq!(state.applied.len(), applied, "{take}");
             assert_eq!(recorded(&state), record, "{take} after {after} ms");
             // The take ends as if the request had not come, and the request
             // is then performed.
             state.step_to(Duration::from_millis(over));
-            assert_eq!(xml::program(&state.xml), Some(4), "{take}");
+            assert_eq!(state.document().program(), Some(4), "{take}");
             assert_eq!(acknowledged(&mut state, request), COMPLETED, "{take}");
-            assert_eq!(xml::program(&state.xml), Some(5), "{take}");
+            assert_eq!(state.document().program(), Some(5), "{take}");
             assert_eq!(state.uncharacterised_requests.len(), 1, "{take}");
         }
 
@@ -4274,16 +4305,16 @@ mod tests {
             " Input=4",
         ] {
             let request = format!("FUNCTION ActiveInput{input}");
-            let mut state = State::new(with_a_second_mix());
+            let mut state = State::new(served(&with_a_second_mix()));
             let mut receiver = state.signals.pushes.subscribe();
             let fade = "FUNCTION Fade Input=4&Duration=500";
             assert_eq!(prepared(&mut state, fade), COMPLETED);
             state.step_to(Duration::from_millis(100));
             sent(&mut receiver);
-            let before = state.xml.clone();
+            let before = state.document().text().to_owned();
             let applied = state.applied.len();
             assert_eq!(acknowledged(&mut state, &request), COMPLETED, "{request}");
-            assert_eq!(state.xml, before, "{request}");
+            assert_eq!(state.document().text(), before, "{request}");
             assert_eq!(state.applied.len(), applied, "{request}");
             assert!(sent(&mut receiver).is_empty(), "{request}");
             assert_eq!(recorded(&state), record, "{request}");
@@ -4293,7 +4324,7 @@ mod tests {
         // start until its source stops.
         let fixture =
             include_str!("../../tests/corpus/29.0.0.47/media-title-stinger-20261123/baseline.xml");
-        let mut state = State::new(fixture.to_owned());
+        let mut state = State::new(served(fixture));
         let configure = "FUNCTION SetStingerGTInput1 Input=3";
         assert_eq!(acknowledged(&mut state, configure), COMPLETED);
         assert_eq!(prepared(&mut state, "FUNCTION Stinger1 Input=2"), COMPLETED);
@@ -4306,9 +4337,9 @@ mod tests {
             assert_eq!(recorded(&state), record, "{at} ms");
         }
         state.step_to(GT_STINGER_STOP);
-        assert_eq!(xml::program(&state.xml), Some(2));
+        assert_eq!(state.document().program(), Some(2));
         assert_eq!(acknowledged(&mut state, request), COMPLETED);
-        assert_eq!(xml::program(&state.xml), Some(3));
+        assert_eq!(state.document().program(), Some(3));
         assert_eq!(state.uncharacterised_requests.len(), 1);
     }
 
@@ -4320,7 +4351,7 @@ mod tests {
         // the events of its bus under the mix's number, and a TALLY push of
         // the main mix's digits, unchanged.
         let fixture = with_a_second_mix();
-        let mut state = State::new(fixture.clone());
+        let mut state = State::new(served(&fixture));
         let mut receiver = state.signals.pushes.subscribe();
         let steps = [
             (
@@ -4363,7 +4394,7 @@ mod tests {
         // Nothing but the buses of the mix changed.
         let before = "<mix number=\"2\"><preview>1</preview><active>2</active></mix>";
         let after = "<mix number=\"2\"><preview>3</preview><active>4</active></mix>";
-        assert_eq!(state.xml, fixture.replace(before, after));
+        assert_eq!(state.document().text(), fixture.replace(before, after));
         let late = state
             .applied
             .iter()
@@ -4460,7 +4491,7 @@ mod tests {
             } else {
                 "PreviewInput"
             };
-            let mut state = State::new(lacking);
+            let mut state = State::new(served(&lacking));
             let request = format!("FUNCTION {other} Input=4&Mix=1");
             assert_eq!(acknowledged(&mut state, &request), COMPLETED, "{request}");
             assert_eq!(state.applied.len(), 1, "{request}");
@@ -4478,23 +4509,30 @@ mod tests {
             .input("Colour", "Colour")
             .input("Colour", "Capture Source")
             .to_xml();
-        let mut state = State::new(xml.clone());
+        let mut state = State::new(served(&xml));
         let mut receiver = state.signals.pushes.subscribe();
         let create = "FUNCTION CreateVirtualInput Input=2";
         assert_eq!(prepared(&mut state, create), COMPLETED);
-        assert_eq!(state.xml, xml, "not before the reply");
+        assert_eq!(state.document().text(), xml, "not before the reply");
         assert!(sent(&mut receiver).is_empty());
         state.apply_due();
         // The element as vMix writes it.
-        let key = xml::input_attr(&state.xml, 3, "key").expect("the new input's key");
+        let key = state
+            .document()
+            .input_attr(3, "key")
+            .expect("the new input's key");
         assert!(!xml.contains(&key), "a key of its own");
         let element = format!(
             "<input key=\"{key}\" number=\"3\" type=\"Virtual\" title=\"Virtual - Capture Source\" \
              shortTitle=\"Capture Source\" state=\"Paused\" position=\"0\" duration=\"0\" \
              loop=\"False\">Virtual - Capture Source</input></inputs>"
         );
-        assert!(state.xml.contains(&element), "{}", state.xml);
-        assert_eq!(xml::inputs(&state.xml).len(), 3);
+        assert!(
+            state.document().text().contains(&element),
+            "{}",
+            state.document().text()
+        );
+        assert_eq!(state.document().inputs().len(), 3);
         assert_eq!(sent(&mut receiver), ["TALLY OK 120\r\n"]);
         let [effect] = &state.applied[..] else {
             panic!("one effect");
@@ -4527,13 +4565,13 @@ mod tests {
             .input("Colour", "A")
             .input("Colour", "B")
             .to_xml();
-        let mut state = State::new(xml);
+        let mut state = State::new(served(&xml));
         let create = "FUNCTION CreateVirtualInput Input=2";
         assert_eq!(acknowledged(&mut state, create), COMPLETED);
         assert!(state.uncharacterised_requests.is_empty());
         let again = "FUNCTION CreateVirtualInput Input=3";
         assert_eq!(acknowledged(&mut state, again), COMPLETED);
-        assert_eq!(xml::inputs(&state.xml).len(), 3);
+        assert_eq!(state.document().inputs().len(), 3);
         assert_eq!(state.applied.len(), 1);
         assert_eq!(recorded(&state), not_colour);
     }
@@ -4546,7 +4584,7 @@ mod tests {
             .input("Colour", "Colour")
             .input("Colour", "Colour")
             .to_xml();
-        let mut state = State::new(xml);
+        let mut state = State::new(served(&xml));
         let mut receiver = state.signals.pushes.subscribe();
         // `title-shared` in `added-inputs-20261208`: the input has its name
         // at the reply, and two inputs may have one name.
@@ -4618,7 +4656,7 @@ mod tests {
             .input("NDI", "Wide")
             .input("Colour", "Colour")
             .to_xml();
-        let mut state = State::new(xml);
+        let mut state = State::new(served(&xml));
         let mut receiver = state.signals.pushes.subscribe();
         rename(&mut state, "3", "Capture+Source");
         let create = "FUNCTION CreateVirtualInput Input=3";
@@ -4670,13 +4708,13 @@ mod tests {
         assert_eq!(prepared(&mut state, remove), COMPLETED);
         state.step_to(state.time + REMOVE_INPUT_DELAY + REMOVE_INPUT_TALLY_DELAY);
         assert_eq!(titles(&state, 3), shared);
-        let before = state.xml.clone();
+        let before = state.document().text().to_owned();
         for value in ["Orphan", ""] {
             let command = format!("FUNCTION SetInputName Input=3&Value={value}");
             assert_eq!(prepared(&mut state, &command), COMPLETED, "{value:?}");
             assert!(state.pending.is_empty(), "{value:?}");
         }
-        assert_eq!(state.xml, before);
+        assert_eq!(state.document().text(), before);
         assert_eq!(
             recorded(&state),
             ["SetInputName of a Virtual input whose source is no longer listed"]
@@ -4720,7 +4758,7 @@ mod tests {
         }
         // Input 1 here is a camera that no Virtual input names: it takes a
         // name, and nothing is recorded.
-        let mut state = State::new(xml);
+        let mut state = State::new(served(&xml));
         rename(&mut state, "1", "Close");
         assert_eq!(titles(&state, 1), ("Close".to_owned(), "Close".to_owned()));
         assert!(state.uncharacterised_requests.is_empty());
@@ -4736,7 +4774,7 @@ mod tests {
             .input("NDI", "Wide")
             .input("Colour", "Colour")
             .to_xml();
-        let mut state = State::new(xml);
+        let mut state = State::new(served(&xml));
         let create = "FUNCTION CreateVirtualInput Input=3";
         assert_eq!(acknowledged(&mut state, create), COMPLETED);
         let mut receiver = state.signals.pushes.subscribe();
@@ -4775,18 +4813,18 @@ mod tests {
         // still list the input, the next ones do not, and the session
         // received `ACTS OK InputPlaying <n> 0` and, later, the TALLY push.
         let xml = with_inputs(&["C"]);
-        let mut state = State::new(xml.clone());
+        let mut state = State::new(served(&xml));
         let mut receiver = state.signals.pushes.subscribe();
         let moment = Duration::from_millis(1);
         assert_eq!(state.removal_delay(), REMOVE_INPUT_DELAY);
         let remove = "FUNCTION RemoveInput Input=3";
         assert_eq!(prepared(&mut state, remove), COMPLETED);
         state.step_to(REMOVE_INPUT_DELAY - moment);
-        assert_eq!(state.xml, xml, "still listed");
+        assert_eq!(state.document().text(), xml, "still listed");
         assert!(sent(&mut receiver).is_empty());
         state.step_to(REMOVE_INPUT_DELAY);
-        assert_eq!(xml::inputs(&state.xml).len(), 2);
-        assert!(xml::input(&state.xml, 3).is_none());
+        assert_eq!(state.document().inputs().len(), 2);
+        assert!(state.document().input(3).is_none());
         assert_eq!(sent(&mut receiver), ["ACTS OK InputPlaying 3 0\r\n"]);
         let tally_at = REMOVE_INPUT_DELAY + REMOVE_INPUT_TALLY_DELAY;
         state.step_to(tally_at - moment);
@@ -4807,10 +4845,10 @@ mod tests {
 
         // An operator's removal is immediate, and its TALLY push follows as
         // late.
-        let mut state = State::new(xml);
+        let mut state = State::new(served(&xml));
         let mut receiver = state.signals.pushes.subscribe();
         state.operate(OperatorAction::Remove { input: 3 }, None);
-        assert_eq!(xml::inputs(&state.xml).len(), 2);
+        assert_eq!(state.document().inputs().len(), 2);
         assert_eq!(sent(&mut receiver), ["ACTS OK InputPlaying 3 0\r\n"]);
         state.step_to(REMOVE_INPUT_TALLY_DELAY - moment);
         assert!(sent(&mut receiver).is_empty(), "no TALLY push yet");
@@ -4831,7 +4869,7 @@ mod tests {
         // In the order of the capture, the later input first; and the
         // earlier one first, whose removal gives the other its number.
         for (first_input, second_input, numbers) in [("4", "3", [4, 3]), ("3", "d", [3, 3])] {
-            let mut state = State::new(with_inputs(&["C", "D"]));
+            let mut state = State::new(served(&with_inputs(&["C", "D"])));
             let mut receiver = state.signals.pushes.subscribe();
             let command = format!("FUNCTION RemoveInput Input={first_input}");
             assert_eq!(prepared(&mut state, &command), COMPLETED, "{command}");
@@ -4853,7 +4891,7 @@ mod tests {
                 assert!(sent(&mut receiver).is_empty(), "before {at:?}");
                 state.step_to(at);
                 assert_eq!(sent(&mut receiver), [push], "at {at:?}");
-                assert_eq!(xml::inputs(&state.xml).len(), listed, "at {at:?}");
+                assert_eq!(state.document().inputs().len(), listed, "at {at:?}");
             }
             assert_eq!(titles(&state, 1).0, "A");
             assert_eq!(titles(&state, 2).0, "B");
@@ -4875,7 +4913,7 @@ mod tests {
 
         // A removal asked for a while after one still to come waits for that
         // one all the same.
-        let mut state = State::new(with_inputs(&["C", "D"]));
+        let mut state = State::new(served(&with_inputs(&["C", "D"])));
         let remove = "FUNCTION RemoveInput Input=4";
         assert_eq!(prepared(&mut state, remove), COMPLETED);
         let later = Duration::from_millis(30);
@@ -4899,23 +4937,23 @@ mod tests {
         let second = REMOVE_INPUT_DELAY + REMOVE_INPUT_SPACING;
         let tally_at = REMOVE_INPUT_DELAY + REMOVE_INPUT_TALLY_DELAY;
         for asked in [REMOVE_INPUT_DELAY, tally_at, REMOVE_INPUT_SPACING] {
-            let mut state = State::new(with_inputs(&["C", "D"]));
+            let mut state = State::new(served(&with_inputs(&["C", "D"])));
             let mut receiver = state.signals.pushes.subscribe();
             assert_eq!(
                 prepared(&mut state, "FUNCTION RemoveInput Input=4"),
                 COMPLETED
             );
             state.step_to(asked);
-            assert_eq!(xml::inputs(&state.xml).len(), 3, "asked at {asked:?}");
+            assert_eq!(state.document().inputs().len(), 3, "asked at {asked:?}");
             assert_eq!(state.removal_delay(), second - asked);
             assert_eq!(
                 prepared(&mut state, "FUNCTION RemoveInput Input=3"),
                 COMPLETED
             );
             state.step_to(second - moment);
-            assert_eq!(xml::inputs(&state.xml).len(), 3, "asked at {asked:?}");
+            assert_eq!(state.document().inputs().len(), 3, "asked at {asked:?}");
             state.step_to(second + REMOVE_INPUT_TALLY_DELAY);
-            assert_eq!(xml::inputs(&state.xml).len(), 2, "asked at {asked:?}");
+            assert_eq!(state.document().inputs().len(), 2, "asked at {asked:?}");
             assert_eq!(
                 sent(&mut receiver),
                 [
@@ -4932,7 +4970,7 @@ mod tests {
         }
 
         // Once that long has passed a removal takes its own time.
-        let mut state = State::new(with_inputs(&["C", "D"]));
+        let mut state = State::new(served(&with_inputs(&["C", "D"])));
         assert_eq!(
             prepared(&mut state, "FUNCTION RemoveInput Input=4"),
             COMPLETED
@@ -4941,7 +4979,7 @@ mod tests {
         assert_eq!(state.removal_delay(), REMOVE_INPUT_DELAY);
 
         // An operator's removal is one as any other.
-        let mut state = State::new(with_inputs(&["C", "D"]));
+        let mut state = State::new(served(&with_inputs(&["C", "D"])));
         assert_eq!(state.removal_delay(), REMOVE_INPUT_DELAY);
         state.operate(OperatorAction::Remove { input: 4 }, None);
         assert_eq!(state.removal_delay(), REMOVE_INPUT_SPACING);
@@ -4960,13 +4998,13 @@ mod tests {
         changes_nothing(&fixture, "RemoveInput Input=1", &record);
         // `output2-renumbered` and `output2-removed` removed inputs after
         // them, in a project with that mix.
-        let mut state = State::new(fixture);
+        let mut state = State::new(served(&fixture));
         let remove = "FUNCTION RemoveInput Input=21";
         assert_eq!(prepared(&mut state, remove), COMPLETED);
         state.step_to(REMOVE_INPUT_DELAY);
-        assert_eq!(xml::inputs(&state.xml).len(), 20);
-        assert_eq!(xml::mix_input(&state.xml, 2, Bus::Preview), Some(1));
-        assert_eq!(xml::mix_input(&state.xml, 2, Bus::Program), Some(2));
+        assert_eq!(state.document().inputs().len(), 20);
+        assert_eq!(state.document().mix_input(2, Bus::Preview), Some(1));
+        assert_eq!(state.document().mix_input(2, Bus::Program), Some(2));
         assert!(state.uncharacterised_requests.is_empty());
     }
 }
