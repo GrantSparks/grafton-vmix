@@ -25,6 +25,12 @@ impl<'a> InputKey<'a> {
         self.guid.is_some()
     }
 
+    /// Whether the key spells the all-zero GUID, in any of the forms and
+    /// cases [`InputKey`] reads as one GUID.
+    pub(crate) fn is_null(self) -> bool {
+        self.guid == Some(0)
+    }
+
     pub(crate) fn matches(self, other: &str) -> bool {
         InputKey::new(other) == Some(self)
     }

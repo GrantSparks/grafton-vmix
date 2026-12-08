@@ -79,6 +79,56 @@ fn the_null_key_is_no_reference() {
     assert_eq!(source.shader_source, None);
     assert_eq!(source.source_reference(), None);
     assert!(preset.source_of(source).is_none());
+
+    // Every spelling `InputKey` reads as one GUID; the zero GUID has no
+    // letters, so only the whitespace around it varies.
+    let forms = [
+        "00000000000000000000000000000000",
+        "00000000-0000-0000-0000-000000000000",
+        "{00000000-0000-0000-0000-000000000000}",
+        "(00000000-0000-0000-0000-000000000000)",
+        "{0x00000000,0x0000,0x0000,{0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00}}",
+    ];
+    for form in forms {
+        for padded in [form.to_owned(), format!(" \t{form}\r\n ")] {
+            let text = format!(
+                r#"<XML><Input Key="a" VirtualInputKey="{padded}" ShaderSource="source-1" />
+                   <Input Key="b" ShaderSource="{padded}" /></XML>"#
+            );
+            let preset = Preset::parse(&text).unwrap();
+            let first = &preset.inputs[0];
+            assert_eq!(first.virtual_input_key, None, "{padded:?}");
+            assert_eq!(
+                first.source_reference(),
+                Some(SourceReference {
+                    key: "source-1".to_owned(),
+                    field: ReferenceField::ShaderSource,
+                }),
+                "{padded:?}"
+            );
+            let second = &preset.inputs[1];
+            assert_eq!(second.shader_source, None, "{padded:?}");
+            assert_eq!(second.source_reference(), None, "{padded:?}");
+        }
+    }
+}
+
+#[test]
+fn a_non_zero_guid_is_still_a_reference() {
+    let preset = Preset::parse(
+        r#"<XML><Input Key="a" VirtualInputKey="{00000000-0000-0000-0000-000000000001}"
+            ShaderSource="00000000000000000000000000000010" /></XML>"#,
+    )
+    .unwrap();
+    let input = &preset.inputs[0];
+    assert_eq!(
+        input.virtual_input_key.as_deref(),
+        Some("{00000000-0000-0000-0000-000000000001}")
+    );
+    assert_eq!(
+        input.shader_source.as_deref(),
+        Some("00000000000000000000000000000010")
+    );
 }
 
 #[test]

@@ -31,7 +31,8 @@
 //! are read through surrounding whitespace, and a blank one reads as `None`
 //! (or as empty, for the key). The titles are free text, kept
 //! as written; an empty one reads as `None`. In the two reference fields
-//! vMix's [`NULL_KEY`] also reads as "no reference".
+//! vMix's [`NULL_KEY`], in any spelling of that GUID, also reads as "no
+//! reference".
 //!
 //! # Example
 //!
@@ -67,7 +68,10 @@ use crate::input_key::InputKey;
 use crate::state::InputKind;
 use crate::xml::{StructureError, duplicate_input_key, identifier, identifier_text};
 
-/// The key vMix writes in a reference field that refers to no input.
+/// The key vMix writes in a reference field that refers to no input, in its
+/// canonical spelling. The reference fields read the null GUID as no
+/// reference in every spelling that [`Preset::input`] treats as the same key:
+/// braces, parentheses, no hyphens or hexadecimal fields, in either case.
 pub const NULL_KEY: &str = "00000000-0000-0000-0000-000000000000";
 
 /// A parsed preset.
@@ -292,9 +296,10 @@ pub enum PresetError {
     Structure(#[from] StructureError),
 }
 
-/// A reference field's value, with [`NULL_KEY`] read as no reference.
+/// A reference field's value, with the null GUID in any spelling read as no
+/// reference.
 fn reference(value: Option<&str>) -> Option<String> {
-    identifier(value).filter(|value| value != NULL_KEY)
+    identifier(value).filter(|value| !InputKey::new(value).is_some_and(InputKey::is_null))
 }
 
 #[cfg(test)]
