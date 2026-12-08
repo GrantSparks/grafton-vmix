@@ -287,13 +287,16 @@ fn every_enumeration_matches_its_schema() {
 }
 
 #[test]
-fn mix_numbers_are_whole_numbers_from_one() {
-    for number in [1, 2, 60, u32::MAX] {
+fn mix_numbers_are_whole_numbers_from_one_to_sixty() {
+    for number in [1, 2, 60] {
         let mix = MixNumber::try_from(number).unwrap();
         check(&mix);
         assert_eq!(serde_json::to_value(mix).unwrap(), json!(number));
     }
     assert_eq!(schema::<MixNumber>()["minimum"], json!(1));
+    assert_eq!(schema::<MixNumber>()["maximum"], json!(60));
+    rejects::<MixNumber>(&json!(61));
+    rejects::<MixNumber>(&json!(u32::MAX));
 }
 
 #[test]

@@ -22,7 +22,7 @@
 //! # Ok::<(), grafton_vmix::function::FunctionError>(())
 //! ```
 
-use std::num::NonZeroU32;
+use std::num::{NonZeroU8, NonZeroU32};
 use std::{borrow::Cow, fmt};
 
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
@@ -260,9 +260,9 @@ impl From<NonZeroU32> for InputRef {
     }
 }
 
-/// A mix, numbered as vMix's interface and state document number mixes: 1
-/// is the main mix, 2 the first extra mix. Functions address a mix with a
-/// `Mix` parameter that counts from 0, so constructors send one less.
+/// A mix numbered from 1 to 60. Mix 1 is the main mix and mix 2 is
+/// the first extra mix. The `Mix` parameter counts from 0, so constructors
+/// send one less.
 ///
 /// [`State::mix`](crate::State::mix) finds a mix by this number, and
 /// [`OutputSource::Mix`] reads it from an output row. JSON writes the
@@ -276,30 +276,37 @@ impl From<NonZeroU32> for InputRef {
 /// that document, whose only `<mix>` is that one
 /// (`preview-input-mix-number`). In `edges-20261123`,
 /// `PreviewInput Input=3&Mix=0` put input 3 on the main Preview.
+/// In `output-parameters-20261208`, `SetOutput2 Value=Mix` read `Mix=0`
+/// through `Mix=59` as mixes, higher values in `output2-mix-sweep` as input
+/// numbers, and a value outside the 32-bit range as the main mix
+/// (`output2-mix-past-largest`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "schemars",
     derive(schemars::JsonSchema),
-    schemars(extend("minimum" = 1))
+    schemars(extend("minimum" = 1, "maximum" = MixNumber::MAX.number()))
 )]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS), ts(type = "number"))]
 #[cfg_attr(feature = "serde", serde(try_from = "u32", into = "u32"))]
-pub struct MixNumber(NonZeroU32);
+pub struct MixNumber(NonZeroU8);
 
 impl MixNumber {
     /// The main mix, number 1, which functions address as `Mix=0`.
-    pub const MAIN: Self = Self(NonZeroU32::MIN);
+    pub const MAIN: Self = Self(NonZeroU8::MIN);
 
-    /// The mix's number, from 1.
+    /// The highest mix number, 60, which functions address as `Mix=59`.
+    pub const MAX: Self = Self(NonZeroU8::MIN.saturating_add(59));
+
+    /// The mix's number, from 1 to 60.
     #[must_use]
     pub const fn number(self) -> u32 {
-        self.0.get()
+        self.0.get() as u32
     }
 
     /// The `Mix` parameter that addresses this mix, which counts from 0.
     pub(crate) const fn parameter(self) -> u32 {
-        self.0.get() - 1
+        self.number() - 1
     }
 }
 
@@ -312,14 +319,17 @@ impl From<MixNumber> for u32 {
 impl TryFrom<u32> for MixNumber {
     type Error = OutOfRangeError;
 
-    /// The mix with this number; 0 is no mix.
+    /// The mix with this number, from 1 to 60.
     fn try_from(number: u32) -> Result<Self, OutOfRangeError> {
-        NonZeroU32::new(number)
+        u8::try_from(number)
+            .ok()
+            .and_then(NonZeroU8::new)
+            .filter(|number| *number <= Self::MAX.0)
             .map(Self)
             .ok_or_else(|| OutOfRangeError {
                 family: "mix",
                 value: number.to_string(),
-                expected: "1 or more",
+                expected: "1 to 60",
             })
     }
 }
@@ -427,6 +437,24 @@ fn article(family: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mix_numbers_are_bounded() {
+        assert_eq!(MixNumber::MAX.number(), 60);
+        for number in 1..=60 {
+            assert_eq!(MixNumber::try_from(number).unwrap().number(), number);
+        }
+        for number in [0, 61, u32::MAX] {
+            let error = MixNumber::try_from(number).unwrap_err();
+            assert_eq!(error.family, "mix");
+            assert_eq!(error.value, number.to_string());
+            assert_eq!(error.expected, "1 to 60");
+            assert_eq!(
+                error.to_string(),
+                format!("{number} is not a mix (expected 1 to 60)")
+            );
+        }
+    }
 
     #[test]
     fn encodes_query_string_values() {
