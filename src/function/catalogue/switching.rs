@@ -4,10 +4,9 @@ use std::time::Duration;
 
 use crate::function::{Function, InputRef, MixNumber};
 
-/// A switching function with its optional `Input` and `Mix` parameters.
+/// A take without an effect, [`Function::cut`] or [`Function::stinger`],
+/// with its optional `Input` and `Mix` parameters.
 ///
-/// [`Function::cut`], [`Function::transition`], [`Function::stinger`],
-/// [`Function::preview_input`] and [`Function::active_input`] return one.
 /// [`input`](Self::input) and [`mix`](Self::mix) set a parameter,
 /// replacing an earlier value, and the function sends `Input` before `Mix`
 /// whatever order they were set in. Convert it with `.into()`, or pass it
@@ -19,8 +18,8 @@ use crate::function::{Function, InputRef, MixNumber};
 /// use grafton_vmix::function::MixNumber;
 ///
 /// let second = MixNumber::try_from(2)?;
-/// let function: Function = Function::preview_input(4).mix(second).into();
-/// assert_eq!(function.to_string(), "PreviewInput Input=4&Mix=1");
+/// let function: Function = Function::cut().mix(second).input(4).into();
+/// assert_eq!(function.to_string(), "Cut Input=4&Mix=1");
 /// # Ok::<(), grafton_vmix::function::OutOfRangeError>(())
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -32,7 +31,7 @@ pub struct Take {
 }
 
 impl Take {
-    pub(super) fn new(name: impl Into<String>, input: Option<InputRef>) -> Self {
+    fn new(name: impl Into<String>, input: Option<InputRef>) -> Self {
         Self {
             name: name.into(),
             input,
@@ -76,6 +75,50 @@ impl From<Take> for Function {
     /// The function with its parameters in the order `Input`, `Mix`.
     fn from(take: Take) -> Self {
         take.into_function(None)
+    }
+}
+
+/// A function that puts an input on a bus, [`Function::preview_input`] or
+/// [`Function::active_input`], with its optional `Mix` parameter.
+///
+/// The input is the constructor's argument. [`mix`](Self::mix) addresses a
+/// mix other than the main one, replacing an earlier value, and the function
+/// sends `Input` before `Mix`. Convert it with `.into()`, or pass it to
+/// anything that takes `impl Into<Function>`, such as `Client::function`.
+///
+/// ```
+/// use grafton_vmix::Function;
+/// use grafton_vmix::function::MixNumber;
+///
+/// let second = MixNumber::try_from(2)?;
+/// let function: Function = Function::preview_input(4).mix(second).into();
+/// assert_eq!(function.to_string(), "PreviewInput Input=4&Mix=1");
+/// # Ok::<(), grafton_vmix::function::OutOfRangeError>(())
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[must_use]
+pub struct Selection {
+    take: Take,
+}
+
+impl Selection {
+    pub(super) fn new(name: &'static str, input: InputRef) -> Self {
+        Self {
+            take: Take::new(name, Some(input)),
+        }
+    }
+
+    /// Set the mix the function addresses, as [`Take::mix`] does.
+    pub fn mix(mut self, mix: MixNumber) -> Self {
+        self.take = self.take.mix(mix);
+        self
+    }
+}
+
+impl From<Selection> for Function {
+    /// The function with its parameters in the order `Input`, `Mix`.
+    fn from(selection: Selection) -> Self {
+        selection.take.into_function(None)
     }
 }
 
@@ -233,7 +276,8 @@ impl Function {
     }
 
     /// `ActiveInput`: put an input on Program at once, leaving Preview as it
-    /// is. With [`Take::mix`] it acts on that mix instead of the main one.
+    /// is. With [`Selection::mix`] it acts on that mix instead of the main
+    /// one.
     ///
     /// Wire: `FUNCTION ActiveInput Input=3`, or
     /// `FUNCTION ActiveInput Input=4&Mix=1`
@@ -247,8 +291,8 @@ impl Function {
     /// the input on Preview, on Program and left it on Preview as well
     /// (`active-input-zero`). `ActiveInput Input=4&Mix=1` put input 4 on
     /// the Program of `<mix number="2">` (`active-input-mix`).
-    pub fn active_input(input: impl Into<InputRef>) -> Take {
-        Take::new("ActiveInput", Some(input.into()))
+    pub fn active_input(input: impl Into<InputRef>) -> Selection {
+        Selection::new("ActiveInput", input.into())
     }
 
     /// `Fade`: take an input to Program with a fade. With
@@ -338,19 +382,20 @@ impl Function {
 
     /// `Transition1` to `Transition4`: press one of the four transition
     /// buttons, running the effect and duration configured on it on the
-    /// input on Preview. vMix ignores an `Input` parameter here (see the
-    /// [`switcher`](crate::switcher) module).
+    /// input on Preview. It takes no parameters.
     ///
     /// Wire: `FUNCTION Transition2`
     ///
     /// # Evidence
     ///
-    /// In `slot-ignores-parameters` of `drive-20261123-corrected`,
-    /// `Transition2 Input=3&Duration=2000` took the input on Preview with
-    /// the button's own effect and duration. No capture sends a button with
-    /// `Mix`.
-    pub fn transition(button: TransitionButton) -> Take {
-        Take::new(format!("Transition{}", button.number()), None)
+    /// vMix's function reference lists no parameters for the buttons, and
+    /// vMix ignores any sent: in `slot-ignores-parameters` of
+    /// `drive-20261123-corrected`, `Transition2 Input=3&Duration=2000` took
+    /// the input on Preview with the button's own effect and duration (see
+    /// the [`switcher`](crate::switcher) module).
+    #[must_use]
+    pub fn transition(button: TransitionButton) -> Self {
+        Self::known(format!("Transition{}", button.number()))
     }
 
     /// `Stinger1` to `Stinger8`: run a stinger transition from Preview to
@@ -464,7 +509,7 @@ mod tests {
     }
 
     #[test]
-    fn a_take_sends_input_then_mix_whatever_order_they_were_set_in() {
+    fn takes_and_selections_send_input_then_mix_whatever_order_they_were_set_in() {
         let second = MixNumber::try_from(2).unwrap();
         assert_wire(
             Function::preview_input(4).mix(second),
@@ -478,9 +523,14 @@ mod tests {
             Function::active_input(3).mix(MixNumber::MAIN),
             "FUNCTION ActiveInput Input=3&Mix=0\r\n",
         );
+    }
+
+    #[test]
+    fn setting_a_selection_mix_twice_keeps_the_last_value() {
+        let second = MixNumber::try_from(2).unwrap();
         assert_wire(
-            Function::transition(TransitionButton::Two).mix(second),
-            "FUNCTION Transition2 Mix=1\r\n",
+            Function::active_input(3).mix(second).mix(MixNumber::MAIN),
+            "FUNCTION ActiveInput Input=3&Mix=0\r\n",
         );
     }
 

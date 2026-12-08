@@ -25,8 +25,8 @@
 //! `Mix` parameter, and in `edges-20261123` `PreviewInput Input=3&Mix=99`
 //! left the main Preview unchanged while `PreviewInput Input=3&Mix=0` put
 //! input 3 on it. [`Function::bus_effect`] therefore classifies a function
-//! with a `Mix` parameter other than `0` as `None`: a
-//! [`Take`](crate::function::Take) for any mix but
+//! with a `Mix` parameter other than `0` as `None`: a switching builder's
+//! `mix` of any mix but
 //! [`MixNumber::MAIN`](crate::function::MixNumber::MAIN).
 
 use crate::function::Function;
@@ -249,7 +249,7 @@ mod tests {
     #[test]
     fn a_transition_button_with_an_input_is_still_a_transition() {
         for button in TransitionButton::ALL {
-            let function = Function::from(Function::transition(button).input(3));
+            let function = Function::transition(button).param("Input", 3);
             assert_eq!(function.bus_effect(), Some(BusEffect::Transition));
         }
     }

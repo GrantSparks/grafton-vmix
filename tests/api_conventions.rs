@@ -26,6 +26,7 @@ const NO_JSON: &[(&str, &str)] = &[
         "Unrecognised",
         "appears only inside a vocabulary or OutputSource, whose JSON carries its text",
     ),
+    ("Selection", "builds a Function, which has a JSON form"),
     ("Take", "builds a Function, which has a JSON form"),
     ("EffectTake", "builds a Function, which has a JSON form"),
     ("ActivatorError", "an activator parse failure"),

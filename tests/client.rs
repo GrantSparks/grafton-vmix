@@ -1361,7 +1361,7 @@ async fn a_switching_function_on_another_mix_moves_neither_main_bus() {
         functions.push(transition().input(3).duration(ms(100)).into());
     }
     for button in TransitionButton::ALL {
-        functions.push(Function::transition(button).into());
+        functions.push(Function::transition(button));
     }
     for stinger in Stinger::ALL {
         functions.push(Function::stinger(stinger).into());

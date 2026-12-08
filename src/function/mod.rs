@@ -6,9 +6,11 @@
 //!
 //! Build a function with a typed constructor such as
 //! [`Function::cut_direct`], or name any function and add parameters.
-//! Required parameters are constructor arguments; a function with optional
-//! parameters returns a builder, [`Take`] or [`EffectTake`], that sets them
-//! and converts into a [`Function`].
+//! Required parameters are constructor arguments. The switching functions
+//! return a builder, [`Selection`], [`Take`] or [`EffectTake`], whose
+//! methods set their optional parameters and which converts into a
+//! [`Function`]; any other optional parameter has a sibling constructor,
+//! such as [`Function::snapshot_to`].
 //!
 //! ```
 //! use grafton_vmix::{Function, InputRef};
@@ -30,8 +32,8 @@ use crate::command_text;
 mod catalogue;
 
 pub use catalogue::{
-    AddInputKind, AudioBus, EffectTake, MixBus, OutputSlot, OutputSource, OverlayChannel, Stinger,
-    StreamNumber, Take, TransitionButton,
+    AddInputKind, AudioBus, EffectTake, MixBus, OutputSlot, OutputSource, OverlayChannel,
+    Selection, Stinger, StreamNumber, Take, TransitionButton,
 };
 
 /// A vMix function call: a single-token name and ordered, decoded parameters.
