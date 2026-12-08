@@ -2366,7 +2366,10 @@ async fn a_lagging_receiver_is_told_how_many_events_it_missed() {
     client.connect(sim.local_addr()).await.unwrap();
     client.disconnect().await;
     client.connect(sim.local_addr()).await.unwrap();
-    assert!(matches!(next(&mut events).await, Event::Lagged(2)));
+    assert!(matches!(
+        next(&mut events).await,
+        Event::Lagged { missed: 2 }
+    ));
     assert_eq!(connection_id(next(&mut events).await), 2);
 }
 
@@ -3573,7 +3576,10 @@ async fn a_lagging_receiver_resynchronises_from_the_next_push() {
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
     assert_eq!(client.pushes(Subscription::Activators), 12);
     // The disconnect, the connect and twelve pushes overflow eight places.
-    assert!(matches!(next(&mut events).await, Event::Lagged(6)));
+    assert!(matches!(
+        next(&mut events).await,
+        Event::Lagged { missed: 6 }
+    ));
     let Event::Activator {
         connection,
         ordinal,

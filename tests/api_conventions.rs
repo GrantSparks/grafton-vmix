@@ -24,8 +24,6 @@ const NO_JSON: &[(&str, &str)] = &[
     ("Document", "builds a simulator XML document"),
     ("ActivatorError", "an activator parse failure"),
     ("CommandError", "a command validation failure"),
-    ("ConnectError", "a connection attempt failure"),
-    ("ConnectionError", "an I/O task failure"),
     ("DocumentError", "a simulator document refusal"),
     ("EndpointError", "an endpoint parse or validation failure"),
     ("Error", "a client operation failure"),
@@ -38,12 +36,7 @@ const NO_JSON: &[(&str, &str)] = &[
     ("UnknownBusError", "a bus selector validation failure"),
     ("WaitError", "a simulator wait failure"),
     ("XmlError", "an XML document failure"),
-    ("Event", "can carry a disconnect reason or connection error"),
-    ("DisconnectReason", "can carry an I/O error"),
-    (
-        "Delivery",
-        "can carry a disconnect reason or a caller-defined refusal",
-    ),
+    ("Delivery", "can carry a caller-defined refusal"),
     ("Unsent", "can carry a caller-defined refusal"),
 ];
 

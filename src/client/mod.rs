@@ -269,13 +269,24 @@ impl Default for Backoff {
     }
 }
 
-/// Something that happened on the client's connection.
+/// Something that happened on the client's connection, as an [`Events`]
+/// receiver delivers it.
 ///
-/// To forward an event as JSON, match on its variant and serialize the
-/// payloads ([`ConnectionInfo`], [`ConnectionId`], [`Tally`] and
-/// [`Activator`]) with the `serde` feature. Forward a reason or error
-/// using its `Display` text.
+/// With the `serde` feature an event has the crate's JSON form, the errors
+/// it carries included, such as `{ "lagged": { "missed": 3 } }`. An I/O
+/// error is an object with the name of its
+/// [`ErrorKind`](std::io::ErrorKind) variant in camelCase and its message,
+/// such as `{ "kind": "connectionRefused", "message": "Connection refused" }`.
+/// Every kind stable at Rust 1.88, the minimum supported version, reads
+/// back as itself; any other name reads as `ErrorKind::Other`.
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "serde",
+    serde(rename_all = "camelCase", rename_all_fields = "camelCase")
+)]
 #[non_exhaustive]
 pub enum Event {
     /// A connection was established, by [`Client::connect`] or a reconnect.
@@ -288,19 +299,22 @@ pub enum Event {
         /// Why it ended.
         reason: DisconnectReason,
     },
-    /// An attempt to connect failed and the next starts after `retry_in`.
+    /// An attempt to connect failed, and the next starts after `retry_in`.
     /// Only a client built with [`ClientBuilder::reconnect`] retries: in
     /// [`Client::connect`], and to re-establish a lost connection.
     Retrying {
-        /// Attempts that have failed so far, in this `connect` call or for
-        /// this lost connection.
+        /// Attempts that have failed so far, from 1, in this `connect` call
+        /// or for this lost connection.
         attempt: u32,
         /// Delay before the next attempt.
+        #[cfg_attr(feature = "serde", serde(with = "crate::millis"))]
+        #[cfg_attr(feature = "schemars", schemars(with = "u64"))]
+        #[cfg_attr(feature = "ts-rs", ts(type = "number"))]
         retry_in: Duration,
         /// Why the attempt failed.
         error: Arc<ConnectError>,
     },
-    /// A pushed tally.
+    /// vMix pushed a tally.
     Tally {
         /// The connection it was read on.
         connection: ConnectionId,
@@ -312,7 +326,7 @@ pub enum Event {
         /// The tally.
         tally: Tally,
     },
-    /// A pushed activator change.
+    /// vMix pushed an activator change.
     Activator {
         /// The connection it was read on.
         connection: ConnectionId,
@@ -324,7 +338,8 @@ pub enum Event {
         /// The activator change.
         activator: Activator,
     },
-    /// This receiver fell behind and missed this many events.
+    /// This receiver fell behind, and `missed` events were dropped before
+    /// it read them. The events after them arrive as usual.
     ///
     /// To resynchronise, read lifecycle state again with
     /// [`Client::connection`]: a connection change may be among the events
@@ -334,7 +349,10 @@ pub enum Event {
     /// processed is the number of pushes of that subscription missed. The
     /// receiver has caught up with a subscription when a push's `ordinal`
     /// equals [`Client::pushes`] of that subscription.
-    Lagged(u64),
+    Lagged {
+        /// How many events this receiver missed, at least 1.
+        missed: u64,
+    },
 }
 
 /// Why a connection ended.
@@ -343,6 +361,10 @@ pub enum Event {
 /// [`Delivery::Unknown`]: a command with no reply always ends the
 /// connection, so why the connection ended is why there was no reply.
 #[derive(Debug, Clone)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 #[non_exhaustive]
 pub enum DisconnectReason {
     /// The client closed it: [`Client::disconnect`] was called, or the last
@@ -394,7 +416,7 @@ impl Events {
     pub async fn recv(&mut self) -> Option<Event> {
         match self.receiver.recv().await {
             Ok(event) => Some(event),
-            Err(broadcast::error::RecvError::Lagged(missed)) => Some(Event::Lagged(missed)),
+            Err(broadcast::error::RecvError::Lagged(missed)) => Some(Event::Lagged { missed }),
             Err(broadcast::error::RecvError::Closed) => None,
         }
     }

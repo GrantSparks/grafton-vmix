@@ -160,11 +160,12 @@ fn export_all(cfg: &Config) -> BTreeSet<String> {
     TitleFieldRef::export_all(cfg).expect("TitleFieldRef");
     #[cfg(feature = "client")]
     {
-        use grafton_vmix::{Backoff, ConnectionInfo, Subscription, gate::Disposition};
+        use grafton_vmix::{Backoff, ConnectionInfo, Event, Subscription, gate::Disposition};
         ConnectionInfo::export_all(cfg).expect("ConnectionInfo");
         Subscription::export_all(cfg).expect("Subscription");
         Backoff::export_all(cfg).expect("Backoff");
         Disposition::export_all(cfg).expect("Disposition");
+        Event::export_all(cfg).expect("Event");
     }
     #[cfg(feature = "sim")]
     {
@@ -228,6 +229,10 @@ fn every_type_exports_and_no_u64_escapes_the_setting() {
         "Subscription.ts",
         "Backoff.ts",
         "Disposition.ts",
+        "Event.ts",
+        "DisconnectReason.ts",
+        "ConnectError.ts",
+        "ConnectionError.ts",
     ] {
         assert!(
             files.contains(expected),
@@ -289,6 +294,57 @@ fn client_value_declarations_describe_the_json_fields() {
                 Disposition::Rejected,
                 Disposition::Unknown
             ])
+        );
+    }
+}
+
+/// A TypeScript type without its comments and whitespace.
+#[cfg(feature = "client")]
+fn bare(declaration: &str) -> String {
+    let mut text = declaration.to_owned();
+    while let Some(start) = text.find("/**") {
+        let end = text[start..]
+            .find("*/")
+            .map_or(text.len(), |end| start + end + 2);
+        text.replace_range(start..end, "");
+    }
+    text.split_whitespace().collect()
+}
+
+#[cfg(feature = "client")]
+#[test]
+fn event_declarations_describe_the_json() {
+    use grafton_vmix::{ConnectError, ConnectionError, DisconnectReason, Event};
+
+    let io_error = "{kind:string,message:string}";
+    for large_int in ["bigint", "number"] {
+        let cfg = Config::new().with_large_int(large_int);
+        let event = r#"{"connected":ConnectionInfo}
+            |{"disconnected":{connection:ConnectionId,reason:DisconnectReason,}}
+            |{"retrying":{attempt:number,retryIn:number,error:ConnectError,}}
+            |{"tally":{connection:ConnectionId,ordinal:u64,tally:Tally,}}
+            |{"activator":{connection:ConnectionId,ordinal:u64,activator:Activator,}}
+            |{"lagged":{missed:u64,}}"#;
+        assert_eq!(
+            bare(&Event::inline(&cfg)),
+            bare(event).replace("u64", large_int)
+        );
+        assert_eq!(
+            bare(&DisconnectReason::inline(&cfg)),
+            r#""requested"|"replaced"|"closed"|{"failed":ConnectionError}"#
+        );
+        let connect = r#"{"failed":{endpoint:Endpoint,source:IO,}}
+            |{"timedOut":{endpoint:Endpoint,timeout:number,}}"#;
+        assert_eq!(
+            bare(&ConnectError::inline(&cfg)),
+            bare(connect).replace("IO", io_error)
+        );
+        let connection = r#"{"writeFailed":IO}|{"writeTimedOut":{timeout:number,}}
+            |{"readFailed":IO}|{"replyTimedOut":{timeout:number,}}
+            |{"unexpectedLine":string}|"tooLong"|"notUtf8"|"taskStopped""#;
+        assert_eq!(
+            bare(&ConnectionError::inline(&cfg)),
+            bare(connection).replace("IO", io_error)
         );
     }
 }

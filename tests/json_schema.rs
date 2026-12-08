@@ -664,6 +664,168 @@ fn client_values_match_their_schemas() {
     }
 }
 
+#[cfg(feature = "client")]
+#[test]
+fn the_event_stream_matches_its_schemas() {
+    use std::{io, sync::Arc};
+
+    use grafton_vmix::{
+        ConnectError, ConnectionError, ConnectionId, ConnectionInfo, DisconnectReason, Event,
+    };
+
+    let endpoint: Endpoint = "192.0.2.10".parse().unwrap();
+    let connect_errors = || {
+        [
+            ConnectError::Failed {
+                endpoint: endpoint.clone(),
+                source: io::Error::new(io::ErrorKind::ConnectionRefused, "refused by peer"),
+            },
+            ConnectError::TimedOut {
+                endpoint: endpoint.clone(),
+                timeout: Duration::from_millis(400),
+            },
+        ]
+    };
+    let connection_errors = || {
+        [
+            ConnectionError::WriteFailed(io::Error::new(io::ErrorKind::BrokenPipe, "broken")),
+            ConnectionError::WriteTimedOut {
+                timeout: Duration::from_millis(150),
+            },
+            ConnectionError::ReadFailed(io::Error::new(io::ErrorKind::ConnectionReset, "reset")),
+            ConnectionError::ReplyTimedOut {
+                timeout: Duration::from_millis(150),
+            },
+            ConnectionError::UnexpectedLine("NONSENSE".to_owned()),
+            ConnectionError::TooLong,
+            ConnectionError::NotUtf8,
+            ConnectionError::TaskStopped,
+        ]
+    };
+    let reasons = || {
+        [
+            DisconnectReason::Requested,
+            DisconnectReason::Replaced,
+            DisconnectReason::Closed,
+        ]
+        .into_iter()
+        .chain(
+            connection_errors()
+                .into_iter()
+                .map(|error| DisconnectReason::Failed(Arc::new(error))),
+        )
+    };
+    for error in connect_errors() {
+        check(&error);
+    }
+    for error in connection_errors() {
+        check(&error);
+    }
+    for reason in reasons() {
+        check(&reason);
+    }
+
+    let connection: ConnectionId = serde_json::from_value(json!(1)).unwrap();
+    let info: ConnectionInfo = serde_json::from_value(json!({
+        "connection": 1,
+        "local": "127.0.0.1:12345",
+        "peer": "192.0.2.10:8099",
+        "endpoint": "192.0.2.10:8099",
+        "version": "29.0.0.47"
+    }))
+    .unwrap();
+    let mut events = vec![
+        Event::Connected(info),
+        Event::Tally {
+            connection,
+            ordinal: 4,
+            tally: Tally::parse("012").unwrap(),
+        },
+        Event::Activator {
+            connection,
+            ordinal: 2,
+            activator: Activator::parse("Input 4 1").unwrap(),
+        },
+        Event::Lagged { missed: 3 },
+    ];
+    events.extend(reasons().map(|reason| Event::Disconnected { connection, reason }));
+    events.extend(connect_errors().into_iter().map(|error| Event::Retrying {
+        attempt: 1,
+        retry_in: Duration::from_millis(20),
+        error: Arc::new(error),
+    }));
+    for event in &events {
+        check(event);
+    }
+
+    // Unit variants are strings, data variants objects with one key, and
+    // durations whole milliseconds.
+    for (value, expected) in [
+        (
+            serde_json::to_value(Event::Lagged { missed: 3 }),
+            json!({ "lagged": { "missed": 3 } }),
+        ),
+        (
+            serde_json::to_value(Event::Retrying {
+                attempt: 2,
+                retry_in: Duration::from_micros(20_999),
+                error: Arc::new(ConnectError::TimedOut {
+                    endpoint: endpoint.clone(),
+                    timeout: Duration::from_millis(400),
+                }),
+            }),
+            json!({ "retrying": {
+                "attempt": 2,
+                "retryIn": 20,
+                "error": { "timedOut": { "endpoint": "192.0.2.10:8099", "timeout": 400 } }
+            } }),
+        ),
+        (
+            serde_json::to_value(Event::Disconnected {
+                connection,
+                reason: DisconnectReason::Closed,
+            }),
+            json!({ "disconnected": { "connection": 1, "reason": "closed" } }),
+        ),
+        (
+            serde_json::to_value(DisconnectReason::Failed(Arc::new(
+                ConnectionError::ReplyTimedOut {
+                    timeout: Duration::from_millis(150),
+                },
+            ))),
+            json!({ "failed": { "replyTimedOut": { "timeout": 150 } } }),
+        ),
+        (
+            serde_json::to_value(ConnectionError::NotUtf8),
+            json!("notUtf8"),
+        ),
+        (
+            serde_json::to_value(ConnectError::Failed {
+                endpoint: endpoint.clone(),
+                source: io::Error::new(io::ErrorKind::ConnectionRefused, "refused by peer"),
+            }),
+            json!({ "failed": {
+                "endpoint": "192.0.2.10:8099",
+                "source": { "kind": "connectionRefused", "message": "refused by peer" }
+            } }),
+        ),
+    ] {
+        assert_eq!(value.unwrap(), expected);
+    }
+
+    // An I/O error reads back with its kind and message.
+    let json = json!({ "readFailed": { "kind": "connectionReset", "message": "reset by peer" } });
+    let ConnectionError::ReadFailed(error) = serde_json::from_value(json).unwrap() else {
+        panic!("a read failure");
+    };
+    assert_eq!(error.kind(), io::ErrorKind::ConnectionReset);
+    assert_eq!(error.to_string(), "reset by peer");
+    rejects::<ConnectionError>(&json!({ "readFailed": { "kind": "connectionReset" } }));
+    rejects::<ConnectionError>(&json!({ "readFailed": "connectionReset" }));
+    rejects::<Event>(&json!({ "lagged": 3 }));
+    rejects::<DisconnectReason>(&json!("failed"));
+}
+
 #[cfg(feature = "sim")]
 #[test]
 fn simulator_faults_use_milliseconds_and_byte_arrays() {

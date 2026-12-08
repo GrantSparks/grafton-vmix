@@ -56,7 +56,7 @@ async fn print(mut events: Events) {
                 "attempt {attempt} failed: {}; retrying in {retry_in:?}",
                 report(&*error)
             ),
-            Event::Lagged(missed) => println!("missed {missed} events"),
+            Event::Lagged { missed } => println!("missed {missed} events"),
             _ => {}
         }
     }
