@@ -6,7 +6,14 @@ use std::{io, mem, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     net::{TcpStream, tcp::OwnedWriteHalf},
-    sync::{broadcast, oneshot},
+    sync::{
+        Notify,
+        broadcast::{
+            self,
+            error::{RecvError, TryRecvError},
+        },
+        oneshot,
+    },
 };
 
 use super::{
@@ -79,9 +86,7 @@ pub(super) async fn serve(
         tokio::select! {
             biased;
             push = pushes.recv() => {
-                if let Ok(push) = push {
-                    connection.forward(&push).await?;
-                }
+                connection.forward_received(push).await?;
                 continue;
             }
             ready = reader.fill_buf() => {
@@ -116,7 +121,7 @@ impl Connection {
     /// connection instead.
     async fn receive(&self, command: &str, line: &[u8], count: usize) -> Option<Sequence> {
         let mut state = self.inner.synchronized().await;
-        state.commands.push(command.to_owned());
+        state.record_command(command);
         let elapsed = self.inner.transcript_time(&state, None);
         let sequence = state.record(self.id, elapsed, Direction::Received, line);
         let closes = state
@@ -263,7 +268,8 @@ impl Connection {
     /// whose pushes precede it there. Only when the client has stopped
     /// reading, or the faults split writes, does the rest of the reply wait
     /// outside the critical section; the effects then apply once it is
-    /// written, unless the clock reaches them first.
+    /// written, unless the clock reaches them first. A reply that cannot be
+    /// written ends the connection, and the clock applies the effects.
     ///
     /// Two test controls change that. A held reply leaves the critical
     /// section unwritten: the effects due now apply at once, the clock
@@ -290,6 +296,9 @@ impl Connection {
         self.drain(pushes).await?;
         let mut state = self.inner.synchronized().await;
         let reply = self.perform(&mut state, line, function, sequence);
+        // Every exit from here on, with the reply written or not, wakes a
+        // real-time clock to the deadlines the function queued.
+        let _wake = WakeClock(Arc::clone(&self.inner.signals.clock));
         let faults = state.faults.of_mut(self.id);
         let mut drop_reply = mem::take(&mut faults.drop_next_function_reply);
         if let Some(name) = name
@@ -315,7 +324,6 @@ impl Connection {
             state.release_observations();
             state.apply_due();
             drop(state);
-            self.inner.signals.clock.notify_one();
             return Ok(Next::Close);
         }
         // The pushes of effects applied before the reply precede it.
@@ -356,8 +364,6 @@ impl Connection {
             state.release_observations();
             state.apply_due();
         }
-        // A real-time clock applies the rest when they fall due.
-        self.inner.signals.clock.notify_one();
         Ok(Next::Continue)
     }
 
@@ -400,9 +406,7 @@ impl Connection {
                 biased;
                 _ = &mut hold => return Ok(()),
                 push = pushes.recv() => {
-                    if let Ok(push) = push {
-                        self.forward(&push).await?;
-                    }
+                    self.forward_received(push).await?;
                 }
             }
         }
@@ -421,6 +425,22 @@ impl Connection {
     /// Whether this connection is subscribed to pushes like `line`.
     fn subscribed(&self, line: &str) -> bool {
         (self.tally && line.starts_with("TALLY")) || (self.acts && line.starts_with("ACTS"))
+    }
+
+    /// Forward the push a wait for one returned. When this connection has
+    /// lagged behind, the wait returns how many pushes it missed instead:
+    /// [`lagged`] records them, and the next read returns the oldest push
+    /// still buffered.
+    async fn forward_received(&mut self, received: Result<Push, RecvError>) -> io::Result<()> {
+        match received {
+            Ok(push) => self.forward(&push).await,
+            Err(RecvError::Lagged(missed)) => {
+                lagged(&mut *self.inner.state.lock().await, self.id, missed);
+                Ok(())
+            }
+            // The server holds a sender for as long as a connection runs.
+            Err(RecvError::Closed) => Ok(()),
+        }
     }
 
     /// Write `push` when this connection is subscribed to it.
@@ -444,7 +464,7 @@ impl Connection {
         pushes: &mut broadcast::Receiver<Push>,
     ) -> Vec<(Vec<u8>, Option<usize>)> {
         let mut taken = Vec::new();
-        while let Ok(push) = pushes.try_recv() {
+        while let Some(push) = next_push(state, self.id, pushes) {
             if self.subscribed(&push.line) {
                 let split = self.record(state, push.line.as_bytes(), Some(push.at));
                 taken.push((push.line.into_bytes(), split));
@@ -456,10 +476,14 @@ impl Connection {
     /// Forward the pushes sent while a command was handled, so that they
     /// precede its reply.
     async fn drain(&mut self, pushes: &mut broadcast::Receiver<Push>) -> io::Result<()> {
-        while let Ok(push) = pushes.try_recv() {
+        loop {
+            // The state is unlocked again before the push is forwarded.
+            let push = next_push(&mut *self.inner.state.lock().await, self.id, pushes);
+            let Some(push) = push else {
+                return Ok(());
+            };
             self.forward(&push).await?;
         }
-        Ok(())
     }
 
     /// Write `bytes` and record them at the current time.
@@ -492,10 +516,55 @@ impl Connection {
     }
 }
 
+/// Wakes a real-time clock when dropped. A FUNCTION that queued effects
+/// holds one until its reply ends, written or not, so the clock learns of
+/// their deadlines on every way out, and applies them when they fall due.
+struct WakeClock(Arc<Notify>);
+
+impl Drop for WakeClock {
+    fn drop(&mut self) {
+        self.0.notify_one();
+    }
+}
+
 /// Record that the FUNCTION received as `sequence` was acknowledged: effects
 /// held until a later FUNCTION is acknowledged are observed after it.
 fn acknowledge(state: &mut State, sequence: Sequence) {
     state.acknowledged_function = state.acknowledged_function.max(Some(sequence));
+}
+
+/// Take the next push buffered in `pushes` for `connection`, without
+/// waiting: `None` when none is.
+///
+/// Every connection reads the switcher's pushes from one channel that
+/// buffers the last 1,024, those it is not subscribed to included. A
+/// connection held up for longer than that many pushes, by a hold, a delay
+/// fault or a client that stopped reading, misses the oldest, and the read
+/// reports how many instead. [`lagged`] records them, and reading goes on
+/// with the oldest push still buffered, so that every one of those is still
+/// taken, in order.
+fn next_push(
+    state: &mut State,
+    connection: SimConnectionId,
+    pushes: &mut broadcast::Receiver<Push>,
+) -> Option<Push> {
+    loop {
+        match pushes.try_recv() {
+            Ok(push) => return Some(push),
+            Err(TryRecvError::Lagged(missed)) => lagged(state, connection, missed),
+            Err(TryRecvError::Empty | TryRecvError::Closed) => return None,
+        }
+    }
+}
+
+/// Record that `connection` fell so far behind the switcher's pushes that it
+/// missed `missed` of them: while it is subscribed, and so could have
+/// observed them, they are uncharacterised, since no capture shows what vMix
+/// does with a client that falls behind.
+fn lagged(state: &mut State, connection: SimConnectionId, missed: u64) {
+    if state.subscribed.contains(&connection) {
+        state.uncharacterised(format!("{missed} pushes a connection lagged behind"));
+    }
 }
 
 /// Whether `text` is a plain decimal number: ASCII digits only, the first
@@ -602,4 +671,53 @@ fn xmltext(state: &mut State, path: &str) -> String {
         value
     };
     format!("XMLTEXT OK {value}\r\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::iter;
+
+    use super::*;
+
+    /// A channel that buffers two pushes, sent the five lines `1` to `5`,
+    /// and its receiver, which has read none of them.
+    fn lagging() -> (broadcast::Sender<Push>, broadcast::Receiver<Push>) {
+        let (sender, receiver) = broadcast::channel(2);
+        for line in ["1", "2", "3", "4", "5"] {
+            let push = Push {
+                line: line.to_owned(),
+                at: Duration::ZERO,
+            };
+            assert!(sender.send(push).is_ok(), "a receiver");
+        }
+        (sender, receiver)
+    }
+
+    /// Every push `next_push` takes for `connection`, and what it recorded.
+    fn take_all(state: &mut State, connection: SimConnectionId) -> (Vec<String>, Vec<String>) {
+        let (_sender, mut pushes) = lagging();
+        let taken = iter::from_fn(|| next_push(state, connection, &mut pushes))
+            .map(|push| push.line)
+            .collect();
+        let recorded = state.uncharacterised_requests.iter().cloned().collect();
+        (taken, recorded)
+    }
+
+    #[test]
+    fn a_lag_is_recorded_once_with_its_count_and_the_next_push_is_taken() {
+        let mut state = State::new("<vmix></vmix>\r\n".to_owned());
+        let connection = SimConnectionId::FIRST;
+        state.subscribed.insert(connection);
+        let (taken, recorded) = take_all(&mut state, connection);
+        assert_eq!(taken, ["4", "5"]);
+        assert_eq!(recorded, ["3 pushes a connection lagged behind"]);
+    }
+
+    #[test]
+    fn a_connection_subscribed_to_nothing_loses_nothing_it_would_forward() {
+        let mut state = State::new("<vmix></vmix>\r\n".to_owned());
+        let (taken, recorded) = take_all(&mut state, SimConnectionId::FIRST);
+        assert_eq!(taken, ["4", "5"]);
+        assert!(recorded.is_empty(), "{recorded:?}");
+    }
 }

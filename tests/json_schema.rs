@@ -467,7 +467,8 @@ mod sim {
 
     use grafton_vmix::sim::{
         BareCutTiming, ClockMode, Direction, EffectKind, FadeToBlackOnTiming, GtStingerPhase,
-        ObservationDelay, OperatorAction, SimServer, UnconfiguredStreamingNotification, Variants,
+        History, ObservationDelay, OperatorAction, SimServer, UnconfiguredStreamingNotification,
+        Variants,
     };
     use serde::Deserialize;
     use serde_json::json;
@@ -484,7 +485,7 @@ mod sim {
     async fn the_records_of_a_run_match_their_schemas() {
         let sim = SimServer::builder()
             .clock(ClockMode::Manual)
-            .record_transcript(true)
+            .history(History::Full)
             .start()
             .await
             .expect("simulator");
@@ -658,6 +659,9 @@ mod sim {
             ObservationDelay::AfterNextFunction,
         ] {
             check(&delay);
+        }
+        for history in [History::Full, History::None] {
+            check(&history);
         }
         assert_eq!(
             serde_json::to_value(ObservationDelay::After(Duration::from_millis(40)))

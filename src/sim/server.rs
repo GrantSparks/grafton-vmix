@@ -22,7 +22,7 @@ use super::{
     faults::{AcceptFaults, Faults},
     observation::ObservationDelay,
     operator::{OperatorAction, ScheduleId, ScheduledOperatorAction},
-    records::{AppliedEffect, Exchange, SimConnectionId},
+    records::{AppliedEffect, Exchange, History, SimConnectionId},
     switcher::{ExchangeHook, Signals, State},
     timing::Variants,
 };
@@ -122,7 +122,7 @@ impl std::error::Error for DocumentError {}
 /// one. Unless a method changes it, the simulator serves [`BASELINE_XML`]
 /// on `127.0.0.1` at a port the system chooses, with a
 /// [`ClockMode::RealTime`] clock whose epoch is the moment it starts, the
-/// default [`Variants`], a recorded transcript, and a
+/// default [`Variants`], the [`History::Full`] history, and a
 /// [`DEFAULT_WAIT_TIMEOUT`].
 ///
 /// [`start`](Self::start) starts it, inside a Tokio runtime, and fails on a
@@ -160,7 +160,7 @@ pub struct SimServerBuilder {
     epoch: Option<Instant>,
     variants: Variants,
     wait_timeout: Duration,
-    record_transcript: bool,
+    history: History,
     on_exchange: Option<ExchangeHook>,
 }
 
@@ -173,7 +173,7 @@ impl Default for SimServerBuilder {
             epoch: None,
             variants: Variants::default(),
             wait_timeout: DEFAULT_WAIT_TIMEOUT,
-            record_transcript: true,
+            history: History::Full,
             on_exchange: None,
         }
     }
@@ -188,7 +188,7 @@ impl fmt::Debug for SimServerBuilder {
             .field("epoch", &self.epoch)
             .field("variants", &self.variants)
             .field("wait_timeout", &self.wait_timeout)
-            .field("record_transcript", &self.record_transcript)
+            .field("history", &self.history)
             .field("on_exchange", &self.on_exchange.is_some())
             .finish()
     }
@@ -245,17 +245,16 @@ impl SimServerBuilder {
         self
     }
 
-    /// Keep transcript rows for [`SimServer::transcript`] and
-    /// [`SimServer::wait_for_exchange`]; on by default.
+    /// Keep the records `history` names: [`History::Full`] by default.
     ///
-    /// The transcript holds a copy of every byte exchanged, so it grows
-    /// without bound: a client polling `XML` ten times a second adds about a
-    /// quarter of a gigabyte an hour against the baseline document. Turn it
-    /// off for a long-running server, and use
-    /// [`on_exchange`](Self::on_exchange) to see the rows. Commands and
-    /// applied effects are recorded either way.
-    pub fn record_transcript(mut self, record: bool) -> Self {
-        self.record_transcript = record;
+    /// The full history holds a copy of every byte exchanged, every command
+    /// and every applied effect, so it grows without bound: a client polling
+    /// `XML` ten times a second adds about a quarter of a gigabyte an hour
+    /// against the baseline document. A long-running server keeps
+    /// [`History::None`], and uses [`on_exchange`](Self::on_exchange) to see
+    /// the rows.
+    pub fn history(mut self, history: History) -> Self {
+        self.history = history;
         self
     }
 
@@ -288,7 +287,7 @@ impl SimServerBuilder {
         let address = listener.local_addr().map_err(StartError::Listen)?;
         let mut state = State::new(xml);
         state.variants = self.variants;
-        state.record_transcript = self.record_transcript;
+        state.history = self.history;
         state.on_exchange = self.on_exchange;
         let inner = Arc::new(Inner {
             signals: state.signals.clone(),
@@ -435,10 +434,11 @@ async fn accept(listener: TcpListener, inner: Arc<Inner>) {
                 };
                 let id = next;
                 next = next.next();
+                let peer = canonical_peer(peer);
                 {
                     let mut state = inner.state.lock().await;
                     state.connections.insert(id);
-                    state.peers.insert(canonical_peer(peer), id);
+                    state.peers.accepted(peer, id);
                     state.faults.accepted(id);
                 }
                 let inner = Arc::clone(&inner);
@@ -446,6 +446,7 @@ async fn accept(listener: TcpListener, inner: Arc<Inner>) {
                     let _ = connection::serve(stream, Arc::clone(&inner), id).await;
                     let mut state = inner.state.lock().await;
                     state.connections.remove(&id);
+                    state.peers.closed(peer, id);
                     state.subscribed.remove(&id);
                     state.faults.connections.remove(&id);
                     inner.signals.changed.notify_waiters();
@@ -528,17 +529,16 @@ impl SimServer {
         self.address
     }
 
-    /// The latest connection accepted from `peer`, even if it has closed.
-    /// IPv4 and IPv4-mapped IPv6 addresses match the same peer.
-    /// This works with or without transcript recording.
+    /// The latest connection accepted from `peer`, open or among the last
+    /// 1,024 to close, whatever the [`History`]. IPv4 and IPv4-mapped IPv6
+    /// addresses match the same peer.
     pub async fn connection_from(&self, peer: SocketAddr) -> Option<SimConnectionId> {
         self.inner
             .state
             .lock()
             .await
             .peers
-            .get(&canonical_peer(peer))
-            .copied()
+            .get(canonical_peer(peer))
     }
 
     /// Zero of every time the simulator records.
@@ -554,13 +554,14 @@ impl SimServer {
     }
 
     /// Every command line received, on any connection, in order of receipt
-    /// and without its line ending.
+    /// and without its line ending. Empty with [`History::None`].
     pub async fn commands(&self) -> Vec<String> {
         self.inner.state.lock().await.commands.clone()
     }
 
     /// The text after `FUNCTION ` for each command that names a function,
-    /// in order of receipt. [`Self::commands`] keeps the full lines.
+    /// in order of receipt. [`Self::commands`] keeps the full lines. Empty
+    /// with [`History::None`].
     pub async fn functions(&self) -> Vec<String> {
         self.inner
             .state
@@ -576,13 +577,13 @@ impl SimServer {
     }
 
     /// Every byte received and sent, in order, one row per command line or
-    /// write. Empty when [`SimServerBuilder::record_transcript`] turned
-    /// recording off.
+    /// write. Empty with [`History::None`]:
+    /// [`SimServerBuilder::on_exchange`] still sees each row.
     pub async fn transcript(&self) -> Vec<Exchange> {
         self.inner.state.lock().await.transcript.clone()
     }
 
-    /// Every effect applied so far, in order.
+    /// Every effect applied so far, in order. Empty with [`History::None`].
     pub async fn applied_effects(&self) -> Vec<AppliedEffect> {
         self.inner.state.lock().await.applied.clone()
     }
@@ -601,7 +602,7 @@ impl SimServer {
     /// and changes nothing, so a test that passes while this list is not
     /// empty relied on behaviour that was not captured. The
     /// [module documentation](super#uncharacterised-requests) lists the
-    /// common cases.
+    /// common cases. The list is kept whatever the [`History`].
     pub async fn uncharacterised(&self) -> Vec<String> {
         let state = self.inner.state.lock().await;
         state.uncharacterised_requests.iter().cloned().collect()
@@ -613,7 +614,8 @@ impl SimServer {
 /// [`SimServerBuilder::wait_timeout`] set another.
 impl SimServer {
     /// Return the first received command line, without its line ending,
-    /// that matches `predicate`, waiting up to the wait timeout for one.
+    /// that matches `predicate`, waiting up to the wait timeout for one. It
+    /// reads the kept commands, so it times out with [`History::None`].
     ///
     /// Commands received before the call count. A later check may visit
     /// the same command again.
@@ -638,8 +640,7 @@ impl SimServer {
 
     /// Return the first transcript row that matches `predicate`, waiting up
     /// to the wait timeout for one. It reads the kept transcript, so it
-    /// times out when [`SimServerBuilder::record_transcript`] turned
-    /// recording off.
+    /// times out with [`History::None`].
     ///
     /// Rows recorded before the call count. A later check may visit the
     /// same row again.
@@ -657,7 +658,8 @@ impl SimServer {
     }
 
     /// Return the first applied effect that matches `predicate`, waiting up
-    /// to the wait timeout for one to apply.
+    /// to the wait timeout for one to apply. It reads the kept effects, so it
+    /// times out with [`History::None`].
     ///
     /// Effects applied before the call count. A later check may visit the
     /// same effect again. A real-time clock applies effects as their time
@@ -896,7 +898,9 @@ impl SimServer {
     }
 
     /// Withhold the reply to the next `XML` query until the returned [`Hold`]
-    /// is released or dropped. Pushes sent meanwhile precede the reply.
+    /// is released or dropped. Pushes sent meanwhile precede the reply, but
+    /// for those a connection misses by falling more than 1,024 behind: see
+    /// [Pushes](super#pushes).
     pub async fn hold_next_xml_reply(&self) -> Hold {
         let (release, hold) = oneshot::channel();
         self.inner.state.lock().await.xml_hold = Some(hold);

@@ -1152,11 +1152,11 @@ async fn a_configured_gt_stinger_runs_its_phases_at_the_captured_times() {
 }
 
 #[tokio::test]
-async fn an_exchange_hook_sees_every_row_even_when_the_transcript_is_off() {
+async fn an_exchange_hook_sees_every_row_even_when_no_history_is_kept() {
     let (sender, receiver) = std::sync::mpsc::channel();
     let sim = SimServer::builder()
         .clock(ClockMode::Manual)
-        .record_transcript(false)
+        .history(History::None)
         .on_exchange(move |row| {
             let _ = sender.send(row.clone());
         })
@@ -1169,7 +1169,7 @@ async fn an_exchange_hook_sees_every_row_even_when_the_transcript_is_off() {
         "VERSION OK 29.0.0.47\r\n"
     );
     assert!(sim.transcript().await.is_empty());
-    assert_eq!(sim.commands().await, ["VERSION"]);
+    assert!(sim.commands().await.is_empty());
     let rows: Vec<_> = receiver.try_iter().collect();
     let bytes: Vec<_> = rows.iter().map(|row| row.bytes.as_slice()).collect();
     assert_eq!(
@@ -3599,6 +3599,12 @@ fn buses(program: u32, preview: u32) -> String {
 /// before its reply.
 async fn pushes(stream: &mut BufReader<TcpStream>) -> Vec<String> {
     send(stream, "XML").await;
+    before_xml_reply(stream).await
+}
+
+/// Read up to the end of the reply to an `XML` already sent, and return the
+/// lines before it.
+async fn before_xml_reply(stream: &mut BufReader<TcpStream>) -> Vec<String> {
     let mut lines = Vec::new();
     loop {
         let next = line(stream).await;
@@ -3989,4 +3995,269 @@ async fn no_take_pushes_an_off_on_pair_for_one_input() {
         }
     }
     assert!(unchanged > 0, "the sweep includes takes that move no bus");
+}
+
+/// What holds up a connection's reply to `XML` while pushes are sent.
+#[derive(Clone, Copy, Debug)]
+enum HeldUp {
+    /// [`SimServer::hold_next_xml_reply`], while another connection sends
+    /// the requests; released once they are answered.
+    Hold,
+    /// A one-second [`Faults::reply_delay`]. It runs on the wall clock, so
+    /// the requests' pushes are injected instead, which takes far less time.
+    ReplyDelay,
+}
+
+/// The lines `PreviewInput` of `input`, 1 or 2, pushes on [`XML`] after a
+/// `PreviewInput` of the other: two `InputPreview` events and a TALLY line.
+fn preview_pushes(input: u32) -> [String; 3] {
+    let other = 3 - input;
+    let tally = if input == 1 { "10" } else { "12" };
+    [
+        format!("ACTS OK InputPreview {other} 0"),
+        format!("ACTS OK InputPreview {input} 1"),
+        format!("TALLY OK {tally}"),
+    ]
+}
+
+/// The lines a connection subscribed to TALLY receives before its reply to
+/// `XML` and after it, while `held_up` holds that reply up through the pushes
+/// of `requests` `PreviewInput` requests alternating between inputs 1 and 2;
+/// and what the simulator then lists as uncharacterised.
+async fn around_a_held_up_reply(
+    held_up: HeldUp,
+    requests: u32,
+) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let sim = manual(XML).await;
+    let mut subscriber = connect(&sim).await;
+    let id = newest(&sim).await;
+    assert_eq!(
+        request(&mut subscriber, "SUBSCRIBE TALLY").await,
+        "SUBSCRIBE OK TALLY Subscribed\r\n"
+    );
+    assert_eq!(line(&mut subscriber).await, "TALLY OK 12\r\n");
+    let delay = Duration::from_secs(1);
+    let hold = match held_up {
+        HeldUp::Hold => Some(sim.hold_next_xml_reply().await),
+        HeldUp::ReplyDelay => {
+            sim.update_connection_faults(id, |faults| faults.reply_delay = delay)
+                .await;
+            None
+        }
+    };
+    let started = Instant::now();
+    send(&mut subscriber, "XML").await;
+    sim.wait_for_command(|command| command == "XML")
+        .await
+        .expect("the XML request");
+
+    let inputs = (0..requests).map(|request| 1 + request % 2);
+    match hold {
+        Some(hold) => {
+            let mut sender = connect(&sim).await;
+            let lines: String = inputs
+                .map(|input| format!("FUNCTION PreviewInput Input={input}\r\n"))
+                .collect();
+            sender
+                .get_mut()
+                .write_all(lines.as_bytes())
+                .await
+                .expect("requests");
+            for _ in 0..requests {
+                assert_eq!(line(&mut sender).await, OK);
+            }
+            hold.release();
+        }
+        None => {
+            for push in inputs.flat_map(preview_pushes) {
+                sim.inject_event(&push).await;
+            }
+            assert!(
+                started.elapsed() < delay,
+                "the pushes are sent while the reply waits"
+            );
+        }
+    }
+
+    let before = before_xml_reply(&mut subscriber).await;
+    sim.update_connection_faults(id, |faults| faults.reply_delay = Duration::ZERO)
+        .await;
+    // A push still to forward arrives before the reply to `VERSION`.
+    send(&mut subscriber, "VERSION").await;
+    let mut after = Vec::new();
+    loop {
+        let next = line(&mut subscriber).await;
+        if next == "VERSION OK 29.0.0.47\r\n" {
+            break;
+        }
+        after.push(next);
+    }
+    (before, after, sim.uncharacterised().await)
+}
+
+/// The 900 lines that 300 requests push fit in the 1,024 the channel
+/// buffers, and every TALLY line precedes the held-up reply. A connection
+/// held up through the 1,200 lines of 400 requests misses the first 176, 58
+/// of them TALLY lines: the loss is recorded, and the 342 TALLY lines still
+/// buffered precede the reply.
+async fn pushes_precede_a_held_up_reply_or_are_recorded_as_lost(held_up: HeldUp) {
+    for (requests, kept, recorded) in [
+        (300, 300, None),
+        (400, 342, Some("176 pushes a connection lagged behind")),
+    ] {
+        let (before, after, uncharacterised) = around_a_held_up_reply(held_up, requests).await;
+        let what = format!("{held_up:?} through {requests} requests");
+        assert_eq!(before.len(), kept, "{what}");
+        assert!(
+            before.iter().all(|line| line.starts_with("TALLY OK ")),
+            "{what}: {before:?}"
+        );
+        // The last request put input 2 on Preview.
+        assert_eq!(
+            before.last().map(String::as_str),
+            Some("TALLY OK 12\r\n"),
+            "{what}"
+        );
+        assert!(after.is_empty(), "{what}: {after:?}");
+        assert_eq!(uncharacterised, Vec::from_iter(recorded), "{what}");
+    }
+}
+
+#[tokio::test]
+async fn pushes_sent_while_an_xml_reply_is_held_precede_it_or_are_recorded_as_lost() {
+    pushes_precede_a_held_up_reply_or_are_recorded_as_lost(HeldUp::Hold).await;
+}
+
+#[tokio::test]
+async fn pushes_sent_during_a_reply_delay_precede_the_reply_or_are_recorded_as_lost() {
+    pushes_precede_a_held_up_reply_or_are_recorded_as_lost(HeldUp::ReplyDelay).await;
+}
+
+/// A real-time simulator on [`buses`]`(1, 2)`.
+async fn real_time_on_three_inputs() -> SimServer {
+    SimServer::builder()
+        .xml(buses(1, 2))
+        .start()
+        .await
+        .expect("real-time simulator")
+}
+
+/// Write `PreviewInput` and then `CutDirect` of input 3 to `sim` and close
+/// the connection without reading anything, so that the reply to
+/// `CutDirect` cannot be written.
+async fn cut_without_reading_the_reply(sim: &SimServer) {
+    let mut stream = TcpStream::connect(sim.local_addr())
+        .await
+        .expect("connection");
+    // Unread bytes make the close reset the connection.
+    stream.peek(&mut [0; 1]).await.expect("the banner");
+    stream
+        .write_all(b"FUNCTION PreviewInput Input=3\r\n")
+        .await
+        .expect("PreviewInput");
+    sim.wait_for_exchange(|row| row.bytes == OK.as_bytes())
+        .await
+        .expect("the reply to PreviewInput");
+    // `CutDirect` is performed once the connection is reset.
+    let hold = sim.hold_next_function().await;
+    stream
+        .write_all(b"FUNCTION CutDirect Input=3\r\n")
+        .await
+        .expect("CutDirect");
+    sim.wait_for_command(|command| command == "FUNCTION CutDirect Input=3")
+        .await
+        .expect("CutDirect received");
+    drop(stream);
+    hold.release();
+}
+
+/// A FUNCTION whose reply cannot be written still wakes a real-time clock,
+/// which applies its cut when it falls due, with no other request.
+#[tokio::test]
+async fn a_cut_whose_reply_cannot_be_written_applies_when_it_falls_due() {
+    let sim = real_time_on_three_inputs().await;
+    cut_without_reading_the_reply(&sim).await;
+    let cut = sim
+        .wait_for_effect(|effect| effect.kind == EffectKind::Cut { input: 3 })
+        .await
+        .expect("the cut applies");
+    assert_eq!(cut.program, Some(3));
+}
+
+/// A connection subscribed to TALLY receives the push of that cut without
+/// sending anything.
+#[tokio::test]
+async fn a_subscriber_receives_the_push_of_a_cut_whose_reply_cannot_be_written() {
+    let sim = real_time_on_three_inputs().await;
+    let mut subscriber = connect(&sim).await;
+    assert_eq!(
+        request(&mut subscriber, "SUBSCRIBE TALLY").await,
+        "SUBSCRIBE OK TALLY Subscribed\r\n"
+    );
+    assert_eq!(line(&mut subscriber).await, "TALLY OK 120\r\n");
+    cut_without_reading_the_reply(&sim).await;
+    assert_eq!(line(&mut subscriber).await, "TALLY OK 102\r\n");
+    assert_eq!(line(&mut subscriber).await, "TALLY OK 001\r\n");
+}
+
+/// With no history kept the switcher works as it does with the full
+/// history, but its records are empty and the waits that read them give up
+/// after the wait timeout. The exchange hook, `uncharacterised()` and
+/// `connection_from` work as before.
+#[tokio::test]
+async fn with_no_history_the_records_are_empty_and_their_waits_time_out() {
+    assert_eq!(History::default(), History::Full);
+    let timeout = ms(50);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let sim = SimServer::builder()
+        .xml(XML)
+        .clock(ClockMode::Manual)
+        .history(History::None)
+        .wait_timeout(timeout)
+        .on_exchange(move |row| {
+            let _ = sender.send(row.bytes.clone());
+        })
+        .start()
+        .await
+        .expect("simulator");
+    let mut stream = connect(&sim).await;
+    let id = newest(&sim).await;
+    let local = stream.get_ref().local_addr().expect("local address");
+    assert_eq!(request(&mut stream, "FUNCTION CutDirect Input=2").await, OK);
+    assert_eq!(request(&mut stream, "FUNCTION PTZMoveUp").await, OK);
+    sim.advance(ms(20)).await;
+    assert_eq!(program(&sim).await, Some(2));
+
+    assert!(sim.transcript().await.is_empty());
+    assert!(sim.commands().await.is_empty());
+    assert!(sim.functions().await.is_empty());
+    assert!(sim.applied_effects().await.is_empty());
+    let timed_out = Some(WaitError::TimedOut { timeout });
+    let started = Instant::now();
+    assert_eq!(sim.wait_for_command(|_| true).await.err(), timed_out);
+    assert_eq!(sim.wait_for_exchange(|_| true).await.err(), timed_out);
+    assert_eq!(sim.wait_for_effect(|_| true).await.err(), timed_out);
+    let waited = started.elapsed();
+    assert!(
+        waited >= timeout * 3 && waited < DEFAULT_WAIT_TIMEOUT,
+        "{waited:?}"
+    );
+
+    assert_eq!(sim.uncharacterised().await, ["PTZMoveUp"]);
+    let rows: Vec<_> = receiver.try_iter().collect();
+    assert_eq!(
+        rows,
+        [
+            b"VERSION OK 29.0.0.47\r\n".as_slice(),
+            b"FUNCTION CutDirect Input=2\r\n",
+            OK.as_bytes(),
+            b"FUNCTION PTZMoveUp\r\n",
+            OK.as_bytes(),
+        ]
+    );
+    drop(stream);
+    sim.wait_for_connection_closed(id)
+        .await
+        .expect("the client closed");
+    assert_eq!(sim.connection_from(local).await, Some(id));
 }

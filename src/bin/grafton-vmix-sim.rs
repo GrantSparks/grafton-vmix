@@ -15,7 +15,7 @@ use std::{
 };
 
 use grafton_vmix::sim::{
-    BareCutTiming, Direction, Exchange, FadeToBlackOnTiming, ObservationDelay, SimServer,
+    BareCutTiming, Direction, Exchange, FadeToBlackOnTiming, History, ObservationDelay, SimServer,
     UnconfiguredStreamingNotification, Variants,
 };
 use tokio::sync::mpsc;
@@ -249,7 +249,7 @@ async fn serve(options: Options) -> Result<(), String> {
     let mut builder = SimServer::builder()
         .bind(options.listen)
         .variants(options.variants)
-        .record_transcript(false);
+        .history(History::None);
     if let Some(path) = &options.xml {
         let xml = fs::read_to_string(path)
             .map_err(|error| format!("cannot read {}: {error}", path.display()))?;

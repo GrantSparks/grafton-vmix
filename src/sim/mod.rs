@@ -365,6 +365,9 @@
 //!   TALLY push only. Changes queued for the clock follow their inputs'
 //!   new numbers, but an operator action scheduled by number is performed
 //!   on the number it names;
+//! - the pushes a subscribed connection missed by falling more than 1,024
+//!   behind, as `<n> pushes a connection lagged behind`: see
+//!   [Pushes](#pushes);
 //! - `CreateVirtualInput` of an input that is not a Colour input, or in a
 //!   document that lists a Blank input: no capture shows whether the new
 //!   input replaces one, as a new Colour input does;
@@ -475,6 +478,15 @@
 //! the document 6 times. The simulator writes each reply whole, so its pushes
 //! fall before or after one; [`Faults::next_raw_replies`] can script the
 //! other order for a client test.
+//!
+//! Each connection receives the pushes through one buffer of the last 1,024,
+//! those it is not subscribed to included. A connection held up for longer
+//! than that many pushes, by a hold, a delay fault or a client that stopped
+//! reading, misses the oldest. While it is subscribed, and so could have
+//! observed them, [`SimServer::uncharacterised`] lists the loss as
+//! `<n> pushes a connection lagged behind`: no capture shows what vMix does
+//! with a client that falls behind. The pushes still buffered reach it in
+//! order, before the reply they precede.
 //!
 //! # Delays
 //!
@@ -681,9 +693,11 @@
 //! caused it, so a test can match them. [`SimServer::commands`] lists the
 //! command lines alone.
 //!
-//! The transcript grows with every byte. A long-running server turns it off
-//! with [`SimServerBuilder::record_transcript`] and can still see each row
-//! as it is recorded with [`SimServerBuilder::on_exchange`].
+//! These records grow with every request. A long-running server keeps none
+//! of them, with [`SimServerBuilder::history`] and [`History::None`], and
+//! can still see each row as it is recorded with
+//! [`SimServerBuilder::on_exchange`]. [`SimServer::uncharacterised`] lists
+//! what no capture characterises whatever the [`History`].
 //!
 //! # Operator console and schedules
 //!
@@ -712,7 +726,8 @@
 //! # Running standalone
 //!
 //! The `grafton-vmix-sim` binary serves the simulator on a real-time clock
-//! for any vMix client, in any language. Install it with
+//! for any vMix client, in any language. It keeps no history
+//! ([`History::None`]), so it does not grow with its traffic. Install it with
 //! `cargo install grafton-vmix --features sim`. Its flags:
 //!
 //! | Flag | Meaning | Default |
@@ -783,8 +798,8 @@ pub use self::{
     observation::ObservationDelay,
     operator::{OperatorAction, Schedule, ScheduleId, ScheduledOperatorAction},
     records::{
-        AppliedEffect, Direction, EffectKind, EffectOrigin, Exchange, GtStingerPhase, Sequence,
-        SimConnectionId,
+        AppliedEffect, Direction, EffectKind, EffectOrigin, Exchange, GtStingerPhase, History,
+        Sequence, SimConnectionId,
     },
     server::{
         DEFAULT_WAIT_TIMEOUT, DocumentError, Hold, SimServer, SimServerBuilder, StartError,

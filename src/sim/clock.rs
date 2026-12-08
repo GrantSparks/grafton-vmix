@@ -47,6 +47,11 @@ pub(super) type Step = (Duration, Action);
 impl State {
     /// Queue `action` to apply at `at`, after everything already queued for
     /// the same instant. The queue stays in due order.
+    ///
+    /// Queueing does not wake a real-time clock, which sleeps until the
+    /// earliest deadline it last read: whatever queues work then notifies
+    /// [`Signals::clock`](super::switcher::Signals::clock), on every way out,
+    /// or the clock sleeps through the new deadline.
     fn queue(
         &mut self,
         at: Duration,

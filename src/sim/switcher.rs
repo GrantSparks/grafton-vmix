@@ -3,7 +3,6 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
-    net::SocketAddr,
     sync::Arc,
     time::Duration,
 };
@@ -17,8 +16,8 @@ use super::{
     observation::{Observation, ObservationDelay, Push, Snapshot},
     operator::{Schedule, ScheduledOperatorAction},
     records::{
-        AppliedEffect, EffectKind, EffectOrigin, Exchange, GtStingerPhase, Sequence,
-        SimConnectionId,
+        AppliedEffect, EffectKind, EffectOrigin, Exchange, GtStingerPhase, History, Peers,
+        Sequence, SimConnectionId,
     },
     timing::{REMOVE_INPUT_TALLY_DELAY, Variants},
     xml::{self, Bus, OVERLAY_CHANNELS, OutputRow, Shown, Titles, attr},
@@ -110,20 +109,22 @@ pub(super) struct State {
     // Records.
     /// The last number in the sequence transcript rows and effects share.
     pub(super) sequence: Sequence,
-    /// Every applied effect, in order.
+    /// Every applied effect, in order, with the full history.
     pub(super) applied: Vec<AppliedEffect>,
-    /// Every received command line, without its line ending.
+    /// Every received command line, without its line ending, with the full
+    /// history.
     pub(super) commands: Vec<String>,
-    /// Every byte received and sent, while recording.
+    /// Every byte received and sent, with the full history.
     pub(super) transcript: Vec<Exchange>,
-    /// Whether transcript rows are kept.
-    pub(super) record_transcript: bool,
+    /// How much of the three records above is kept.
+    pub(super) history: History,
     /// Receives every transcript row, kept or not.
     pub(super) on_exchange: Option<ExchangeHook>,
     /// Connections that are open, in accept order.
     pub(super) connections: BTreeSet<SimConnectionId>,
-    /// Latest connection accepted from each peer, including closed connections.
-    pub(super) peers: BTreeMap<SocketAddr, SimConnectionId>,
+    /// Latest connection accepted from each peer, including recently closed
+    /// connections.
+    pub(super) peers: Peers,
     /// Open connections subscribed to `TALLY` or `ACTS` pushes, which can
     /// observe the pushes of a change.
     pub(super) subscribed: BTreeSet<SimConnectionId>,
@@ -575,10 +576,10 @@ impl State {
             applied: Vec::new(),
             commands: Vec::new(),
             transcript: Vec::new(),
-            record_transcript: true,
+            history: History::Full,
             on_exchange: None,
             connections: BTreeSet::new(),
-            peers: BTreeMap::new(),
+            peers: Peers::default(),
             subscribed: BTreeSet::new(),
             uncharacterised_requests: BTreeSet::new(),
             faults: FaultTable::default(),
@@ -807,7 +808,7 @@ impl State {
         }
         let sequence = self.next_sequence();
         let after = Buses::of(&self.xml);
-        self.applied.push(AppliedEffect {
+        self.record_effect(AppliedEffect {
             sequence,
             elapsed: self.time,
             origin,
