@@ -14,9 +14,9 @@ use super::{operator::Schedule, switcher::State};
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 #[cfg_attr(feature = "serde", serde(transparent))]
-pub struct ConnectionId(u64);
+pub struct SimConnectionId(u64);
 
-impl ConnectionId {
+impl SimConnectionId {
     /// The identity of the first accepted connection.
     pub(super) const FIRST: Self = Self(1);
 
@@ -32,7 +32,7 @@ impl ConnectionId {
     }
 }
 
-impl fmt::Display for ConnectionId {
+impl fmt::Display for SimConnectionId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)
     }
@@ -84,7 +84,7 @@ pub struct Exchange {
     /// Position in the sequence shared with [`AppliedEffect::sequence`].
     pub sequence: Sequence,
     /// The connection the bytes went over.
-    pub connection: ConnectionId,
+    pub connection: SimConnectionId,
     /// Time since [`SimServer::epoch`](super::SimServer::epoch), on the
     /// simulator's clock.
     #[cfg_attr(feature = "serde", serde(with = "super::millis"))]
@@ -125,7 +125,7 @@ pub enum EffectOrigin {
     /// A FUNCTION received over TCP.
     Tcp {
         /// The connection that sent it.
-        connection: ConnectionId,
+        connection: SimConnectionId,
         /// [`Exchange::sequence`] of the received command line.
         sequence: Sequence,
         /// The received command line without its line ending, exactly as
@@ -402,7 +402,7 @@ impl State {
     /// transcript when recording, and return its sequence.
     pub(super) fn record(
         &mut self,
-        connection: ConnectionId,
+        connection: SimConnectionId,
         elapsed: Duration,
         direction: Direction,
         bytes: &[u8],

@@ -17,6 +17,7 @@ the capture tool), the MSRV toolchain and the `wasm32-unknown-unknown` target
 installed with rustup. `make help` lists the narrower targets, such as `make lint`
 and `make test`.
 
+Follow the public API [conventions](src/lib.rs) when adding or changing types.
 Add tests for behaviour you change, and record user-visible changes under
 `Unreleased` in `CHANGELOG.md`.
 

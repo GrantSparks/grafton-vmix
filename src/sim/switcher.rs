@@ -3,6 +3,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
+    net::SocketAddr,
     sync::Arc,
     time::Duration,
 };
@@ -16,7 +17,8 @@ use super::{
     observation::{Observation, ObservationDelay, Push, Snapshot},
     operator::{Schedule, ScheduledOperatorAction},
     records::{
-        AppliedEffect, ConnectionId, EffectKind, EffectOrigin, Exchange, GtStingerPhase, Sequence,
+        AppliedEffect, EffectKind, EffectOrigin, Exchange, GtStingerPhase, Sequence,
+        SimConnectionId,
     },
     timing::{REMOVE_INPUT_TALLY_DELAY, Variants},
     xml::{self, Bus, OVERLAY_CHANNELS, OutputRow, Shown, Titles, attr},
@@ -119,10 +121,12 @@ pub(super) struct State {
     /// Receives every transcript row, kept or not.
     pub(super) on_exchange: Option<ExchangeHook>,
     /// Connections that are open, in accept order.
-    pub(super) connections: BTreeSet<ConnectionId>,
+    pub(super) connections: BTreeSet<SimConnectionId>,
+    /// Latest connection accepted from each peer, including closed connections.
+    pub(super) peers: BTreeMap<SocketAddr, SimConnectionId>,
     /// Open connections subscribed to `TALLY` or `ACTS` pushes, which can
     /// observe the pushes of a change.
-    pub(super) subscribed: BTreeSet<ConnectionId>,
+    pub(super) subscribed: BTreeSet<SimConnectionId>,
     /// Requested behaviour the captures do not characterise.
     pub(super) uncharacterised_requests: BTreeSet<String>,
 
@@ -574,6 +578,7 @@ impl State {
             record_transcript: true,
             on_exchange: None,
             connections: BTreeSet::new(),
+            peers: BTreeMap::new(),
             subscribed: BTreeSet::new(),
             uncharacterised_requests: BTreeSet::new(),
             faults: FaultTable::default(),

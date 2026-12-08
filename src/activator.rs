@@ -17,7 +17,7 @@
 //! The value of an on/off activator is `0` or `1`, which
 //! [`Activator::is_on`] reads. The level activators `InputVolume`,
 //! `MasterVolume` and `MasterHeadphones` carry a number from 0 to 1, which
-//! [`Activator::level`] reads: one hundredth of the gain the state document
+//! [`Activator::number`] reads: one hundredth of the gain the state document
 //! reports as `volume` (see the [state model](crate::state#volumes)). In the
 //! `bus-inputs-20261208` capture `SetVolume` with `Value=50` pushed
 //! `InputVolume 2 0.0625`, and the document read next had `volume="6.25"`
@@ -31,7 +31,6 @@
 //! left and joined them.
 
 use std::fmt;
-use std::str::FromStr;
 
 /// One activator value.
 ///
@@ -114,11 +113,11 @@ impl Activator {
     /// gain, so [`gain_to_level`](crate::state::gain_to_level) of 100 times
     /// it is the fader position.
     #[must_use]
-    pub fn level(&self) -> Option<f64> {
+    pub fn number(&self) -> Option<f64> {
         self.value
             .parse()
             .ok()
-            .filter(|level: &f64| level.is_finite())
+            .filter(|number: &f64| number.is_finite())
     }
 }
 
@@ -132,27 +131,7 @@ impl fmt::Display for Activator {
     }
 }
 
-impl FromStr for Activator {
-    type Err = ActivatorError;
-
-    fn from_str(fields: &str) -> Result<Self, Self::Err> {
-        Self::parse(fields)
-    }
-}
-
-impl TryFrom<String> for Activator {
-    type Error = ActivatorError;
-
-    fn try_from(fields: String) -> Result<Self, Self::Error> {
-        Self::parse(&fields)
-    }
-}
-
-impl From<Activator> for String {
-    fn from(activator: Activator) -> Self {
-        activator.to_string()
-    }
-}
+wire_text!(Activator, ActivatorError);
 
 /// Why activator fields were refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -188,13 +167,13 @@ mod tests {
         assert_eq!(black.is_on(), Some(true));
 
         let volume = Activator::parse("MasterVolume 1").unwrap();
-        assert_eq!(volume.level(), Some(1.0));
+        assert_eq!(volume.number(), Some(1.0));
         assert_eq!(volume.to_string(), "MasterVolume 1");
 
         let fraction = Activator::parse("MasterVolume 0.75").unwrap();
-        assert_eq!(fraction.level(), Some(0.75));
+        assert_eq!(fraction.number(), Some(0.75));
         assert_eq!(fraction.is_on(), None);
-        assert_eq!(Activator::parse("MasterVolume NaN").unwrap().level(), None);
+        assert_eq!(Activator::parse("MasterVolume NaN").unwrap().number(), None);
     }
 
     #[test]

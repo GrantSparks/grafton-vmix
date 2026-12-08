@@ -31,7 +31,7 @@
 //! comments, and attributes written `name="value"` or `name='value'`, with
 //! nothing but whitespace and comments around the root. Starting with any
 //! other document, or replacing the document with one, fails with
-//! [`std::io::ErrorKind::InvalidData`].
+//! [`DocumentError`].
 //!
 //! # Starting a simulator
 //!
@@ -49,7 +49,7 @@
 //! use tokio::net::TcpStream;
 //!
 //! # #[tokio::main(flavor = "current_thread")]
-//! # async fn main() -> std::io::Result<()> {
+//! # async fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let sim = SimServer::start().await?;
 //! let stream = TcpStream::connect(sim.local_addr()).await?;
 //! let mut stream = BufReader::new(stream);
@@ -66,8 +66,8 @@
 //! stream.read_line(&mut line).await?;
 //! assert_eq!(line, "FUNCTION OK Completed\r\n");
 //! assert_eq!(
-//!     sim.function_commands().await,
-//!     ["FUNCTION PreviewInput Input=2"]
+//!     sim.functions().await,
+//!     ["PreviewInput Input=2"]
 //! );
 //! assert!(sim.uncharacterised().await.is_empty());
 //! # Ok(())
@@ -568,7 +568,7 @@
 //! [`SimBuilder::epoch`] lets several simulators share one.
 //!
 //! The `wait_for_*` methods wait for a command, an exchange, an effect or a
-//! closed connection. They give up with [`WaitTimedOut`] after
+//! closed connection. They give up with [`WaitError`] after
 //! [`DEFAULT_WAIT_TIMEOUT`], or the limit [`SimBuilder::wait_timeout`] sets.
 //!
 //! ```
@@ -579,7 +579,7 @@
 //! use tokio::net::TcpStream;
 //!
 //! # #[tokio::main(flavor = "current_thread")]
-//! # async fn main() -> std::io::Result<()> {
+//! # async fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let sim = SimServer::builder().clock(ClockMode::Manual).start().await?;
 //! let mut stream = BufReader::new(TcpStream::connect(sim.local_addr()).await?);
 //! let mut line = String::new();
@@ -630,7 +630,7 @@
 //!   ran the function.
 //! - [`Faults::drop_function_reply_named`] drops the reply and closes the
 //!   connection only for the next FUNCTION matching the configured name.
-//! - [`Faults::ignore_next_function`] acknowledges the next FUNCTION of a
+//! - [`Faults::ignore_function_named`] acknowledges the next FUNCTION of a
 //!   name with `FUNCTION OK Completed` and performs nothing.
 //! - [`Faults::tally_reply`] answers every `TALLY` with a fixed value,
 //!   written verbatim.
@@ -638,7 +638,7 @@
 //! [`SimServer::hold_next_function`] delays the next FUNCTION, its effects
 //! and its reply, and [`SimServer::hold_next_function_reply`] performs it at
 //! once but withholds its reply, each until the returned [`Hold`] is
-//! released or dropped; [`SimServer::hold_next_xml_response`] withholds the
+//! released or dropped; [`SimServer::hold_next_xml_reply`] withholds the
 //! next `XML` reply. [`SimServer::inject_event`] pushes any line to
 //! subscribers. [`SimServer::replace_document`] serves another document from
 //! then on, with no effect recorded and nothing pushed: the switcher's state
@@ -648,7 +648,7 @@
 //!
 //! [`SimServer::transcript`] holds every byte exchanged as [`Exchange`]
 //! rows: one per command line received and one per write sent, each with
-//! its [`ConnectionId`] and time. [`SimServer::applied_effects`] lists every
+//! its [`SimConnectionId`] and time. [`SimServer::applied_effects`] lists every
 //! change to the switcher as an [`AppliedEffect`]: its [`EffectKind`], the
 //! buses before and after it, and its [`EffectOrigin`], the console or a TCP
 //! command. Rows and effects share one [`Sequence`], and a TCP effect names
@@ -758,10 +758,12 @@ pub use self::{
     observation::ObservationDelay,
     operator::{OperatorAction, Schedule, ScheduleId, ScheduledOperatorAction},
     records::{
-        AppliedEffect, ConnectionId, Direction, EffectKind, EffectOrigin, Exchange, GtStingerPhase,
-        Sequence,
+        AppliedEffect, Direction, EffectKind, EffectOrigin, Exchange, GtStingerPhase, Sequence,
+        SimConnectionId,
     },
-    server::{DEFAULT_WAIT_TIMEOUT, Hold, SimBuilder, SimServer, WaitTimedOut},
+    server::{
+        DEFAULT_WAIT_TIMEOUT, DocumentError, Hold, SimBuilder, SimServer, StartError, WaitError,
+    },
     timing::{
         BareCutTiming, FadeToBlackOnTiming, StartedTransitionTallies,
         UnconfiguredStreamingNotification, Variants,

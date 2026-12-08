@@ -100,7 +100,7 @@ async fn program(sim: &SimServer) -> Option<u32> {
 }
 
 /// The identity of the connection accepted last.
-async fn newest(sim: &SimServer) -> ConnectionId {
+async fn newest(sim: &SimServer) -> SimConnectionId {
     *sim.connections().await.last().expect("an open connection")
 }
 
@@ -139,7 +139,10 @@ async fn the_builder_stores_a_document_as_vmix_sends_it_and_rejects_others() {
         .start()
         .await
         .expect_err("not a vMix document");
-    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    assert!(matches!(
+        error,
+        super::StartError::Document(super::DocumentError::NotState)
+    ));
 }
 
 #[tokio::test]
@@ -164,7 +167,7 @@ async fn console_transition_and_catalog_actions_keep_their_origin() {
         .map(|effect| effect.kind.clone());
     assert_eq!(added, Some(EffectKind::AddColour { input: 3 }));
     assert!(sim.xml().await.contains("type=\"Colour\""));
-    sim.operate(OperatorAction::Remove(3)).await;
+    sim.operate(OperatorAction::Remove { input: 3 }).await;
     assert_eq!(sim.xml().await, original);
 
     assert!(sim.commands().await.is_empty());
@@ -204,7 +207,7 @@ async fn colour_replaces_blank_and_removal_retains_the_other_placeholder() {
     );
     let colour_key = xml::attr(&added[0], "key").expect("created colour key");
 
-    sim.operate(OperatorAction::Remove(1)).await;
+    sim.operate(OperatorAction::Remove { input: 1 }).await;
     let removed = xml::inputs(&sim.xml().await);
     assert_eq!(removed.len(), 2);
     assert_eq!(xml::attr(&removed[0], "number").as_deref(), Some("1"));
@@ -233,7 +236,7 @@ async fn console_cut_supersedes_an_earlier_pending_take() {
     let mut host = connect(&sim).await;
     assert_eq!(request(&mut host, "FUNCTION CutDirect Input=2").await, OK);
 
-    sim.operate(OperatorAction::Cut(3)).await;
+    sim.operate(OperatorAction::Cut { input: 3 }).await;
     sim.advance(ms(100)).await;
     assert_eq!(program(&sim).await, Some(3));
     assert!(
@@ -303,7 +306,7 @@ async fn an_effect_records_the_command_that_caused_it_after_the_reply() {
     assert!(effects[0].sequence > reply.sequence);
     assert_eq!(effects[0].elapsed, Duration::ZERO);
 
-    sim.operate(OperatorAction::Preview(2)).await;
+    sim.operate(OperatorAction::Preview { input: 2 }).await;
     assert_eq!(sim.applied_effects().await[1].origin, EffectOrigin::Console);
     assert_eq!(sim.commands().await.len(), 1);
 }
@@ -807,7 +810,7 @@ async fn a_line_is_answered_by_its_exact_first_word() {
     sim.advance(Duration::from_secs(1)).await;
     assert_eq!(sim.xml().await, XML);
     assert!(sim.applied_effects().await.is_empty());
-    assert!(sim.function_commands().await.is_empty());
+    assert!(sim.functions().await.is_empty());
     // The unknown first words are captured. The rest are forms no capture
     // shows, recorded once each by description.
     assert_eq!(
@@ -1114,7 +1117,7 @@ async fn waits_give_up_after_the_configured_timeout() {
     let started = Instant::now();
     let error = sim.wait_for_effect(|_| true).await.expect_err("no effect");
     assert!(started.elapsed() >= timeout);
-    assert_eq!(error.timeout(), timeout);
+    assert_eq!(error, super::WaitError::TimedOut { timeout });
     assert_eq!(
         error.to_string(),
         "the simulator did not observe the awaited event within 50ms"
@@ -1271,10 +1274,7 @@ async fn a_dropped_function_reply_closes_the_connection_after_the_function_runs(
     assert_eq!(effects.len(), 1);
     assert_eq!(effects[0].kind, EffectKind::Cut { input: 2 });
     assert_eq!(effects[0].elapsed, ms(20));
-    assert_eq!(
-        sim.function_commands().await,
-        ["FUNCTION CutDirect Input=2"]
-    );
+    assert_eq!(sim.functions().await, ["CutDirect Input=2"]);
     let sent = sim
         .transcript()
         .await
@@ -1359,7 +1359,7 @@ async fn an_ignored_function_is_acknowledged_and_changes_nothing() {
     let id = newest(&sim).await;
     assert_eq!(subscribe(&mut stream).await, "TALLY OK 12\r\n");
     let ignore = |name: &str| Faults {
-        ignore_next_function: Some(name.to_owned()),
+        ignore_function_named: Some(name.to_owned()),
         ..Faults::default()
     };
     assert!(sim.set_connection_faults(id, ignore("CutDirect")).await);
@@ -1403,12 +1403,12 @@ async fn an_ignored_function_is_acknowledged_and_changes_nothing() {
     assert_eq!(request(&mut stream, "FUNCTION PTZMoveUp Input=1").await, OK);
     assert!(sim.uncharacterised().await.is_empty());
     assert_eq!(
-        sim.function_commands().await,
+        sim.functions().await,
         [
-            "FUNCTION PreviewInput Input=1",
-            "FUNCTION CutDirect Input=2",
-            "FUNCTION CutDirect Input=2",
-            "FUNCTION PTZMoveUp Input=1",
+            "PreviewInput Input=1",
+            "CutDirect Input=2",
+            "CutDirect Input=2",
+            "PTZMoveUp Input=1",
         ]
     );
 }
@@ -1420,7 +1420,7 @@ async fn an_ignored_function_is_acknowledged_and_changes_nothing() {
 async fn a_function_line_without_a_name_after_a_single_space_performs_nothing() {
     let sim = manual(XML).await;
     sim.set_faults(Faults {
-        ignore_next_function: Some("PreviewInput".into()),
+        ignore_function_named: Some("PreviewInput".into()),
         drop_function_reply_named: Some("PreviewInput".into()),
         ..Faults::default()
     })
@@ -1445,7 +1445,8 @@ async fn a_function_line_without_a_name_after_a_single_space_performs_nothing() 
         sim.uncharacterised().await,
         ["FUNCTION without a name after a single space"]
     );
-    assert_eq!(sim.function_commands().await, lines);
+    assert!(sim.functions().await.is_empty());
+    assert_eq!(sim.commands().await, lines);
 
     // Both faults are still armed: the function they name is ignored, and
     // its reply dropped.
@@ -1475,7 +1476,7 @@ async fn a_tally_reply_is_written_verbatim_and_pushes_are_unaffected() {
 
     // The subscription's tally and the pushes report the switcher.
     assert_eq!(subscribe(&mut stream).await, "TALLY OK 12\r\n");
-    sim.operate(OperatorAction::Preview(1)).await;
+    sim.operate(OperatorAction::Preview { input: 1 }).await;
     for push in [
         "ACTS OK InputPreview 2 0\r\n",
         "ACTS OK InputPreview 1 1\r\n",
@@ -1530,7 +1531,7 @@ async fn a_replaced_document_is_served_without_an_effect_or_a_push() {
     let sim = manual(XML).await;
     let mut observer = connect(&sim).await;
     assert_eq!(subscribe(&mut observer).await, "TALLY OK 12\r\n");
-    sim.operate(OperatorAction::Preview(1)).await;
+    sim.operate(OperatorAction::Preview { input: 1 }).await;
     for push in [
         "ACTS OK InputPreview 2 0\r\n",
         "ACTS OK InputPreview 1 1\r\n",
@@ -1567,7 +1568,7 @@ async fn a_replaced_document_is_served_without_an_effect_or_a_push() {
         .replace_document("<html></html>")
         .await
         .expect_err("not a vMix document");
-    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    assert_eq!(error, super::DocumentError::NotState);
     assert_eq!(sim.xml().await, served);
 }
 
@@ -1618,7 +1619,7 @@ async fn a_replaced_document_is_observed_at_once_while_effects_are_held() {
     assert_eq!(subscribe(&mut observer).await, "TALLY OK 12\r\n");
     sim.set_observation_delay(ObservationDelay::After(ms(100)))
         .await;
-    sim.operate(OperatorAction::Preview(1)).await;
+    sim.operate(OperatorAction::Preview { input: 1 }).await;
     assert_eq!(request(&mut observer, "TALLY").await, "TALLY OK 12\r\n");
 
     let replacement = replacement();
@@ -1770,7 +1771,7 @@ async fn a_take_onto_a_bus_that_holds_no_input_is_uncharacterised() {
         ),
         (
             "active",
-            Take::Operator(OperatorAction::Cut(2)),
+            Take::Operator(OperatorAction::Cut { input: 2 }),
             unrecorded("a Program change"),
         ),
         (
@@ -1795,7 +1796,7 @@ async fn a_take_onto_a_bus_that_holds_no_input_is_uncharacterised() {
         ),
         (
             "preview",
-            Take::Operator(OperatorAction::Preview(2)),
+            Take::Operator(OperatorAction::Preview { input: 2 }),
             unrecorded("a Preview change"),
         ),
         (
@@ -2322,7 +2323,7 @@ async fn removing_an_input_before_preview_moves_preview_with_its_input() {
     }
 
     let sim = manual(BASELINE_XML).await;
-    sim.operate(OperatorAction::Remove(2)).await;
+    sim.operate(OperatorAction::Remove { input: 2 }).await;
     assert_eq!(
         (program(&sim).await, preview(&sim).await),
         (Some(1), Some(3))
@@ -2346,7 +2347,7 @@ async fn removing_an_input_before_an_overlay_moves_the_overlay_with_its_input() 
     assert_eq!(preview(&sim).await, Some(3));
     assert_eq!(title(&sim, 3).await, "NDI Camera4 (Chan 1)");
 
-    sim.operate(OperatorAction::Remove(2)).await;
+    sim.operate(OperatorAction::Remove { input: 2 }).await;
     assert_eq!(xml::overlay(&sim.xml().await, 1), Some(3));
     assert_eq!(title(&sim, 3).await, "NDI Camera5 (Chan 1)");
     assert!(sim.uncharacterised().await.is_empty());
@@ -2386,7 +2387,7 @@ async fn removing_an_input_on_a_bus_changes_nothing_and_is_uncharacterised() {
         let mut host = connect(&sim).await;
         let command = format!("FUNCTION RemoveInput Input={input}");
         acknowledged(&sim, &mut host, &[&command]).await;
-        sim.operate(OperatorAction::Remove(input)).await;
+        sim.operate(OperatorAction::Remove { input }).await;
         assert_eq!(sim.xml().await, before, "input {input}");
         assert_eq!(sim.applied_effects().await.len(), effects, "input {input}");
         assert_eq!(
@@ -2430,7 +2431,7 @@ async fn a_removal_leaves_an_output_row_the_input_number_it_has() {
     assert!(removed.contains(row));
 
     // An operator's removal leaves the row as a function's does.
-    sim.operate(OperatorAction::Remove(18)).await;
+    sim.operate(OperatorAction::Remove { input: 18 }).await;
     let fewer = sim.xml().await;
     assert_eq!(xml::inputs(&fewer).len(), 18);
     assert!(fewer.contains(row));
@@ -2551,7 +2552,7 @@ async fn a_removal_renumbers_an_earlier_input_of_a_document_not_numbered_in_orde
 
     // An operator's removal of an input before the one the row names leaves
     // the row as well, and it then names no input.
-    sim.operate(OperatorAction::Remove(2)).await;
+    sim.operate(OperatorAction::Remove { input: 2 }).await;
     let fewer = sim.xml().await;
     assert_eq!(xml::inputs(&fewer).len(), 2);
     assert_eq!(xml::output_inputs(&fewer), [3]);
@@ -2581,7 +2582,7 @@ async fn a_removal_that_removes_or_renumbers_a_fading_input_is_uncharacterised()
     for input in [3, 5, 7] {
         let command = format!("FUNCTION RemoveInput Input={input}");
         assert_eq!(request(&mut stream, &command).await, OK, "{command}");
-        sim.operate(OperatorAction::Remove(input)).await;
+        sim.operate(OperatorAction::Remove { input }).await;
         assert_eq!(sim.xml().await, fading, "input {input}");
     }
     assert_eq!(
@@ -2932,7 +2933,10 @@ async fn only_the_captured_removal_of_the_program_input_is_modelled() {
             &format!("<preview>{preview_input}</preview><active>{program_input}</active>"),
         );
         let sim = manual(&moved).await;
-        sim.operate(OperatorAction::Remove(program_input)).await;
+        sim.operate(OperatorAction::Remove {
+            input: program_input,
+        })
+        .await;
         assert_eq!(sim.xml().await, moved);
         assert_eq!(sim.uncharacterised().await.len(), 1);
     }
@@ -2940,7 +2944,7 @@ async fn only_the_captured_removal_of_the_program_input_is_modelled() {
     // Nor was Program removed with more than two inputs, or while an overlay
     // shows it.
     let mut crowded = manual(BASELINE_XML).await;
-    crowded.operate(OperatorAction::Remove(1)).await;
+    crowded.operate(OperatorAction::Remove { input: 1 }).await;
     assert_eq!(xml::inputs(&crowded.xml().await).len(), 21);
     crowded = manual(original).await;
     crowded
@@ -2949,7 +2953,7 @@ async fn only_the_captured_removal_of_the_program_input_is_modelled() {
             input: Some(1),
         })
         .await;
-    crowded.operate(OperatorAction::Remove(1)).await;
+    crowded.operate(OperatorAction::Remove { input: 1 }).await;
     assert_eq!(xml::inputs(&crowded.xml().await).len(), 2);
     assert_eq!(xml::overlay(&crowded.xml().await, 1), Some(1));
     assert_eq!(crowded.uncharacterised().await.len(), 1);
@@ -3025,7 +3029,7 @@ async fn a_removed_input_goes_after_the_removal_delay_and_its_tally_push_follows
 
     // An operator's removal is immediate, and its TALLY push follows as
     // late.
-    sim.operate(OperatorAction::Remove(20)).await;
+    sim.operate(OperatorAction::Remove { input: 20 }).await;
     assert_eq!(pushes(&mut stream).await, ["ACTS OK InputPlaying 20 0\r\n"]);
     assert_eq!(xml::inputs(&sim.xml().await).len(), 19);
     sim.advance(REMOVE_INPUT_TALLY_DELAY - moment).await;
@@ -3449,8 +3453,8 @@ async fn a_built_title_with_a_line_break_or_tab_reads_as_one_line() {
 async fn an_operator_action_naming_an_unlisted_input_changes_nothing() {
     let missing = 99;
     let actions = [
-        ("preview", OperatorAction::Preview(missing)),
-        ("cut", OperatorAction::Cut(missing)),
+        ("preview", OperatorAction::Preview { input: missing }),
+        ("cut", OperatorAction::Cut { input: missing }),
         (
             "transition",
             OperatorAction::Transition {
@@ -3458,7 +3462,7 @@ async fn an_operator_action_naming_an_unlisted_input_changes_nothing() {
                 duration: ms(500),
             },
         ),
-        ("removal", OperatorAction::Remove(missing)),
+        ("removal", OperatorAction::Remove { input: missing }),
         (
             "overlay",
             OperatorAction::Overlay {
@@ -3839,14 +3843,14 @@ async fn a_transition_button_or_bare_fade_with_preview_on_program_changes_nothin
 async fn an_operator_take_that_leaves_a_bus_pushes_what_the_function_does() {
     // `Preview` of the input on Preview: a TALLY push, as `PreviewInput`.
     let (sim, mut stream) = subscribed(XML).await;
-    sim.operate(OperatorAction::Preview(2)).await;
+    sim.operate(OperatorAction::Preview { input: 2 }).await;
     assert_eq!(pushes(&mut stream).await, ["TALLY OK 12\r\n"]);
     assert_eq!(sim.xml().await, XML);
     assert!(sim.applied_effects().await.is_empty());
     assert!(sim.uncharacterised().await.is_empty());
 
     // `Cut` of the input on Program: nothing, as `CutDirect`.
-    sim.operate(OperatorAction::Cut(1)).await;
+    sim.operate(OperatorAction::Cut { input: 1 }).await;
     assert!(pushes(&mut stream).await.is_empty());
     assert_eq!(sim.xml().await, XML);
     assert!(sim.applied_effects().await.is_empty());
@@ -3873,8 +3877,8 @@ async fn an_operator_take_that_leaves_a_bus_pushes_what_the_function_does() {
 async fn an_operator_action_on_an_input_on_both_buses_changes_nothing() {
     let same = buses(1, 1);
     let (sim, mut stream) = subscribed(&same).await;
-    sim.operate(OperatorAction::Cut(1)).await;
-    sim.operate(OperatorAction::Preview(1)).await;
+    sim.operate(OperatorAction::Cut { input: 1 }).await;
+    sim.operate(OperatorAction::Preview { input: 1 }).await;
     assert_eq!(pushes(&mut stream).await, ["TALLY OK 100\r\n"]);
     assert_eq!(sim.xml().await, same);
     assert!(sim.applied_effects().await.is_empty());
@@ -3906,8 +3910,8 @@ async fn no_take_pushes_an_off_on_pair_for_one_input() {
         ] {
             takes.push(Take::Function(request_line));
         }
-        takes.push(Take::Operator(OperatorAction::Preview(input)));
-        takes.push(Take::Operator(OperatorAction::Cut(input)));
+        takes.push(Take::Operator(OperatorAction::Preview { input }));
+        takes.push(Take::Operator(OperatorAction::Cut { input }));
         takes.push(Take::Operator(OperatorAction::Transition {
             input,
             duration: Duration::from_millis(100),

@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use super::records::ConnectionId;
+use super::records::SimConnectionId;
 
 /// Faults for connections as they are accepted. The default injects none.
 ///
@@ -21,6 +21,10 @@ use super::records::ConnectionId;
 /// faults.banner = Some(b"HELLO\r\n".to_vec());
 /// ```
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 #[non_exhaustive]
 pub struct ConnectFaults {
     /// Bytes to send instead of the banner `VERSION OK 29.0.0.47\r\n`.
@@ -28,6 +32,9 @@ pub struct ConnectFaults {
     /// Send no banner.
     pub suppress_banner: bool,
     /// Wait this long before sending the banner.
+    #[cfg_attr(feature = "serde", serde(with = "super::millis"))]
+    #[cfg_attr(feature = "schemars", schemars(with = "u64"))]
+    #[cfg_attr(feature = "ts-rs", ts(type = "number"))]
     pub banner_delay: Duration,
     /// Close each connection as soon as it is accepted, before the banner.
     /// The client's connect succeeds, and its first read sees end of file.
@@ -54,7 +61,7 @@ pub struct ConnectFaults {
 /// [`SimServer::set_faults`](super::SimServer::set_faults). It reads them
 /// before each command. The one-shot faults,
 /// [`next_function_error`](Self::next_function_error),
-/// [`ignore_next_function`](Self::ignore_next_function),
+/// [`ignore_function_named`](Self::ignore_function_named),
 /// [`drop_next_function_reply`](Self::drop_next_function_reply),
 /// [`drop_function_reply_named`](Self::drop_function_reply_named) and
 /// [`raw_replies`](Self::raw_replies), are taken from the faults it uses when
@@ -62,7 +69,7 @@ pub struct ConnectFaults {
 ///
 /// A raw reply stands in for its command, so a FUNCTION it replaces uses
 /// none of the FUNCTION faults. Of the others, `next_function_error` is
-/// checked before `ignore_next_function`. Both reply-drop faults apply to
+/// checked before `ignore_function_named`. Both reply-drop faults apply to
 /// whichever reply results, and both are consumed if they match the same
 /// FUNCTION.
 ///
@@ -70,6 +77,10 @@ pub struct ConnectFaults {
 /// [`ClockMode::Manual`](super::ClockMode::Manual): they hold back bytes on
 /// the wire, not the simulated switcher.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 #[non_exhaustive]
 pub struct Faults {
     /// Reply to the next FUNCTION with `FUNCTION ER <message>` instead of
@@ -83,7 +94,7 @@ pub struct Faults {
     /// `FUNCTION`, matched exactly, case included, as the simulator matches
     /// the functions it models. One-shot: FUNCTIONs with other names pass
     /// through and leave it in place.
-    pub ignore_next_function: Option<String>,
+    pub ignore_function_named: Option<String>,
     /// Perform the next FUNCTION as usual, then close the connection
     /// instead of writing its reply. It models a connection lost after vMix
     /// ran the function: the command and its effects are recorded, and the
@@ -107,13 +118,20 @@ pub struct Faults {
     /// command is not performed: a FUNCTION changes nothing, a subscription
     /// is not made, and `QUIT` does not close the connection. Pushes due
     /// before the reply still precede it.
+    #[cfg_attr(feature = "ts-rs", ts(as = "Vec<Vec<u8>>"))]
     pub raw_replies: VecDeque<Vec<u8>>,
     /// Wait this long before replying to each command.
+    #[cfg_attr(feature = "serde", serde(with = "super::millis"))]
+    #[cfg_attr(feature = "schemars", schemars(with = "u64"))]
+    #[cfg_attr(feature = "ts-rs", ts(type = "number"))]
     pub reply_delay: Duration,
     /// Close the connection when a command arrives after this many.
     pub close_after_commands: Option<usize>,
     /// Wait this long before replying to `XML`, after any
     /// [`reply_delay`](Self::reply_delay).
+    #[cfg_attr(feature = "serde", serde(with = "super::millis"))]
+    #[cfg_attr(feature = "schemars", schemars(with = "u64"))]
+    #[cfg_attr(feature = "ts-rs", ts(type = "number"))]
     pub xml_delay: Duration,
     /// Send each write in two parts, split at this byte offset.
     pub split_write_at: Option<usize>,
@@ -130,7 +148,7 @@ pub(super) struct FaultTable {
     /// Faults for every connection without its own.
     pub(super) server: Faults,
     /// Faults for single open connections.
-    pub(super) connections: BTreeMap<ConnectionId, Faults>,
+    pub(super) connections: BTreeMap<SimConnectionId, Faults>,
     /// Faults for the next connection accepted, as its own.
     pub(super) next_connection: Option<Faults>,
 }
@@ -138,19 +156,19 @@ pub(super) struct FaultTable {
 impl FaultTable {
     /// Give connection `id`, just accepted, the faults set for the next
     /// connection, if any, as its own.
-    pub(super) fn accepted(&mut self, id: ConnectionId) {
+    pub(super) fn accepted(&mut self, id: SimConnectionId) {
         if let Some(faults) = self.next_connection.take() {
             self.connections.insert(id, faults);
         }
     }
 
     /// The faults connection `id` uses: its own, or the server-wide ones.
-    pub(super) fn of(&self, id: ConnectionId) -> &Faults {
+    pub(super) fn of(&self, id: SimConnectionId) -> &Faults {
         self.connections.get(&id).unwrap_or(&self.server)
     }
 
     /// The faults connection `id` uses, to take a one-shot fault from.
-    pub(super) fn of_mut(&mut self, id: ConnectionId) -> &mut Faults {
+    pub(super) fn of_mut(&mut self, id: SimConnectionId) -> &mut Faults {
         match self.connections.get_mut(&id) {
             Some(faults) => faults,
             None => &mut self.server,
@@ -164,7 +182,7 @@ mod tests {
 
     #[test]
     fn a_connection_uses_its_own_faults_or_the_servers() {
-        let first = ConnectionId::FIRST;
+        let first = SimConnectionId::FIRST;
         let second = first.next();
         let mut table = FaultTable::default();
         table.server.reply_delay = Duration::from_millis(5);
@@ -187,7 +205,7 @@ mod tests {
 
     #[test]
     fn next_connection_faults_go_to_one_accepted_connection() {
-        let first = ConnectionId::FIRST;
+        let first = SimConnectionId::FIRST;
         let second = first.next();
         let mut table = FaultTable::default();
         table.server.reply_delay = Duration::from_millis(5);

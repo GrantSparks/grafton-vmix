@@ -8,7 +8,8 @@ use crate::activator::ActivatorError;
 use crate::client::DisconnectReason;
 use crate::endpoint::{Endpoint, EndpointError};
 use crate::function::CommandError;
-use crate::state::ParseError;
+use crate::gate::Disposition;
+use crate::state::{State, StateError};
 use crate::tally::TallyError;
 
 /// An error from a [`Client`](crate::Client) operation.
@@ -39,8 +40,8 @@ pub enum Error {
     /// The connection ended while the command ran: after it was written, or
     /// while it may have been. The reason says why the connection ended. For
     /// a function, vMix may or may not have run it.
-    #[error("the connection was lost")]
-    ConnectionLost(#[source] DisconnectReason),
+    #[error("the connection ended before the command outcome was known")]
+    OutcomeUnknown(#[source] DisconnectReason),
 
     /// The connection ended before the command was written.
     #[error("the connection ended before the command was sent")]
@@ -54,10 +55,18 @@ pub enum Error {
     #[error(transparent)]
     Endpoint(#[from] EndpointError),
 
-    /// The reply is not a state document: malformed XML, or a root element
-    /// other than `<vmix>`. The connection stays open.
+    /// The reply failed to parse as a state document. The connection stays open.
     #[error("invalid state document")]
-    Parse(#[from] ParseError),
+    State(#[from] StateError),
+
+    /// The deadline expired while waiting for a matching state.
+    #[error("the vMix state predicate was not satisfied before its deadline")]
+    WaitTimedOut {
+        /// The latest valid state read before the deadline, if any.
+        last: Option<Box<State>>,
+        /// Why the most recent completed read was skipped, if it was.
+        skipped: Option<Box<Error>>,
+    },
 
     /// A tally reply has invalid digits. The connection stays open.
     #[error("invalid tally reply")]
@@ -66,6 +75,30 @@ pub enum Error {
     /// An activator reply is malformed. The connection stays open.
     #[error("invalid activator reply")]
     Activator(#[from] ActivatorError),
+}
+
+impl Error {
+    /// The command's disposition when the error describes its delivery.
+    ///
+    /// [`Disposition::Unsent`] means the command can be sent again without
+    /// repeating a command that vMix might already have run.
+    #[must_use]
+    pub fn disposition(&self) -> Option<Disposition> {
+        match self {
+            Self::NotConnected | Self::ConnectionEnded | Self::Command(_) => {
+                Some(Disposition::Unsent)
+            }
+            Self::Rejected(_) => Some(Disposition::Rejected),
+            Self::OutcomeUnknown(_) => Some(Disposition::Unknown),
+            Self::Connect(_)
+            | Self::Superseded
+            | Self::Endpoint(_)
+            | Self::State(_)
+            | Self::WaitTimedOut { .. }
+            | Self::Tally(_)
+            | Self::Activator(_) => None,
+        }
+    }
 }
 
 /// Lets [`Client::connect`](crate::Client::connect) take an [`Endpoint`] or
@@ -183,8 +216,11 @@ mod tests {
 
     #[test]
     fn connection_lost_returns_why_the_connection_ended() {
-        let error = Error::ConnectionLost(DisconnectReason::Closed);
-        assert_eq!(error.to_string(), "the connection was lost");
+        let error = Error::OutcomeUnknown(DisconnectReason::Closed);
+        assert_eq!(
+            error.to_string(),
+            "the connection ended before the command outcome was known"
+        );
         assert_source_not_in_text(&error, "vMix closed the connection");
     }
 
@@ -196,7 +232,7 @@ mod tests {
         let failure = reason.source().expect("a failure has a source");
         assert!(failure.is::<ConnectionError>());
         assert_source_not_in_text(failure, "reset by peer");
-        let error = Error::ConnectionLost(reason);
+        let error = Error::OutcomeUnknown(reason);
         assert_source_not_in_text(&error, "the connection failed");
     }
 }

@@ -10,9 +10,8 @@
 
 use std::time::Duration;
 
-use grafton_vmix::client::{Event, Subscription};
 use grafton_vmix::sim::SimServer;
-use grafton_vmix::{Client, Function};
+use grafton_vmix::{Client, Event, Function, Subscription};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -27,7 +26,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     client.subscribe(Subscription::Tally).await?;
 
-    client.function(Function::preview_input(2)).await?;
+    let preview = Function::preview_input(2);
+    client.function(preview.clone()).await?;
+    assert_eq!(sim.functions().await, [preview.to_string()]);
     client.function(Function::cut()).await?;
 
     // vMix acknowledges a cut before it completes; the tally push shows it.

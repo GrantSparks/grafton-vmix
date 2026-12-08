@@ -33,7 +33,7 @@ use super::{
 /// use grafton_vmix::sim::{ClockMode, Document, SimServer};
 ///
 /// # #[tokio::main(flavor = "current_thread")]
-/// # async fn main() -> std::io::Result<()> {
+/// # async fn main() -> Result<(), grafton_vmix::sim::StartError> {
 /// let xml = Document::new()
 ///     .input("Colour", "Red")
 ///     .input("Colour", "Blue & Green")

@@ -173,6 +173,7 @@ impl Function {
 
 #[cfg(test)]
 mod tests {
+    use super::super::family_tests::assert_wire;
     use std::time::Duration;
 
     use super::super::family_tests;
@@ -182,77 +183,72 @@ mod tests {
 
     #[test]
     fn cut_line() {
-        assert_eq!(Function::cut().line(), "FUNCTION Cut\r\n");
-        assert_eq!(Function::cut().input(3).line(), "FUNCTION Cut Input=3\r\n");
+        assert_wire(Function::cut(), "FUNCTION Cut\r\n");
+        assert_wire(Function::cut().input(3), "FUNCTION Cut Input=3\r\n");
     }
 
     #[test]
     fn active_input_line() {
-        assert_eq!(
-            Function::active_input(3).line(),
-            "FUNCTION ActiveInput Input=3\r\n"
+        assert_wire(
+            Function::active_input(3),
+            "FUNCTION ActiveInput Input=3\r\n",
         );
     }
 
     #[test]
     fn fade_line() {
-        assert_eq!(
-            Function::fade().input(3).duration(HALF_SECOND).line(),
-            "FUNCTION Fade Input=3&Duration=500\r\n"
+        assert_wire(
+            Function::fade().input(3).duration(HALF_SECOND),
+            "FUNCTION Fade Input=3&Duration=500\r\n",
         );
-        assert_eq!(Function::fade().line(), "FUNCTION Fade\r\n");
-        assert_eq!(
+        assert_wire(Function::fade(), "FUNCTION Fade\r\n");
+        assert_wire(
             Function::fade()
                 .duration(HALF_SECOND)
-                .input(InputRef::Key("f9166db7-afdc-4f6e-b7e3-fea6a765d176".into()))
-                .line(),
-            "FUNCTION Fade Duration=500&Input=f9166db7%2Dafdc%2D4f6e%2Db7e3%2Dfea6a765d176\r\n"
+                .input(InputRef::Key("f9166db7-afdc-4f6e-b7e3-fea6a765d176".into())),
+            "FUNCTION Fade Duration=500&Input=f9166db7%2Dafdc%2D4f6e%2Db7e3%2Dfea6a765d176\r\n",
         );
-        assert_eq!(
-            Function::fade()
-                .duration(Duration::from_micros(2_000_999))
-                .line(),
-            "FUNCTION Fade Duration=2000\r\n"
+        assert_wire(
+            Function::fade().duration(Duration::from_micros(2_000_999)),
+            "FUNCTION Fade Duration=2000\r\n",
         );
     }
 
     #[test]
     fn zoom_line() {
-        assert_eq!(
-            Function::zoom().input(3).duration(HALF_SECOND).line(),
-            "FUNCTION Zoom Input=3&Duration=500\r\n"
+        assert_wire(
+            Function::zoom().input(3).duration(HALF_SECOND),
+            "FUNCTION Zoom Input=3&Duration=500\r\n",
         );
     }
 
     #[test]
     fn wipe_line() {
-        assert_eq!(
-            Function::wipe().input(3).duration(HALF_SECOND).line(),
-            "FUNCTION Wipe Input=3&Duration=500\r\n"
+        assert_wire(
+            Function::wipe().input(3).duration(HALF_SECOND),
+            "FUNCTION Wipe Input=3&Duration=500\r\n",
         );
     }
 
     #[test]
     fn slide_line() {
-        assert_eq!(
-            Function::slide().input(3).duration(HALF_SECOND).line(),
-            "FUNCTION Slide Input=3&Duration=500\r\n"
+        assert_wire(
+            Function::slide().input(3).duration(HALF_SECOND),
+            "FUNCTION Slide Input=3&Duration=500\r\n",
         );
     }
 
     #[test]
     fn merge_line() {
-        assert_eq!(
-            Function::merge()
-                .input(InputRef::Title("Camera 2".into()))
-                .line(),
-            "FUNCTION Merge Input=Camera%202\r\n"
+        assert_wire(
+            Function::merge().input(InputRef::Title("Camera 2".into())),
+            "FUNCTION Merge Input=Camera%202\r\n",
         );
     }
 
     #[test]
     fn fade_to_black_line() {
-        assert_eq!(Function::fade_to_black().line(), "FUNCTION FadeToBlack\r\n");
+        assert_wire(Function::fade_to_black(), "FUNCTION FadeToBlack\r\n");
     }
 
     #[test]
@@ -264,18 +260,18 @@ mod tests {
             (TransitionButton::Four, "FUNCTION Transition4\r\n"),
         ];
         for (button, line) in buttons {
-            assert_eq!(Function::transition(button).line(), line);
+            assert_wire(Function::transition(button), line);
         }
     }
 
     #[test]
     fn transition_buttons_are_numbered_one_to_four() {
-        family_tests::numbered(&TransitionButton::ALL, "transition button");
+        family_tests::numbered(&TransitionButton::ALL, "transition button", 1);
     }
 
     #[test]
     fn stingers_are_numbered_one_to_eight() {
-        family_tests::numbered(&Stinger::ALL, "stinger");
+        family_tests::numbered(&Stinger::ALL, "stinger", 1);
     }
 
     #[cfg(feature = "serde")]
@@ -300,14 +296,11 @@ mod tests {
             (Stinger::Eight, "Stinger8"),
         ];
         for (stinger, name) in stingers {
-            assert_eq!(
-                Function::stinger(stinger).input(3).line(),
-                format!("FUNCTION {name} Input=3\r\n")
+            assert_wire(
+                Function::stinger(stinger).input(3),
+                format!("FUNCTION {name} Input=3\r\n"),
             );
-            assert_eq!(
-                Function::stinger(stinger).line(),
-                format!("FUNCTION {name}\r\n")
-            );
+            assert_wire(Function::stinger(stinger), format!("FUNCTION {name}\r\n"));
         }
     }
 }

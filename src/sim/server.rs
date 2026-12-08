@@ -22,7 +22,7 @@ use super::{
     faults::{ConnectFaults, Faults},
     observation::ObservationDelay,
     operator::{OperatorAction, ScheduleId, ScheduledOperatorAction},
-    records::{AppliedEffect, ConnectionId, Exchange},
+    records::{AppliedEffect, Exchange, SimConnectionId},
     switcher::{ExchangeHook, Signals, State},
     timing::Variants,
 };
@@ -35,32 +35,88 @@ pub const DEFAULT_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
 /// such as when the process runs out of file descriptors.
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(50);
 
-/// A `wait_for_*` method did not see what it waited for within the
-/// simulator's wait timeout.
+/// A simulator wait failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct WaitTimedOut {
-    timeout: Duration,
+#[non_exhaustive]
+pub enum WaitError {
+    /// The awaited event was not observed within the simulator's wait timeout.
+    TimedOut {
+        /// How long the method waited.
+        timeout: Duration,
+    },
 }
 
-impl WaitTimedOut {
-    /// How long the method waited.
-    #[must_use]
-    pub fn timeout(&self) -> Duration {
-        self.timeout
-    }
-}
-
-impl fmt::Display for WaitTimedOut {
+impl fmt::Display for WaitError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "the simulator did not observe the awaited event within {:?}",
-            self.timeout
-        )
+        match self {
+            Self::TimedOut { timeout } => write!(
+                f,
+                "the simulator did not observe the awaited event within {timeout:?}"
+            ),
+        }
     }
 }
 
-impl std::error::Error for WaitTimedOut {}
+impl std::error::Error for WaitError {}
+
+/// Why a simulator could not start.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum StartError {
+    /// The listener could not be bound or its address could not be read.
+    Listen(io::Error),
+    /// The initial state document was refused.
+    Document(DocumentError),
+}
+
+impl fmt::Display for StartError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Listen(error) => error.fmt(f),
+            Self::Document(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for StartError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(match self {
+            Self::Listen(error) => error,
+            Self::Document(error) => error,
+        })
+    }
+}
+
+/// Why the simulator refused a state document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum DocumentError {
+    /// The document does not begin with `<vmix>`.
+    NotState,
+    /// The document contains markup the simulator cannot read.
+    Unreadable,
+    /// A bus or occupied overlay refers to an unlisted input. Holds the reference.
+    UnlistedInput(String),
+}
+
+impl fmt::Display for DocumentError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotState => {
+                f.write_str("expected a vMix state document, which starts with <vmix>")
+            }
+            Self::Unreadable => {
+                f.write_str("expected a vMix state document whose markup can be read to its end")
+            }
+            Self::UnlistedInput(reference) => write!(
+                f,
+                "expected a vMix state document whose buses and overlays name listed inputs: {reference}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for DocumentError {}
 
 /// Configures and starts a [`SimServer`].
 ///
@@ -75,7 +131,7 @@ impl std::error::Error for WaitTimedOut {}
 /// use grafton_vmix::sim::{ClockMode, Document, OperatorAction, SimServer};
 ///
 /// # #[tokio::main(flavor = "current_thread")]
-/// # async fn main() -> std::io::Result<()> {
+/// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let xml = Document::new().input("Colour", "A").input("Colour", "B").to_xml();
 /// let sim = SimServer::builder()
 ///     .xml(xml)
@@ -215,15 +271,18 @@ impl SimBuilder {
     ///
     /// # Errors
     ///
-    /// Fails with [`io::ErrorKind::InvalidData`] when the document does not
+    /// Fails with [`DocumentError`] when the document does not
     /// start with `<vmix>`, its markup cannot be read to its end (see the
     /// [module documentation](super)), or `<active>`, `<preview>`, an
     /// occupied overlay or a bus of another mix names an input the document
-    /// does not list, or with the error binding the listener.
-    pub async fn start(self) -> io::Result<SimServer> {
-        let xml = served_document(self.xml.as_deref().unwrap_or(BASELINE_XML))?;
-        let listener = TcpListener::bind(self.bind).await?;
-        let address = listener.local_addr()?;
+    /// does not list. Returns [`StartError::Listen`] if the listener cannot be opened.
+    pub async fn start(self) -> Result<SimServer, StartError> {
+        let xml = served_document(self.xml.as_deref().unwrap_or(BASELINE_XML))
+            .map_err(StartError::Document)?;
+        let listener = TcpListener::bind(self.bind)
+            .await
+            .map_err(StartError::Listen)?;
+        let address = listener.local_addr().map_err(StartError::Listen)?;
         let mut state = State::new(xml);
         state.variants = self.variants;
         state.record_transcript = self.record_transcript;
@@ -255,27 +314,16 @@ impl SimBuilder {
 /// document lists, as in every captured document. An output need not: vMix
 /// served rows that name no listed input (`output2-mix-sweep` in
 /// `output-parameters-20261208`).
-fn served_document(xml: &str) -> io::Result<String> {
+fn served_document(xml: &str) -> Result<String, DocumentError> {
     let xml = xml.trim_start_matches('\u{feff}').trim();
     if !xml.starts_with("<vmix>") {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "expected a vMix state document, which starts with <vmix>",
-        ));
+        return Err(DocumentError::NotState);
     }
     if !super::xml::scannable(xml) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "expected a vMix state document whose markup can be read to its end",
-        ));
+        return Err(DocumentError::Unreadable);
     }
     if let Some(reference) = super::xml::unlisted_reference(xml) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!(
-                "expected a vMix state document whose buses and overlays name listed inputs: {reference}"
-            ),
-        ));
+        return Err(DocumentError::UnlistedInput(reference));
     }
     Ok(format!("{xml}\r\n"))
 }
@@ -326,7 +374,7 @@ impl Inner {
     async fn wait_until<T>(
         &self,
         mut check: impl FnMut(&mut State) -> Option<T>,
-    ) -> Result<T, WaitTimedOut> {
+    ) -> Result<T, WaitError> {
         tokio::time::timeout(self.wait_timeout, async {
             loop {
                 // Registered before the check, so no change is missed.
@@ -338,7 +386,7 @@ impl Inner {
             }
         })
         .await
-        .map_err(|_| WaitTimedOut {
+        .map_err(|_| WaitError::TimedOut {
             timeout: self.wait_timeout,
         })
     }
@@ -357,15 +405,25 @@ impl Inner {
     }
 }
 
+/// A dual-stack listener can report an IPv4 peer as an IPv4-mapped address.
+fn canonical_peer(peer: SocketAddr) -> SocketAddr {
+    if let SocketAddr::V6(address) = peer
+        && let Some(ip) = address.ip().to_ipv4_mapped()
+    {
+        return SocketAddr::from((ip, address.port()));
+    }
+    peer
+}
+
 /// Accept connections until the server stops this task, serving each on its
 /// own task.
 async fn accept(listener: TcpListener, inner: Arc<Inner>) {
-    let mut next = ConnectionId::FIRST;
+    let mut next = SimConnectionId::FIRST;
     let mut connections = JoinSet::new();
     loop {
         tokio::select! {
             accepted = listener.accept() => {
-                let Ok((stream, _)) = accepted else {
+                let Ok((stream, peer)) = accepted else {
                     // A failed accept, such as when the process is out of
                     // file descriptors, passes: try again shortly rather than
                     // stop serving.
@@ -377,6 +435,7 @@ async fn accept(listener: TcpListener, inner: Arc<Inner>) {
                 {
                     let mut state = inner.state.lock().await;
                     state.connections.insert(id);
+                    state.peers.insert(canonical_peer(peer), id);
                     state.faults.accepted(id);
                 }
                 let inner = Arc::clone(&inner);
@@ -455,7 +514,7 @@ impl SimServer {
     /// # Errors
     ///
     /// Fails when the loopback listener cannot be bound.
-    pub async fn start() -> io::Result<Self> {
+    pub async fn start() -> Result<Self, StartError> {
         Self::builder().start().await
     }
 
@@ -464,6 +523,19 @@ impl SimServer {
     #[must_use]
     pub fn local_addr(&self) -> SocketAddr {
         self.address
+    }
+
+    /// The latest connection accepted from `peer`, even if it has closed.
+    /// IPv4 and IPv4-mapped IPv6 addresses match the same peer.
+    /// This works with or without transcript recording.
+    pub async fn connection_from(&self, peer: SocketAddr) -> Option<SimConnectionId> {
+        self.inner
+            .state
+            .lock()
+            .await
+            .peers
+            .get(&canonical_peer(peer))
+            .copied()
     }
 
     /// Zero of every time the simulator records.
@@ -484,18 +556,19 @@ impl SimServer {
         self.inner.state.lock().await.commands.clone()
     }
 
-    /// The received commands whose first word is `FUNCTION`, in order of
-    /// receipt, including those that name no function and are
-    /// [uncharacterised](Self::uncharacterised).
-    pub async fn function_commands(&self) -> Vec<String> {
+    /// The text after `FUNCTION ` for each command that names a function,
+    /// in order of receipt. [`Self::commands`] keeps the full lines.
+    pub async fn functions(&self) -> Vec<String> {
         self.inner
             .state
             .lock()
             .await
             .commands
             .iter()
-            .filter(|command| matches!(Command::parse(command), Command::Function(_)))
-            .cloned()
+            .filter_map(|line| match Command::parse(line) {
+                Command::Function(Some(_)) => line.strip_prefix("FUNCTION ").map(str::to_owned),
+                _ => None,
+            })
             .collect()
     }
 
@@ -512,7 +585,7 @@ impl SimServer {
     }
 
     /// The open connections, in the order they were accepted.
-    pub async fn connections(&self) -> Vec<ConnectionId> {
+    pub async fn connections(&self) -> Vec<SimConnectionId> {
         let state = self.inner.state.lock().await;
         state.connections.iter().copied().collect()
     }
@@ -537,15 +610,16 @@ impl SimServer {
 /// [`SimBuilder::wait_timeout`] set another.
 impl SimServer {
     /// Wait for a received command line matching `predicate` and return it.
-    /// Commands received before the call count.
+    /// Commands received before the call count. A later check may visit
+    /// the same command again.
     ///
     /// # Errors
     ///
-    /// [`WaitTimedOut`] when none arrives in time.
-    pub async fn wait_for_command<F: Fn(&str) -> bool>(
+    /// [`WaitError`] when none arrives in time.
+    pub async fn wait_for_command(
         &self,
-        predicate: F,
-    ) -> Result<String, WaitTimedOut> {
+        mut predicate: impl FnMut(&str) -> bool,
+    ) -> Result<String, WaitError> {
         self.inner
             .wait_until(|state| {
                 state
@@ -558,25 +632,27 @@ impl SimServer {
     }
 
     /// Wait for a transcript row matching `predicate` and return it. Rows
-    /// recorded before the call count.
+    /// recorded before the call count. A later check may visit the same
+    /// row again.
     ///
     /// It reads the kept transcript, so it times out when
     /// [`SimBuilder::record_transcript`] turned recording off.
     ///
     /// # Errors
     ///
-    /// [`WaitTimedOut`] when none is recorded in time.
-    pub async fn wait_for_exchange<F: Fn(&Exchange) -> bool>(
+    /// [`WaitError`] when none is recorded in time.
+    pub async fn wait_for_exchange(
         &self,
-        predicate: F,
-    ) -> Result<Exchange, WaitTimedOut> {
+        mut predicate: impl FnMut(&Exchange) -> bool,
+    ) -> Result<Exchange, WaitError> {
         self.inner
             .wait_until(|state| state.transcript.iter().find(|row| predicate(row)).cloned())
             .await
     }
 
     /// Wait for an applied effect matching `predicate` and return it.
-    /// Effects applied before the call count.
+    /// Effects applied before the call count. A later check may visit the
+    /// same effect again.
     ///
     /// A real-time clock applies effects as their time comes, and each check
     /// first applies those whose time has come. A manual clock applies
@@ -584,11 +660,11 @@ impl SimServer {
     ///
     /// # Errors
     ///
-    /// [`WaitTimedOut`] when none applies in time.
-    pub async fn wait_for_effect<F: Fn(&AppliedEffect) -> bool>(
+    /// [`WaitError`] when none applies in time.
+    pub async fn wait_for_effect(
         &self,
-        predicate: F,
-    ) -> Result<AppliedEffect, WaitTimedOut> {
+        mut predicate: impl FnMut(&AppliedEffect) -> bool,
+    ) -> Result<AppliedEffect, WaitError> {
         self.inner
             .wait_until(|state| {
                 self.inner.synchronize(state);
@@ -606,11 +682,11 @@ impl SimServer {
     ///
     /// # Errors
     ///
-    /// [`WaitTimedOut`] when it is still open in time.
+    /// [`WaitError`] when it is still open in time.
     pub async fn wait_for_connection_closed(
         &self,
-        connection: ConnectionId,
-    ) -> Result<(), WaitTimedOut> {
+        connection: SimConnectionId,
+    ) -> Result<(), WaitError> {
         self.inner
             .wait_until(|state| (!state.connections.contains(&connection)).then_some(()))
             .await
@@ -705,7 +781,7 @@ impl SimServer {
     /// whether the connection was open: faults for one that is not are
     /// discarded. [`SimServer::set_next_connection_faults`] gives the next
     /// connection accepted its own.
-    pub async fn set_connection_faults(&self, connection: ConnectionId, faults: Faults) -> bool {
+    pub async fn set_connection_faults(&self, connection: SimConnectionId, faults: Faults) -> bool {
         let mut state = self.inner.state.lock().await;
         let open = state.connections.contains(&connection);
         if open {
@@ -747,7 +823,7 @@ impl SimServer {
 
     /// Withhold the reply to the next `XML` query until the returned [`Hold`]
     /// is released or dropped. Pushes sent meanwhile precede the reply.
-    pub async fn hold_next_xml_response(&self) -> Hold {
+    pub async fn hold_next_xml_reply(&self) -> Hold {
         let (release, hold) = oneshot::channel();
         self.inner.state.lock().await.xml_hold = Some(hold);
         Hold { release }
@@ -783,12 +859,12 @@ impl SimServer {
     ///
     /// # Errors
     ///
-    /// Fails with [`io::ErrorKind::InvalidData`] when the document does not
+    /// Fails with [`DocumentError`] when the document does not
     /// start with `<vmix>`, its markup cannot be read to its end (see the
     /// [module documentation](super)), or `<active>`, `<preview>`, an
     /// occupied overlay or a bus of another mix names an input the document
     /// does not list, and then changes nothing.
-    pub async fn replace_document(&self, xml: impl Into<String>) -> io::Result<()> {
+    pub async fn replace_document(&self, xml: impl Into<String>) -> Result<(), DocumentError> {
         let xml = served_document(&xml.into())?;
         self.inner.synchronized().await.replace_document(xml);
         Ok(())
@@ -825,7 +901,9 @@ mod tests {
     async fn console_clock_advances_and_a_pending_transition_releases_a_dropped_server() {
         let simulator = real_time().await;
         let before = simulator.inner.epoch.elapsed();
-        simulator.operate(OperatorAction::Preview(1)).await;
+        simulator
+            .operate(OperatorAction::Preview { input: 1 })
+            .await;
         assert!(simulator.applied_effects().await[0].elapsed >= before);
 
         let transition = OperatorAction::Transition {
@@ -844,9 +922,11 @@ mod tests {
         simulator
             .set_observation_delay(ObservationDelay::After(Duration::from_secs(3600)))
             .await;
-        simulator.operate(OperatorAction::Preview(1)).await;
         simulator
-            .schedule(Duration::from_secs(3600), OperatorAction::Cut(2))
+            .operate(OperatorAction::Preview { input: 1 })
+            .await;
+        simulator
+            .schedule(Duration::from_secs(3600), OperatorAction::Cut { input: 2 })
             .await;
         assert_eq!(simulator.scheduled().await.len(), 1);
         assert_eq!(simulator.inner.state.lock().await.held.len(), 1);
@@ -874,7 +954,7 @@ mod tests {
         );
         for rejected in ["", "<?xml version=\"1.0\"?><vmix />", "<html></html>"] {
             let error = served_document(rejected).expect_err(rejected);
-            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(error, DocumentError::NotState);
         }
     }
 
@@ -890,7 +970,7 @@ mod tests {
             "<vmix><![CDATA[x]]></vmix>",
         ] {
             let error = served_document(rejected).expect_err(rejected);
-            assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{rejected}");
+            assert_eq!(error, DocumentError::Unreadable, "{rejected}");
             assert!(error.to_string().contains("read to its end"), "{rejected}");
         }
         let commented = "<vmix><!-- a > b --><a title='x > \"y\"' /></vmix>\r\n";
@@ -924,7 +1004,7 @@ mod tests {
             (mixed(0, 2), "<preview> of mix 2 names input 0"),
         ] {
             let error = served_document(&rejected).expect_err(named);
-            assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{named}");
+            assert_eq!(error, DocumentError::UnlistedInput(named.to_owned()));
             assert_eq!(
                 error.to_string(),
                 format!(
@@ -986,14 +1066,17 @@ mod tests {
                 .start()
                 .await
                 .expect_err("start refuses");
-            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert!(matches!(
+                error,
+                StartError::Document(DocumentError::UnlistedInput(_))
+            ));
             let sim = real_time().await;
             let before = sim.xml().await;
             let error = sim
                 .replace_document(unlisted)
                 .await
                 .expect_err("replace refuses");
-            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert!(matches!(error, DocumentError::UnlistedInput(_)));
             assert_eq!(sim.xml().await, before);
         }
 
@@ -1077,7 +1160,7 @@ mod tests {
                 .to_xml(),
         ] {
             let error = served_document(&xml).expect_err("an unlisted bus");
-            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert!(matches!(error, DocumentError::UnlistedInput(_)));
         }
     }
 }

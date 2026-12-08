@@ -14,7 +14,9 @@ mod support;
 
 use std::{io, time::Duration};
 
-use grafton_vmix::sim::{ClockMode, Direction, EffectKind, SimServer, Variants};
+use grafton_vmix::sim::{
+    ClockMode, Direction, DocumentError, EffectKind, SimServer, StartError, Variants,
+};
 use support::{Client, command, connect, line, subscribe_acts, subscribe_tally};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 
@@ -258,13 +260,15 @@ async fn a_document_with_a_bus_or_overlay_on_an_unlisted_input_is_refused() {
             .start()
             .await
             .expect_err("start refuses");
-        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert!(
+            matches!(&error, StartError::Document(DocumentError::UnlistedInput(reference)) if reference == named)
+        );
         assert_eq!(error.to_string(), message);
         let error = simulator
             .replace_document(rejected)
             .await
             .expect_err("replace refuses");
-        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(error, DocumentError::UnlistedInput(named.to_owned()));
         assert_eq!(error.to_string(), message);
         assert_eq!(simulator.xml().await, served);
     }
@@ -4103,5 +4107,20 @@ async fn any_title_is_written_where_the_state_model_reads_it() {
     }
     while let Some(check) = checks.join_next().await {
         check.expect("a check that passes");
+    }
+}
+
+#[tokio::test]
+async fn start_and_replace_expose_invalid_document_kinds() {
+    let sim = SimServer::start().await.unwrap();
+    let before = sim.xml().await;
+    for (document, expected) in [
+        ("<XML />", DocumentError::NotState),
+        ("<vmix><inputs></vmix>", DocumentError::Unreadable),
+    ] {
+        let start = SimServer::builder().xml(document).start().await;
+        assert!(matches!(start, Err(StartError::Document(error)) if error == expected));
+        assert_eq!(sim.replace_document(document).await, Err(expected));
+        assert_eq!(sim.xml().await, before);
     }
 }

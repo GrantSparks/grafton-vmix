@@ -31,9 +31,9 @@ macro_rules! numbered_family {
             /// Every member, in number order.
             pub const ALL: [Self; [$(stringify!($variant)),+].len()] = [$(Self::$variant),+];
 
-            /// The number, as it appears in vMix function names.
+            /// The number vMix uses for this member.
             #[must_use]
-            pub fn number(self) -> u32 {
+            pub const fn number(self) -> u32 {
                 self as u32
             }
         }
@@ -45,16 +45,17 @@ macro_rules! numbered_family {
         }
 
         impl TryFrom<u32> for $name {
-            type Error = $crate::function::OutOfRange;
+            type Error = $crate::function::OutOfRangeError;
 
             fn try_from(number: u32) -> Result<Self, Self::Error> {
                 Self::ALL
                     .into_iter()
                     .find(|member| member.number() == number)
-                    .ok_or($crate::function::OutOfRange {
+                    .ok_or($crate::function::OutOfRangeError {
                         family: $family,
                         number,
-                        max: Self::ALL.last().map_or(0, |last| last.number()),
+                        min: Self::ALL[0].number(),
+                        max: Self::ALL[Self::ALL.len() - 1].number(),
                     })
             }
         }
@@ -70,15 +71,15 @@ mod replay;
 mod switching;
 mod titles;
 
-pub use self::audio::{AudioBus, MixBus, UnknownBus};
+pub use self::audio::{AudioBus, MixBus, UnknownBusError};
 pub use self::inputs::AddInputKind;
-pub use self::outputs::{InvalidStreamIndex, OutputSlot, OutputSource, StreamIndex};
+pub use self::outputs::{OutputSlot, OutputSource, StreamIndex};
 pub use self::overlays::OverlayChannel;
 pub use self::switching::{Stinger, TransitionButton};
 
 /// A volume clamped to vMix's 0–100 range.
-fn volume(value: u8) -> u8 {
-    value.min(100)
+fn volume(level: u8) -> u8 {
+    level.min(100)
 }
 
 impl Function {
@@ -120,32 +121,43 @@ impl Function {
 mod family_tests {
     use std::fmt::Debug;
 
-    use crate::function::{OutOfRange, UnknownBus};
+    use crate::function::{Function, OutOfRangeError, UnknownBusError};
 
-    /// Members are numbered `1..=len` in order, convert both ways, and
-    /// reject 0 and the number past the end.
-    pub(super) fn numbered<T>(all: &[T], family: &'static str)
+    /// Each catalogue wire fixture also checks the public text round trip.
+    #[track_caller]
+    pub(super) fn assert_wire(function: Function, expected: impl AsRef<str>) {
+        assert_eq!(function.line(), expected.as_ref());
+        assert_eq!(function.to_string().parse::<Function>(), Ok(function));
+    }
+
+    /// Members are consecutive from `min`, convert both ways, and
+    /// refuse numbers outside the family.
+    pub(super) fn numbered<T>(all: &[T], family: &'static str, min: u32)
     where
-        T: Copy + Debug + PartialEq + Into<u32> + TryFrom<u32, Error = OutOfRange>,
+        T: Copy + Debug + PartialEq + Into<u32> + TryFrom<u32, Error = OutOfRangeError>,
     {
-        let max = u32::try_from(all.len()).unwrap();
-        for (member, number) in all.iter().copied().zip(1..) {
+        let max = min + u32::try_from(all.len()).unwrap() - 1;
+        for (member, number) in all.iter().copied().zip(min..) {
             assert_eq!(member.into(), number);
             assert_eq!(T::try_from(number), Ok(member));
         }
-        for number in [0, max + 1, u32::MAX] {
+        for number in min.checked_sub(1).into_iter().chain([max + 1, u32::MAX]) {
             assert_eq!(
                 T::try_from(number),
-                Err(OutOfRange {
+                Err(OutOfRangeError {
                     family,
                     number,
+                    min,
                     max
                 })
             );
         }
         assert_eq!(
             T::try_from(max + 1).unwrap_err().to_string(),
-            format!("{family} {} does not exist; the range is 1-{max}", max + 1)
+            format!(
+                "{family} {} does not exist; the range is {min}-{max}",
+                max + 1
+            )
         );
     }
 
@@ -153,7 +165,7 @@ mod family_tests {
     /// a letter that is not a bus.
     pub(super) fn lettered<T>(all: &[T], letters: &str)
     where
-        T: Copy + Debug + PartialEq + Into<char> + TryFrom<char, Error = UnknownBus>,
+        T: Copy + Debug + PartialEq + Into<char> + TryFrom<char, Error = UnknownBusError>,
     {
         assert_eq!(all.len(), letters.chars().count());
         for (member, letter) in all.iter().copied().zip(letters.chars()) {
@@ -162,7 +174,7 @@ mod family_tests {
             assert_eq!(T::try_from(letter.to_ascii_lowercase()), Ok(member));
         }
         for other in ['H', 'h', 'Z', '1', ' ', 'é'] {
-            assert_eq!(T::try_from(other), Err(UnknownBus { letter: other }));
+            assert_eq!(T::try_from(other), Err(UnknownBusError { letter: other }));
         }
     }
 
@@ -181,37 +193,38 @@ mod family_tests {
 
 #[cfg(test)]
 mod tests {
+    use super::family_tests::assert_wire;
     use super::*;
 
     #[test]
     fn preview_input_line() {
-        assert_eq!(
-            Function::preview_input(2).line(),
-            "FUNCTION PreviewInput Input=2\r\n"
+        assert_wire(
+            Function::preview_input(2),
+            "FUNCTION PreviewInput Input=2\r\n",
         );
     }
 
     #[test]
     fn preview_input_next_line() {
-        assert_eq!(
-            Function::preview_input_next().line(),
-            "FUNCTION PreviewInputNext\r\n"
+        assert_wire(
+            Function::preview_input_next(),
+            "FUNCTION PreviewInputNext\r\n",
         );
     }
 
     #[test]
     fn preview_input_previous_line() {
-        assert_eq!(
-            Function::preview_input_previous().line(),
-            "FUNCTION PreviewInputPrevious\r\n"
+        assert_wire(
+            Function::preview_input_previous(),
+            "FUNCTION PreviewInputPrevious\r\n",
         );
     }
 
     #[test]
     fn cut_direct_line() {
-        assert_eq!(
-            Function::cut_direct(InputRef::Number(3)).line(),
-            "FUNCTION CutDirect Input=3\r\n"
+        assert_wire(
+            Function::cut_direct(InputRef::Number(3)),
+            "FUNCTION CutDirect Input=3\r\n",
         );
     }
 

@@ -18,8 +18,9 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 
 /// Why a document was refused.
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum DocumentError {
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum XmlError {
     /// The text is not well-formed XML; the message is the XML reader's.
     #[error("malformed XML: {0}")]
     Malformed(String),
@@ -29,7 +30,9 @@ pub(crate) enum DocumentError {
     /// The root element has another name.
     #[error("root element is <{found}>, not <{expected}>")]
     WrongRoot {
+        /// The name of the root element that was read.
         found: String,
+        /// The root element expected by the parser.
         expected: &'static str,
     },
 }
@@ -38,13 +41,13 @@ pub(crate) enum DocumentError {
 pub(crate) fn parse<T: DeserializeOwned>(
     document: &str,
     root: &'static str,
-) -> Result<T, DocumentError> {
+) -> Result<T, XmlError> {
     check_root(document, root)?;
-    quick_xml::de::from_str(document).map_err(|error| DocumentError::Malformed(error.to_string()))
+    quick_xml::de::from_str(document).map_err(|error| XmlError::Malformed(error.to_string()))
 }
 
 /// Fails unless the first element of `document` is `<expected>`.
-fn check_root(document: &str, expected: &'static str) -> Result<(), DocumentError> {
+fn check_root(document: &str, expected: &'static str) -> Result<(), XmlError> {
     use quick_xml::events::Event;
 
     let mut reader = quick_xml::Reader::from_str(document);
@@ -56,15 +59,15 @@ fn check_root(document: &str, expected: &'static str) -> Result<(), DocumentErro
                 return if found == expected {
                     Ok(())
                 } else {
-                    Err(DocumentError::WrongRoot {
+                    Err(XmlError::WrongRoot {
                         found: found.to_owned(),
                         expected,
                     })
                 };
             }
-            Ok(Event::Eof) => return Err(DocumentError::NoRoot),
+            Ok(Event::Eof) => return Err(XmlError::NoRoot),
             Ok(_) => {}
-            Err(error) => return Err(DocumentError::Malformed(error.to_string())),
+            Err(error) => return Err(XmlError::Malformed(error.to_string())),
         }
     }
 }

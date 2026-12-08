@@ -13,7 +13,6 @@
 //! document, and says what a document cannot show.
 
 use std::fmt;
-use std::str::FromStr;
 
 /// The tally of one input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -158,28 +157,7 @@ impl fmt::Display for Tally {
     }
 }
 
-impl FromStr for Tally {
-    type Err = TallyError;
-
-    fn from_str(digits: &str) -> Result<Self, Self::Err> {
-        Self::parse(digits)
-    }
-}
-
-impl TryFrom<String> for Tally {
-    type Error = TallyError;
-
-    fn try_from(digits: String) -> Result<Self, Self::Error> {
-        validate(&digits)?;
-        Ok(Self { digits })
-    }
-}
-
-impl From<Tally> for String {
-    fn from(tally: Tally) -> Self {
-        tally.digits
-    }
-}
+wire_text!(Tally, TallyError);
 
 /// Fails on the first character other than `0`, `1` and `2`.
 fn validate(digits: &str) -> Result<(), TallyError> {

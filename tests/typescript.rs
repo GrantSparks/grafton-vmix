@@ -12,13 +12,13 @@
 use std::{collections::BTreeSet, fs, path::PathBuf};
 
 use grafton_vmix::{
-    Activator, Endpoint, InputRef, State, Tally,
+    Activator, Endpoint, Function, InputRef, State, Tally,
     function::{
         AddInputKind, AudioBus, MixBus, OutputSlot, OutputSource, OverlayChannel, Stinger,
         StreamIndex, TitleFieldRef, TransitionButton,
     },
     preset::{Preset, SourceReference},
-    state::{Input, InputKind, Transition},
+    state::{Input, InputKind, Playback, Transition},
     switcher::BusEffect,
     tally::TallyChange,
 };
@@ -51,6 +51,7 @@ fn types_serialized_through_a_conversion_state_their_json() {
         Tally::inline(&cfg),
         Activator::inline(&cfg),
         Endpoint::inline(&cfg),
+        Function::inline(&cfg),
     ] {
         assert_eq!(string, "string");
     }
@@ -95,11 +96,11 @@ fn durations_are_numbers_under_any_large_integer_setting() {
 #[cfg(feature = "sim")]
 #[test]
 fn simulator_identifiers_follow_the_large_integer_setting() {
-    use grafton_vmix::sim::{ConnectionId, ScheduleId, Sequence};
+    use grafton_vmix::sim::{ScheduleId, Sequence, SimConnectionId};
 
     for large_int in ["bigint", "number"] {
         let cfg = Config::new().with_large_int(large_int);
-        assert_eq!(ConnectionId::inline(&cfg), large_int);
+        assert_eq!(SimConnectionId::inline(&cfg), large_int);
         assert_eq!(ScheduleId::inline(&cfg), large_int);
         assert_eq!(Sequence::inline(&cfg), large_int);
     }
@@ -142,7 +143,9 @@ fn export_all(cfg: &Config) -> BTreeSet<String> {
     TallyChange::export_all(cfg).expect("TallyChange");
     Activator::export_all(cfg).expect("Activator");
     Endpoint::export_all(cfg).expect("Endpoint");
+    Function::export_all(cfg).expect("Function");
     InputKind::export_all(cfg).expect("InputKind");
+    Playback::export_all(cfg).expect("Playback");
     BusEffect::export_all(cfg).expect("BusEffect");
     InputRef::export_all(cfg).expect("InputRef");
     AddInputKind::export_all(cfg).expect("AddInputKind");
@@ -155,11 +158,22 @@ fn export_all(cfg: &Config) -> BTreeSet<String> {
     StreamIndex::export_all(cfg).expect("StreamIndex");
     TransitionButton::export_all(cfg).expect("TransitionButton");
     TitleFieldRef::export_all(cfg).expect("TitleFieldRef");
+    #[cfg(feature = "client")]
+    {
+        use grafton_vmix::{Backoff, ConnectionInfo, Subscription, gate::Disposition};
+        ConnectionInfo::export_all(cfg).expect("ConnectionInfo");
+        Subscription::export_all(cfg).expect("Subscription");
+        Backoff::export_all(cfg).expect("Backoff");
+        Disposition::export_all(cfg).expect("Disposition");
+    }
     #[cfg(feature = "sim")]
     {
         use grafton_vmix::sim::{
-            AppliedEffect, ClockMode, Exchange, ObservationDelay, ScheduledOperatorAction, Variants,
+            AppliedEffect, ClockMode, ConnectFaults, Exchange, Faults, ObservationDelay,
+            ScheduledOperatorAction, Variants,
         };
+        Faults::export_all(cfg).expect("Faults");
+        ConnectFaults::export_all(cfg).expect("ConnectFaults");
         AppliedEffect::export_all(cfg).expect("AppliedEffect");
         Exchange::export_all(cfg).expect("Exchange");
         ScheduledOperatorAction::export_all(cfg).expect("ScheduledOperatorAction");
@@ -186,9 +200,10 @@ fn every_type_exports_and_no_u64_escapes_the_setting() {
     let files = export_all(&cfg);
     for expected in [
         "State.ts",
+        "Function.ts",
         "Input.ts",
         "InputAudio.ts",
-        "InputState.ts",
+        "Playback.ts",
         "Audio.ts",
         "Master.ts",
         "Bus.ts",
@@ -206,11 +221,26 @@ fn every_type_exports_and_no_u64_escapes_the_setting() {
             "{expected} was not exported: {files:?}"
         );
     }
+    #[cfg(feature = "client")]
+    for expected in [
+        "ConnectionInfo.ts",
+        "ConnectionId.ts",
+        "Subscription.ts",
+        "Backoff.ts",
+        "Disposition.ts",
+    ] {
+        assert!(
+            files.contains(expected),
+            "{expected} was not exported: {files:?}"
+        );
+    }
     #[cfg(feature = "sim")]
     for expected in [
         "AppliedEffect.ts",
         "EffectKind.ts",
-        "ConnectionId.ts",
+        "SimConnectionId.ts",
+        "ConnectFaults.ts",
+        "Faults.ts",
         "Schedule.ts",
         "StartedTransitionTallies.ts",
     ] {
@@ -227,4 +257,57 @@ fn every_type_exports_and_no_u64_escapes_the_setting() {
         );
     }
     fs::remove_dir_all(&dir).expect("remove the export directory");
+}
+
+#[cfg(feature = "client")]
+#[test]
+fn client_value_declarations_describe_the_json_fields() {
+    use grafton_vmix::{Backoff, ConnectionId, ConnectionInfo, Subscription, gate::Disposition};
+    for large_int in ["bigint", "number"] {
+        let cfg = Config::new().with_large_int(large_int);
+        assert_eq!(ConnectionId::inline(&cfg), large_int);
+        assert_eq!(Backoff::inline(&cfg), "{ initial: number, max: number, }");
+        let info = ConnectionInfo::decl(&cfg);
+        for field in [
+            "connection: ConnectionId",
+            "local: string",
+            "peer: string",
+            "endpoint: Endpoint",
+            "version: string | null",
+        ] {
+            assert!(info.contains(field), "{info}");
+        }
+        assert_eq!(
+            Subscription::inline(&cfg),
+            union_of(&[Subscription::Tally, Subscription::Activators])
+        );
+        assert_eq!(
+            Disposition::inline(&cfg),
+            union_of(&[
+                Disposition::Unsent,
+                Disposition::Acknowledged,
+                Disposition::Rejected,
+                Disposition::Unknown
+            ])
+        );
+    }
+}
+
+#[cfg(feature = "sim")]
+#[test]
+fn fault_declarations_describe_wire_bytes_and_delays() {
+    use grafton_vmix::sim::{ConnectFaults, Faults};
+    let cfg = Config::new().with_large_int("bigint");
+    let connect = ConnectFaults::decl(&cfg);
+    for field in ["banner: Array<number> | null", "bannerDelay: number"] {
+        assert!(connect.contains(field), "{connect}");
+    }
+    let faults = Faults::decl(&cfg);
+    for field in [
+        "rawReplies: Array<Array<number>>",
+        "replyDelay: number",
+        "xmlDelay: number",
+    ] {
+        assert!(faults.contains(field), "{faults}");
+    }
 }

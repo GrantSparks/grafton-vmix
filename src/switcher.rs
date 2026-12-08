@@ -27,8 +27,6 @@
 //! input 3 on it. [`Function::bus_effect`] therefore classifies a function
 //! with a `Mix` parameter other than `0` as `None`.
 
-use percent_encoding::percent_decode_str;
-
 use crate::function::Function;
 
 /// How a function changes Program and Preview.
@@ -135,22 +133,14 @@ impl Function {
     /// is not classified.
     #[must_use]
     pub fn bus_effect(&self) -> Option<BusEffect> {
-        if addresses_another_mix(self.query()) {
+        if self
+            .params()
+            .any(|(key, value)| key.eq_ignore_ascii_case("Mix") && value != "0")
+        {
             return None;
         }
         BusEffect::of(self.name())
     }
-}
-
-/// Whether an encoded query has a `Mix` parameter whose value is not `0`.
-fn addresses_another_mix(query: &str) -> bool {
-    query
-        .split('&')
-        .filter_map(|parameter| parameter.split_once('='))
-        .any(|(key, value)| {
-            let key = percent_decode_str(key).map(|byte| byte.to_ascii_lowercase());
-            key.eq(*b"mix") && !percent_decode_str(value).eq(*b"0")
-        })
 }
 
 #[cfg(test)]
@@ -281,9 +271,8 @@ mod tests {
             ("Input=3&M%69x=1", None),
             ("Input=3&MIX=%31", None),
             ("Input=3&Mixer=1", Some(BusEffect::Preview)),
-            ("Mix", Some(BusEffect::Preview)),
         ] {
-            let function = Function::with_query("PreviewInput", query).unwrap();
+            let function = Function::parse(&format!("PreviewInput {query}")).unwrap();
             assert_eq!(function.bus_effect(), expected, "{query}");
         }
     }

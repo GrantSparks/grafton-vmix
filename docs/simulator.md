@@ -5,6 +5,12 @@ captured vMix 29.0.0.47 sessions show. Its user documentation is the `sim`
 module's rustdoc. This document covers the evidence: the corpus, how to
 capture more, and how the simulator is checked against it.
 
+In client integration tests, use `sim.connection_from(info.local).await`
+to find the simulator's connection id from a client's `ConnectionInfo`.
+Use `sim.functions().await` to inspect received function text, which
+`Function::parse` can read. `sim.commands().await` keeps the complete command
+lines, including the `FUNCTION` keyword.
+
 ## The corpus
 
 `tests/corpus/29.0.0.47/` holds one directory per capture session, named

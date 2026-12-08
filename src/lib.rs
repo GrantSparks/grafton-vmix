@@ -33,7 +33,7 @@
 //! |----------|---------|---------|
 //! | `client` | yes     | [`Client`] and [`gate`] (needs tokio) |
 //! | `sim`    | no      | [`sim`] and the `grafton-vmix-sim` binary (needs tokio; independent of `client`) |
-//! | `serde`  | no      | `Serialize`/`Deserialize` on every public data type |
+//! | `serde`  | no      | `Serialize`/`Deserialize` on public value types |
 //! | `schemars` | no    | `schemars::JsonSchema` on the same types (implies `serde`) |
 //! | `ts-rs`  | no      | `ts_rs::TS` on the same types (implies `serde`) |
 //!
@@ -42,10 +42,43 @@
 //! and the preset parser. It builds for `wasm32-unknown-unknown` with any of
 //! `serde`, `schemars` and `ts-rs`.
 //!
+//! # Conventions
+//!
+//! - Wire values such as [`Tally`], [`Activator`], [`Endpoint`] and
+//!   [`Function`] have `parse`, `FromStr`, `TryFrom<&str>`,
+//!   `TryFrom<String>`, `Display` and `From<T> for String`. Their JSON is
+//!   their display text, which parses back to the value.
+//! - State and preset documents have `parse`, `FromStr`, structured JSON,
+//!   and `Default` for construction by field assignment.
+//! - Identifiers have a private representation, `get() -> u64`, `Display`,
+//!   `Copy`, `Ord` and `Hash`. JSON represents them as numbers. Public
+//!   fields holding a connection id are named `connection`.
+//! - Public values have JSON, schema and TypeScript forms. Handles, errors,
+//!   and values carrying errors or caller-defined refusals are exceptions.
+//! - Errors use names ending in `Error` and are non-exhaustive.
+//!   [`Client`] uses one error type. A gated send also reports whether a
+//!   command was unsent, acknowledged, rejected or its outcome is unknown.
+//! - Open text fields keep vMix's spelling. Typed views return `Option`,
+//!   using an `of(&str)` classifier when one text determines the view.
+//!   Always-written text defaults to an empty string when absent. Unreported
+//!   numbers, flags and times use `Option`.
+//! - Lookups use the type of the field they match, or a typed view of the
+//!   fields that jointly identify a value.
+//! - Selectors are sent as given. Quantities saturate to their documented
+//!   range. Numbered function families share one set of conversions.
+//! - Public enums and structs with public fields are non-exhaustive unless
+//!   the API defines a closed set.
+//! - The simulator is independent. It connects through protocol text or
+//!   standard-library types such as socket addresses. Its types that share
+//!   a plain name with a client type use the `Sim` prefix.
+//!
 //! # JSON
 //!
-//! With `serde`, every data type has one JSON form, and the JSON Schema of
-//! `schemars` and the TypeScript type of `ts-rs` describe exactly that form:
+//! With `serde`, each public value type has a JSON form, described by the
+//! `schemars` JSON Schema and the `ts-rs` TypeScript type. Handles, errors
+//! and types carrying errors or caller-defined refusals have no JSON form.
+//!
+//! The JSON follows these conventions:
 //!
 //! - Field and enum variant names are camelCase: `fadeToBlack`, `"program"`,
 //!   `{ "input": { "number": 3 } }`. A unit variant is a string; a variant
@@ -55,7 +88,7 @@
 //!   part is dropped.
 //! - Values vMix writes as a letter or number stay one: bus letters (`"M"`,
 //!   `"A"` to `"G"`), overlay channels, stingers and transition buttons
-//!   (numbers), and tally digits, activators and endpoints (strings).
+//!   (numbers), and tally digits, activators, endpoints and functions (strings).
 //!
 //! TypeScript declares millisecond fields as `number`, or `number | null`
 //! for optional values. Serde and JSON Schema retain the `u64` range, so
@@ -117,6 +150,41 @@
 )]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
+/// Conversions common to values represented by one piece of protocol text.
+macro_rules! wire_text {
+    ($value:ty, $error:ty) => {
+        impl std::str::FromStr for $value {
+            type Err = $error;
+
+            fn from_str(text: &str) -> Result<Self, Self::Err> {
+                Self::parse(text)
+            }
+        }
+
+        impl TryFrom<&str> for $value {
+            type Error = $error;
+
+            fn try_from(text: &str) -> Result<Self, Self::Error> {
+                Self::parse(text)
+            }
+        }
+
+        impl TryFrom<String> for $value {
+            type Error = $error;
+
+            fn try_from(text: String) -> Result<Self, Self::Error> {
+                Self::parse(&text)
+            }
+        }
+
+        impl From<$value> for String {
+            fn from(value: $value) -> Self {
+                value.to_string()
+            }
+        }
+    };
+}
+
 pub mod activator;
 #[cfg(feature = "client")]
 pub mod client;
@@ -126,6 +194,7 @@ mod error;
 pub mod function;
 #[cfg(feature = "client")]
 pub mod gate;
+mod input_key;
 #[cfg(feature = "serde")]
 mod millis;
 pub mod preset;
@@ -139,15 +208,16 @@ mod xml;
 pub use activator::Activator;
 #[cfg(feature = "client")]
 pub use client::{
-    Backoff, Client, ConnectError, ConnectionId, ConnectionInfo, DisconnectReason, Event,
-    Subscription, WaitForStateError,
+    Backoff, Client, ClientBuilder, ConnectionId, ConnectionInfo, DisconnectReason, Event, Events,
+    Subscription,
 };
 pub use endpoint::{DEFAULT_PORT, Endpoint};
 #[cfg(feature = "client")]
-pub use error::Error;
+pub use error::{ConnectError, ConnectionError, Error};
 pub use function::{Function, InputRef};
 pub use state::State;
 pub use tally::{Tally, TallyState};
+pub use xml::XmlError;
 
 // Compile and run the README's examples as doctests so they track the API.
 #[cfg(all(doctest, feature = "client", feature = "sim"))]

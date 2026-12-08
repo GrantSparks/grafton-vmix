@@ -127,97 +127,98 @@ impl Function {
 
 #[cfg(test)]
 mod tests {
+    use super::super::family_tests::assert_wire;
     use super::*;
 
     #[test]
     fn set_text_line() {
-        assert_eq!(
-            Function::set_text(3, "Q&A = Café ✓").line(),
-            "FUNCTION SetText Input=3&Value=Q%26A%20%3D%20Caf%C3%A9%20%E2%9C%93\r\n"
+        assert_wire(
+            Function::set_text(3, "Q&A = Café ✓"),
+            "FUNCTION SetText Input=3&Value=Q%26A%20%3D%20Caf%C3%A9%20%E2%9C%93\r\n",
         );
     }
 
     #[test]
     fn set_text_field_line() {
-        assert_eq!(
-            Function::set_text_field(3, "Headline.Text", "Hello").line(),
-            "FUNCTION SetText Input=3&SelectedName=Headline%2EText&Value=Hello\r\n"
+        assert_wire(
+            Function::set_text_field(3, "Headline.Text", "Hello"),
+            "FUNCTION SetText Input=3&SelectedName=Headline%2EText&Value=Hello\r\n",
         );
-        assert_eq!(
-            Function::set_text_field(3, 1_u32, "Hello").line(),
-            "FUNCTION SetText Input=3&SelectedIndex=1&Value=Hello\r\n"
+        assert_wire(
+            Function::set_text_field(3, 1_u32, "Hello"),
+            "FUNCTION SetText Input=3&SelectedIndex=1&Value=Hello\r\n",
         );
     }
 
     #[test]
     fn set_image_line() {
-        assert_eq!(
-            Function::set_image(3, "C:\\logo.png").line(),
-            "FUNCTION SetImage Input=3&Value=C%3A%5Clogo%2Epng\r\n"
+        assert_wire(
+            Function::set_image(3, "C:\\logo.png"),
+            "FUNCTION SetImage Input=3&Value=C%3A%5Clogo%2Epng\r\n",
         );
-        assert_eq!(
-            Function::set_image(3, "").line(),
-            "FUNCTION SetImage Input=3&Value=\r\n"
+        assert_wire(
+            Function::set_image(3, ""),
+            "FUNCTION SetImage Input=3&Value=\r\n",
         );
     }
 
     #[test]
     fn set_image_field_line() {
-        assert_eq!(
-            Function::set_image_field(3, "Logo.Source", "C:\\logo.png").line(),
-            "FUNCTION SetImage Input=3&SelectedName=Logo%2ESource&Value=C%3A%5Clogo%2Epng\r\n"
+        assert_wire(
+            Function::set_image_field(3, "Logo.Source", "C:\\logo.png"),
+            "FUNCTION SetImage Input=3&SelectedName=Logo%2ESource&Value=C%3A%5Clogo%2Epng\r\n",
         );
-        assert_eq!(
-            Function::set_image_field(3, 0_u32, "").line(),
-            "FUNCTION SetImage Input=3&SelectedIndex=0&Value=\r\n"
+        assert_wire(
+            Function::set_image_field(3, 0_u32, ""),
+            "FUNCTION SetImage Input=3&SelectedIndex=0&Value=\r\n",
         );
     }
 
     #[test]
     fn start_countdown_line() {
-        assert_eq!(
-            Function::start_countdown(3).line(),
-            "FUNCTION StartCountdown Input=3\r\n"
+        assert_wire(
+            Function::start_countdown(3),
+            "FUNCTION StartCountdown Input=3\r\n",
         );
     }
 
     #[test]
     fn stop_countdown_line() {
-        assert_eq!(
-            Function::stop_countdown(3).line(),
-            "FUNCTION StopCountdown Input=3\r\n"
+        assert_wire(
+            Function::stop_countdown(3),
+            "FUNCTION StopCountdown Input=3\r\n",
         );
     }
 
     #[test]
     fn pause_countdown_line() {
-        assert_eq!(
-            Function::pause_countdown(3).line(),
-            "FUNCTION PauseCountdown Input=3\r\n"
+        assert_wire(
+            Function::pause_countdown(3),
+            "FUNCTION PauseCountdown Input=3\r\n",
         );
     }
 
     #[test]
     fn set_countdown_line() {
-        assert_eq!(
-            Function::set_countdown(3, Duration::from_secs(300)).line(),
-            "FUNCTION SetCountdown Input=3&Value=00%3A05%3A00\r\n"
+        assert_wire(
+            Function::set_countdown(3, Duration::from_secs(300)),
+            "FUNCTION SetCountdown Input=3&Value=00%3A05%3A00\r\n",
         );
-        assert_eq!(
-            Function::set_countdown(3, Duration::from_millis(3_723_900)).line(),
-            "FUNCTION SetCountdown Input=3&Value=01%3A02%3A03\r\n"
+        assert_wire(
+            Function::set_countdown(3, Duration::from_millis(3_723_900)),
+            "FUNCTION SetCountdown Input=3&Value=01%3A02%3A03\r\n",
         );
     }
 
     #[test]
     fn adjust_countdown_line() {
-        assert_eq!(
-            Function::adjust_countdown(3, -30).line(),
-            "FUNCTION AdjustCountdown Input=3&Value=%2D30\r\n"
+        assert_wire(
+            Function::adjust_countdown(3, -30),
+            "FUNCTION AdjustCountdown Input=3&Value=%2D30\r\n",
         );
-        assert_eq!(
-            Function::adjust_countdown(3, 15).line(),
-            "FUNCTION AdjustCountdown Input=3&Value=15\r\n"
+        assert_wire(
+            Function::adjust_countdown(3, 15),
+            "FUNCTION AdjustCountdown Input=3&Value=15\r\n",
         );
     }
 }

@@ -10,9 +10,9 @@ mod support;
 use std::time::{Duration, Instant};
 
 use grafton_vmix::sim::{
-    AppliedEffect, ClockMode, ConnectFaults, ConnectionId, DEFAULT_WAIT_TIMEOUT, Direction,
-    EffectKind, EffectOrigin, Exchange, Faults, ObservationDelay, OperatorAction, Schedule,
-    ScheduleId, ScheduledOperatorAction, SimServer,
+    AppliedEffect, ClockMode, ConnectFaults, DEFAULT_WAIT_TIMEOUT, Direction, EffectKind,
+    EffectOrigin, Exchange, Faults, ObservationDelay, OperatorAction, ScheduleId, SimConnectionId,
+    SimServer,
 };
 use support::{OK, connect, line, ms, request, send, subscribe_tally, within, xml_query};
 use tokio::{io::AsyncBufReadExt, net::TcpStream};
@@ -44,8 +44,18 @@ fn buses(effect: &AppliedEffect) -> (Buses, Buses) {
     )
 }
 
-fn schedule(id: ScheduleId, offset: Duration) -> Option<Schedule> {
-    Some(Schedule { id, offset })
+async fn scheduled_actions(sim: &SimServer) -> Vec<(ScheduleId, Duration, OperatorAction)> {
+    sim.scheduled()
+        .await
+        .into_iter()
+        .map(|action| (action.id, action.offset, action.action))
+        .collect()
+}
+
+fn scheduled(effect: &AppliedEffect) -> Option<(ScheduleId, Duration)> {
+    effect
+        .schedule
+        .map(|schedule| (schedule.id, schedule.offset))
 }
 
 fn follows(effect: &AppliedEffect, id: ScheduleId) -> bool {
@@ -100,14 +110,10 @@ async fn scheduled_external_cut_between_two_protocol_commands_in_manual_time() {
             .await
             .expect("manual simulator");
         assert_eq!(sim.epoch(), epoch);
-        let cut = sim.schedule(ms(30), OperatorAction::Cut(3)).await;
+        let cut = sim.schedule(ms(30), OperatorAction::Cut { input: 3 }).await;
         assert_eq!(
-            sim.scheduled().await,
-            [ScheduledOperatorAction {
-                id: cut,
-                offset: ms(30),
-                action: OperatorAction::Cut(3),
-            }]
+            scheduled_actions(&sim).await,
+            [(cut, ms(30), OperatorAction::Cut { input: 3 })]
         );
 
         let mut host = client(&sim).await;
@@ -133,7 +139,7 @@ async fn scheduled_external_cut_between_two_protocol_commands_in_manual_time() {
         );
         assert_eq!(effects[0].schedule, None);
         assert_eq!(effects[1].origin, EffectOrigin::Console);
-        assert_eq!(effects[1].schedule, schedule(cut, ms(30)));
+        assert_eq!(scheduled(&effects[1]), Some((cut, ms(30))));
         assert_eq!(effects[1].elapsed, ms(30), "applied on time");
         assert_eq!(
             (effects[1].before_program, effects[1].program),
@@ -176,7 +182,7 @@ async fn scheduled_external_cut_is_performed_by_the_real_time_clock() {
         assert_eq!(line(&mut observer).await, "TALLY OK 010\r\n");
 
         let offset = epoch.elapsed() + ms(50);
-        let id = sim.schedule(offset, OperatorAction::Cut(3)).await;
+        let id = sim.schedule(offset, OperatorAction::Cut { input: 3 }).await;
         let scheduled_by = epoch.elapsed();
         // Nothing but the simulator's own clock can perform the cut now: the
         // test only reads the subscribed observer.
@@ -188,7 +194,7 @@ async fn scheduled_external_cut_is_performed_by_the_real_time_clock() {
             .find(|effect| follows(effect, id))
             .expect("external cut applied");
         assert_eq!(external.origin, EffectOrigin::Console);
-        assert_eq!(external.schedule, schedule(id, offset));
+        assert_eq!(scheduled(&external), Some((id, offset)));
         assert_eq!(
             (external.before_program, external.program),
             (Some(2), Some(3))
@@ -232,37 +238,27 @@ async fn scheduled_actions_apply_in_offset_order_with_cancellation_and_lateness(
             .start()
             .await
             .expect("manual simulator");
-        let late = sim.schedule(ms(400), OperatorAction::Cut(3)).await;
-        let first = sim.schedule(ms(100), OperatorAction::Preview(3)).await;
+        let late = sim
+            .schedule(ms(400), OperatorAction::Cut { input: 3 })
+            .await;
+        let first = sim
+            .schedule(ms(100), OperatorAction::Preview { input: 3 })
+            .await;
         let transition = OperatorAction::Transition {
             input: 2,
             duration: ms(200),
         };
         let middle = sim.schedule(ms(150), transition).await;
-        let withdrawn = sim.schedule(ms(200), OperatorAction::Cut(1)).await;
+        let withdrawn = sim
+            .schedule(ms(200), OperatorAction::Cut { input: 1 })
+            .await;
         assert_eq!(
-            sim.scheduled().await,
+            scheduled_actions(&sim).await,
             [
-                ScheduledOperatorAction {
-                    id: first,
-                    offset: ms(100),
-                    action: OperatorAction::Preview(3),
-                },
-                ScheduledOperatorAction {
-                    id: middle,
-                    offset: ms(150),
-                    action: transition,
-                },
-                ScheduledOperatorAction {
-                    id: withdrawn,
-                    offset: ms(200),
-                    action: OperatorAction::Cut(1),
-                },
-                ScheduledOperatorAction {
-                    id: late,
-                    offset: ms(400),
-                    action: OperatorAction::Cut(3),
-                },
+                (first, ms(100), OperatorAction::Preview { input: 3 }),
+                (middle, ms(150), transition),
+                (withdrawn, ms(200), OperatorAction::Cut { input: 1 }),
+                (late, ms(400), OperatorAction::Cut { input: 3 }),
             ]
         );
         assert!(sim.cancel(withdrawn).await);
@@ -273,19 +269,19 @@ async fn scheduled_actions_apply_in_offset_order_with_cancellation_and_lateness(
         let effects = sim.applied_effects().await;
         let summary: Vec<_> = effects
             .iter()
-            .map(|effect| (effect.elapsed, effect.schedule, buses(effect)))
+            .map(|effect| (effect.elapsed, scheduled(effect), buses(effect)))
             .collect();
         let bus = |program, preview| (Some(program), Some(preview));
         assert_eq!(
             summary,
             [
-                (ms(100), schedule(first, ms(100)), (bus(1, 2), bus(1, 3))),
+                (ms(100), Some((first, ms(100))), (bus(1, 2), bus(1, 3))),
                 // The transition stages Preview, starts, and completes after
                 // its duration: that phase is 200 ms later than its offset.
-                (ms(150), schedule(middle, ms(150)), (bus(1, 3), bus(1, 2))),
-                (ms(150), schedule(middle, ms(150)), (bus(1, 2), bus(1, 2))),
-                (ms(350), schedule(middle, ms(150)), (bus(1, 2), bus(2, 1))),
-                (ms(400), schedule(late, ms(400)), (bus(2, 1), bus(3, 1))),
+                (ms(150), Some((middle, ms(150))), (bus(1, 3), bus(1, 2))),
+                (ms(150), Some((middle, ms(150))), (bus(1, 2), bus(1, 2))),
+                (ms(350), Some((middle, ms(150))), (bus(1, 2), bus(2, 1))),
+                (ms(400), Some((late, ms(400))), (bus(2, 1), bus(3, 1))),
             ]
         );
         let kinds: Vec<_> = effects.iter().map(|effect| effect.kind.clone()).collect();
@@ -313,10 +309,12 @@ async fn scheduled_actions_apply_in_offset_order_with_cancellation_and_lateness(
         assert!(sim.scheduled().await.is_empty());
 
         // An offset that has passed is performed at once, late by the gap.
-        let past = sim.schedule(ms(500), OperatorAction::Preview(2)).await;
+        let past = sim
+            .schedule(ms(500), OperatorAction::Preview { input: 2 })
+            .await;
         let effects = sim.applied_effects().await;
         assert_eq!(effects.len(), 6);
-        assert_eq!(effects[5].schedule, schedule(past, ms(500)));
+        assert_eq!(scheduled(&effects[5]), Some((past, ms(500))));
         assert_eq!(effects[5].elapsed, Duration::from_secs(1));
         assert_eq!(effects[5].preview, Some(2));
         assert!(sim.scheduled().await.is_empty());
@@ -339,7 +337,7 @@ async fn observation_held_until_the_next_function_follows_the_hosts_send() {
         sim.set_observation_delay(ObservationDelay::AfterNextFunction)
             .await;
 
-        sim.operate(OperatorAction::Cut(3)).await;
+        sim.operate(OperatorAction::Cut { input: 3 }).await;
         let cut = sim.applied_effects().await[0].clone();
         assert_eq!((cut.before_program, cut.program), (Some(1), Some(3)));
         assert!(sim.xml().await.contains("<active>3</active>"));
@@ -401,7 +399,7 @@ async fn observation_delayed_on_the_manual_clock() {
         assert_eq!(subscribe_tally(&mut observer).await, "TALLY OK 120\r\n");
         sim.set_observation_delay(ObservationDelay::After(ms(100)))
             .await;
-        sim.operate(OperatorAction::Cut(3)).await;
+        sim.operate(OperatorAction::Cut { input: 3 }).await;
 
         // A push already sent would precede these replies.
         assert_eq!(
@@ -451,10 +449,12 @@ async fn one_advance_releases_each_held_observation_at_its_own_time() {
         assert_eq!(subscribe_tally(&mut observer).await, "TALLY OK 120\r\n");
         sim.set_observation_delay(ObservationDelay::After(ms(100)))
             .await;
-        sim.operate(OperatorAction::Cut(3)).await;
+        sim.operate(OperatorAction::Cut { input: 3 }).await;
         sim.advance(ms(30)).await;
-        sim.operate(OperatorAction::Preview(1)).await;
-        let cut = sim.schedule(ms(600), OperatorAction::Cut(2)).await;
+        sim.operate(OperatorAction::Preview { input: 1 }).await;
+        let cut = sim
+            .schedule(ms(600), OperatorAction::Cut { input: 2 })
+            .await;
 
         // A single advance passes every release time and the scheduled cut;
         // the clock stops at each, so each push is sent when it is due.
@@ -466,7 +466,7 @@ async fn one_advance_releases_each_held_observation_at_its_own_time() {
         let effects = sim.applied_effects().await;
         let applied: Vec<_> = effects.iter().map(|effect| effect.elapsed).collect();
         assert_eq!(applied, [Duration::ZERO, ms(30), ms(600)]);
-        assert_eq!(effects[2].schedule, schedule(cut, ms(600)));
+        assert_eq!(scheduled(&effects[2]), Some((cut, ms(600))));
         let transcript = sim.transcript().await;
         assert_eq!(push_times(&transcript, "TALLY OK 021\r\n"), [ms(100)]);
         assert_eq!(push_times(&transcript, "TALLY OK 201\r\n"), [ms(130)]);
@@ -486,7 +486,7 @@ async fn a_scheduled_push_inside_one_advance_is_sent_at_its_offset() {
             .expect("manual simulator");
         let mut observer = client(&sim).await;
         assert_eq!(subscribe_tally(&mut observer).await, "TALLY OK 120\r\n");
-        sim.schedule(ms(40), OperatorAction::Cut(3)).await;
+        sim.schedule(ms(40), OperatorAction::Cut { input: 3 }).await;
         sim.advance(ms(500)).await;
         assert_eq!(line(&mut observer).await, "TALLY OK 021\r\n");
         let transcript = sim.transcript().await;
@@ -508,7 +508,7 @@ async fn observation_delayed_in_real_time_is_released_by_the_simulator() {
         assert_eq!(subscribe_tally(&mut observer).await, "TALLY OK 120\r\n");
         sim.set_observation_delay(ObservationDelay::After(ms(50)))
             .await;
-        sim.operate(OperatorAction::Cut(3)).await;
+        sim.operate(OperatorAction::Cut { input: 3 }).await;
         let effect = sim.applied_effects().await[0].clone();
 
         // The test sends nothing; the simulator's clock releases the push.
@@ -556,15 +556,19 @@ async fn simulators_started_with_one_epoch_share_a_timeline() {
         let lag = own.epoch().duration_since(epoch);
 
         let base = epoch.elapsed() + ms(200);
-        let a = first.schedule(base + ms(40), OperatorAction::Cut(3)).await;
+        let a = first
+            .schedule(base + ms(40), OperatorAction::Cut { input: 3 })
+            .await;
         let b = second
-            .schedule(base + ms(20), OperatorAction::Preview(3))
+            .schedule(base + ms(20), OperatorAction::Preview { input: 3 })
             .await;
         // The same instant as `base + 60 ms` on the shared epoch.
         let own_offset = (base + ms(60))
             .checked_sub(lag)
             .expect("own epoch precedes the window");
-        let c = own.schedule(own_offset, OperatorAction::Cut(2)).await;
+        let c = own
+            .schedule(own_offset, OperatorAction::Cut { input: 2 })
+            .await;
         let scheduled_by = epoch.elapsed();
 
         let a = first
@@ -618,7 +622,7 @@ async fn effects_serialize_with_their_kind_origin_and_schedule() {
         OK
     );
     let id = sim
-        .schedule(Duration::ZERO, OperatorAction::Preview(2))
+        .schedule(Duration::ZERO, OperatorAction::Preview { input: 2 })
         .await;
     let effects = sim.applied_effects().await;
     assert_eq!(effects[1].schedule.map(|schedule| schedule.id), Some(id));
@@ -725,7 +729,7 @@ async fn observation_held_until_the_next_function_in_real_time() {
         assert_eq!(subscribe_tally(&mut observer).await, "TALLY OK 120\r\n");
         sim.set_observation_delay(ObservationDelay::AfterNextFunction)
             .await;
-        sim.operate(OperatorAction::Cut(3)).await;
+        sim.operate(OperatorAction::Cut { input: 3 }).await;
         // Time passes, but only a FUNCTION releases the cut.
         tokio::time::sleep(ms(50)).await;
         let mut query = client(&sim).await;
@@ -782,7 +786,7 @@ async fn connections_are_identified_in_accept_order_and_carry_their_own_faults()
         // them all.
         let transcript = sim.transcript().await;
         let commands = received(&transcript);
-        let connections: Vec<ConnectionId> = commands.iter().map(|row| row.connection).collect();
+        let connections: Vec<SimConnectionId> = commands.iter().map(|row| row.connection).collect();
         assert_eq!(connections, [ids[0], ids[1], ids[1]]);
         assert!(
             transcript
@@ -926,7 +930,9 @@ async fn the_builder_binds_the_address_it_is_given() {
         .start()
         .await
         .expect_err("the port is taken");
-    assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
+    assert!(
+        matches!(error, grafton_vmix::sim::StartError::Listen(source) if source.kind() == std::io::ErrorKind::AddrInUse)
+    );
     drop(taken);
     let sim = SimServer::builder()
         .bind(address)

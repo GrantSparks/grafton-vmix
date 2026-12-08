@@ -168,7 +168,7 @@ pub(super) const GT_STINGER_STOP: Duration = Duration::from_millis(1141);
 /// use grafton_vmix::sim::{BareCutTiming, SimServer, Variants};
 ///
 /// # #[tokio::main(flavor = "current_thread")]
-/// # async fn main() -> std::io::Result<()> {
+/// # async fn main() -> Result<(), grafton_vmix::sim::StartError> {
 /// let mut variants = Variants::default();
 /// variants.bare_cut = BareCutTiming::Late;
 /// let sim = SimServer::builder().variants(variants).start().await?;
