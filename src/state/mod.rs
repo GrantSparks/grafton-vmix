@@ -194,9 +194,8 @@ impl State {
     /// - Free text is kept as written: an input's title, short title and
     ///   text, a title field's value, and the dynamic slots. Element text
     ///   that is only whitespace reads as empty, because the XML reader
-    ///   drops it. vMix writes such text for an input titled with
-    ///   whitespace alone, whose title and short title keep it
-    ///   (`title-blank` in the `added-inputs-20261208` capture).
+    ///   drops it; an attribute keeps it, so an input titled with
+    ///   whitespace alone keeps it in its title and short title.
     ///
     /// Entities are decoded in both. A leading byte order mark is skipped,
     /// and CRLF line endings read like LF.
@@ -218,6 +217,12 @@ impl State {
     ///
     /// Fails when the document is not well-formed XML, or when its root
     /// element is not `<vmix>`.
+    ///
+    /// # Evidence
+    ///
+    /// In `title-blank` of `added-inputs-20261208`, vMix wrote an input
+    /// titled with a single space as `title=" " shortTitle=" "` and the
+    /// element text ` `.
     pub fn parse(document: &str) -> Result<Self, StateError> {
         Self::parse_document(document, false)
     }
@@ -513,24 +518,28 @@ impl State {
     ///
     /// An input is Program (`1`) when it is on [`State::program`] or shown
     /// on any overlay channel, otherwise Preview (`2`) when it is on
-    /// [`State::preview`], otherwise off. That matches the tally vMix sends:
-    /// in `outputs-20261123`, with input 1 on Program, input 2 on Preview
-    /// and overlay channel 1 showing input 2, vMix sent `TALLY OK 110`.
-    /// Reading the tally this way keeps input numbers and bus state from the
+    /// [`State::preview`], otherwise off. That matches the tally vMix sends,
+    /// and reading it this way keeps input numbers and bus state from the
     /// same instant.
     ///
     /// The document cannot show everything vMix tallies. vMix also reports
     /// indirect sources as on air, such as the camera a virtual input on
-    /// Program takes its picture from: in `edges-20261123`, with virtual
-    /// input 8 on Program and its source, input 2, on Preview, vMix sent
-    /// `TALLY OK 010000010…` where this method gives `020000010…`. And
-    /// as a transition starts, the document and vMix's tally can disagree
-    /// for a moment: in `cut-during-fade-20261123` vMix tallied the input
-    /// fading in as Program while the document still had it on Preview, and
-    /// in `media-stinger-target-20261123` the document listed a GT stinger
-    /// on overlay channel 9 a few snapshots before vMix tallied it. The
-    /// tally vMix sends, from `Client::tally` or a tally subscription, is the
+    /// Program takes its picture from, and as a transition starts the
+    /// document and vMix's tally can disagree for a moment. The tally vMix
+    /// sends, from `Client::tally` or a tally subscription, is the
     /// authority.
+    ///
+    /// # Evidence
+    ///
+    /// In `outputs-20261123`, with input 1 on Program, input 2 on Preview
+    /// and overlay channel 1 showing input 2, vMix sent `TALLY OK 110`. In
+    /// `edges-20261123`, with virtual input 8 on Program and its source,
+    /// input 2, on Preview, vMix sent `TALLY OK 010000010…` where this
+    /// method gives `020000010…`. In `cut-during-fade-20261123` vMix
+    /// tallied the input fading in as Program while the document still had
+    /// it on Preview, and in `media-stinger-target-20261123` the document
+    /// listed a GT stinger on overlay channel 9 a few snapshots before vMix
+    /// tallied it.
     #[must_use]
     pub fn tally(&self) -> Tally {
         let overlaid = |number| {
@@ -1188,18 +1197,14 @@ pub struct Output {
     /// written while inputs are removed, and writes numbers past the last
     /// input.
     ///
-    /// # Evidence
-    ///
-    /// The captures of vMix 29.0.0.47 write `Output`, `Preview`,
+    /// Evidence: the captures of vMix 29.0.0.47 write `Output`, `Preview`,
     /// `MultiView`, `Replay`, `Input` and `Mix`. They write `inputNumber`
     /// only beside `Input`, as the input's number whether the function
     /// named the input by number, key or title, and `mix` only beside `Mix`.
-    ///
     /// In `added-inputs-20261208` the row still read `inputNumber="24"`
     /// once the input before the one shown was removed and the one shown
     /// had become input 23 (`output2-renumbered`), and `inputNumber="23"`
     /// once the input shown was itself removed (`output2-removed`).
-    ///
     /// `output-parameters-20261208` shows what `SetOutput2 Value=Mix` writes
     /// back. Each `Mix` from 0 to 59 became the row's `mix`
     /// (`output2-mix-sweep`), and 0 where the function sent no `Mix`, an
@@ -1446,16 +1451,17 @@ pub struct Dynamic {
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 #[non_exhaustive]
 pub struct Mix {
-    /// Mix number as the document writes it; 0 if it was missing. It is one
-    /// more than the `Mix` parameter that addresses the mix, which counts
-    /// from 0, the main mix. In `bus-inputs-20261208`,
-    /// `PreviewInput Input=4&Mix=1` put input 4 on the Preview of
-    /// `<mix number="2">` and `ActiveInput Input=4&Mix=1` on its Program
-    /// (`preview-input-mix`, `active-input-mix`), while
-    /// `PreviewInput Input=4&Mix=2` changed nothing in that document, whose
-    /// only `<mix>` is that one (`preview-input-mix-number`). In
-    /// `edges-20261123`, `PreviewInput Input=3&Mix=0` put input 3 on the
-    /// main Preview.
+    /// Mix number as the document writes it, the number [`MixNumber`]
+    /// holds; 0 if it was missing. It is one more than the `Mix` parameter
+    /// that addresses the mix, which counts from 0, the main mix.
+    ///
+    /// Evidence: in `bus-inputs-20261208`, `PreviewInput Input=4&Mix=1` put
+    /// input 4 on the Preview of `<mix number="2">` and
+    /// `ActiveInput Input=4&Mix=1` on its Program (`preview-input-mix`,
+    /// `active-input-mix`), while `PreviewInput Input=4&Mix=2` changed
+    /// nothing in that document, whose only `<mix>` is that one
+    /// (`preview-input-mix-number`). In `edges-20261123`,
+    /// `PreviewInput Input=3&Mix=0` put input 3 on the main Preview.
     pub number: u32,
     /// Input number on the mix's Program (`<active>`), `None` when there is
     /// none.

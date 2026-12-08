@@ -106,13 +106,15 @@ pub enum OutputSource {
     /// The replay output (`Replay`).
     Replay,
     /// One input (`Input`, with an `Input` parameter). An input that vMix
-    /// does not find leaves the output as it is (`output2-input-unlisted`
-    /// and `output2-input-empty` in `output-parameters-20261208`). The two
-    /// bus selectors [`InputRef::Preview`] and [`InputRef::Program`] show
-    /// the bus itself: in that capture `SetOutput2` wrote `source="Preview"`
-    /// for `0` and `source="Output"` for `-1` (`output2-input-zero`,
-    /// `output2-input-minus-one`), as [`Preview`](Self::Preview) and
-    /// [`Output`](Self::Output) do.
+    /// does not find leaves the output as it is. The two bus selectors
+    /// [`InputRef::Preview`] and [`InputRef::Program`] show the bus itself,
+    /// as [`Preview`](Self::Preview) and [`Output`](Self::Output) do.
+    ///
+    /// Evidence: in `output-parameters-20261208`, an unlisted and an empty
+    /// input left output 2 as it was (`output2-input-unlisted`,
+    /// `output2-input-empty`), and `SetOutput2` wrote `source="Preview"` for
+    /// `0` and `source="Output"` for `-1` (`output2-input-zero`,
+    /// `output2-input-minus-one`).
     Input(InputRef),
     /// One mix, sent as `Value=Mix` with a `Mix` parameter one less than
     /// the mix's number, since that parameter counts from 0, the main mix.
