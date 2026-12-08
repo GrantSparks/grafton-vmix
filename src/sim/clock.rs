@@ -114,7 +114,7 @@ impl State {
             let operator = self
                 .scheduled
                 .first()
-                .map(|entry| entry.offset)
+                .map(|entry| entry.schedule.offset)
                 .filter(|at| *at <= now);
             match (queued, operator) {
                 (None, None) => break,
@@ -134,7 +134,7 @@ impl State {
     /// operator action or release of a held observation.
     fn next_due(&self) -> Option<Duration> {
         let queued = self.pending.front().map(|effect| effect.at);
-        let scheduled = self.scheduled.first().map(|entry| entry.offset);
+        let scheduled = self.scheduled.first().map(|entry| entry.schedule.offset);
         queued
             .into_iter()
             .chain(scheduled)

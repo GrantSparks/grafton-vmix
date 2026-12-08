@@ -329,7 +329,7 @@
 //! - an operator's preview, cut, transition, removal, overlay, volume change
 //!   or mute of an input the document does not list, or of an overlay channel
 //!   it does not list: it changes nothing, and no bus or overlay ever names
-//!   an unlisted input. [`SimBuilder::start`] and
+//!   an unlisted input. [`SimServerBuilder::start`] and
 //!   [`SimServer::replace_document`] refuse a document whose bus or overlay
 //!   names one, the main mix's or another's, and a change still queued when
 //!   [`SimServer::replace_document`] serves a document that does not list
@@ -565,11 +565,12 @@
 //! scheduled action and held observation on its way, so each applies, and
 //! is recorded, at its own time: one long advance is the same as many short
 //! ones. Every recorded time counts from [`SimServer::epoch`], and
-//! [`SimBuilder::epoch`] lets several simulators share one.
+//! [`SimServerBuilder::epoch`] lets several simulators share one.
 //!
 //! The `wait_for_*` methods wait for a command, an exchange, an effect or a
 //! closed connection. They give up with [`WaitError`] after
-//! [`DEFAULT_WAIT_TIMEOUT`], or the limit [`SimBuilder::wait_timeout`] sets.
+//! [`DEFAULT_WAIT_TIMEOUT`], or the limit
+//! [`SimServerBuilder::wait_timeout`] sets.
 //!
 //! ```
 //! use std::time::Duration;
@@ -681,8 +682,8 @@
 //! command lines alone.
 //!
 //! The transcript grows with every byte. A long-running server turns it off
-//! with [`SimBuilder::record_transcript`] and can still see each row as it
-//! is recorded with [`SimBuilder::on_exchange`].
+//! with [`SimServerBuilder::record_transcript`] and can still see each row
+//! as it is recorded with [`SimServerBuilder::on_exchange`].
 //!
 //! # Operator console and schedules
 //!
@@ -700,7 +701,7 @@
 //! # Capture variants
 //!
 //! Some requests behaved differently in captures of the same request.
-//! [`Variants`], set with [`SimBuilder::variants`], selects one recorded
+//! [`Variants`], set with [`SimServerBuilder::variants`], selects one recorded
 //! behaviour for each: when a bare `Cut` swaps the buses
 //! ([`BareCutTiming`]), when Fade to Black turns on
 //! ([`FadeToBlackOnTiming`]), what follows `StartStreaming` with no destination
@@ -754,7 +755,7 @@
 //!
 //! and on standard error `uncharacterised: PTZMoveUp`.
 //!
-//! In a test, [`SimBuilder::bind`] chooses the address the same way.
+//! In a test, [`SimServerBuilder::bind`] chooses the address the same way.
 
 mod clock;
 mod command;
@@ -786,7 +787,8 @@ pub use self::{
         SimConnectionId,
     },
     server::{
-        DEFAULT_WAIT_TIMEOUT, DocumentError, Hold, SimBuilder, SimServer, StartError, WaitError,
+        DEFAULT_WAIT_TIMEOUT, DocumentError, Hold, SimServer, SimServerBuilder, StartError,
+        WaitError,
     },
     timing::{
         BareCutTiming, FadeToBlackOnTiming, StartedTransitionTallies,

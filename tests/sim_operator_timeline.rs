@@ -48,7 +48,7 @@ async fn scheduled_actions(sim: &SimServer) -> Vec<(ScheduleId, Duration, Operat
     sim.scheduled()
         .await
         .into_iter()
-        .map(|action| (action.id, action.offset, action.action))
+        .map(|action| (action.schedule.id, action.schedule.offset, action.action))
         .collect()
 }
 

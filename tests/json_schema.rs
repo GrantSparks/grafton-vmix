@@ -529,7 +529,8 @@ mod sim {
             }
         }
         let json = serde_json::to_value(scheduled[0]).expect("serializes");
-        assert_eq!(json["offset"], json!(60_000));
+        assert_eq!(json["schedule"]["offset"], json!(60_000));
+        assert_eq!(json["schedule"]["id"], json!(id.get()));
         assert_eq!(json["action"], json!({ "preview": { "input": 3 } }));
         // Whole milliseconds, the sub-millisecond part dropped.
         let transition = OperatorAction::Transition {

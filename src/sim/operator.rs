@@ -125,7 +125,8 @@ impl fmt::Display for ScheduleId {
     }
 }
 
-/// An operator action waiting for the simulator's clock.
+/// An operator action waiting for the simulator's clock, as
+/// [`SimServer::scheduled`](super::SimServer::scheduled) lists it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -133,21 +134,18 @@ impl fmt::Display for ScheduleId {
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 #[non_exhaustive]
 pub struct ScheduledOperatorAction {
-    /// The identity [`SimServer::schedule`](super::SimServer::schedule)
-    /// returned.
-    pub id: ScheduleId,
-    /// Time after [`SimServer::epoch`](super::SimServer::epoch) at which it
-    /// is performed.
-    #[cfg_attr(feature = "serde", serde(with = "super::millis"))]
-    #[cfg_attr(feature = "schemars", schemars(with = "u64"))]
-    #[cfg_attr(feature = "ts-rs", ts(type = "number"))]
-    pub offset: Duration,
+    /// Its identity and the offset after
+    /// [`SimServer::epoch`](super::SimServer::epoch) at which it is
+    /// performed, which each effect it produces records.
+    pub schedule: Schedule,
     /// What the operator does.
     pub action: OperatorAction,
 }
 
-/// The schedule recorded with each effect a scheduled operator action
-/// produces.
+/// The identity and offset of a scheduled operator action:
+/// [`ScheduledOperatorAction::schedule`] while it waits, and
+/// [`AppliedEffect::schedule`](super::AppliedEffect::schedule) on each
+/// effect it produces.
 ///
 /// The effect's [`elapsed`](super::AppliedEffect::elapsed) minus `offset` is
 /// its lateness: zero for an action scheduled ahead of its offset, the
@@ -288,15 +286,22 @@ impl State {
         let id = ScheduleId(self.next_schedule);
         let index = self
             .scheduled
-            .partition_point(|entry| entry.offset <= offset);
-        let entry = ScheduledOperatorAction { id, offset, action };
+            .partition_point(|entry| entry.schedule.offset <= offset);
+        let entry = ScheduledOperatorAction {
+            schedule: Schedule { id, offset },
+            action,
+        };
         self.scheduled.insert(index, entry);
         id
     }
 
     /// Withdraw the scheduled action `id`; report whether it was pending.
     pub(super) fn cancel(&mut self, id: ScheduleId) -> bool {
-        let Some(index) = self.scheduled.iter().position(|entry| entry.id == id) else {
+        let Some(index) = self
+            .scheduled
+            .iter()
+            .position(|entry| entry.schedule.id == id)
+        else {
             return false;
         };
         self.scheduled.remove(index);
@@ -310,10 +315,6 @@ impl State {
             return;
         }
         let entry = self.scheduled.remove(0);
-        let schedule = Schedule {
-            id: entry.id,
-            offset: entry.offset,
-        };
-        self.operate(entry.action, Some(schedule));
+        self.operate(entry.action, Some(entry.schedule));
     }
 }

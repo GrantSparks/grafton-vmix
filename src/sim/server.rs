@@ -28,7 +28,7 @@ use super::{
 };
 
 /// How long the `wait_for_*` methods wait unless
-/// [`SimBuilder::wait_timeout`] sets another limit.
+/// [`SimServerBuilder::wait_timeout`] sets another limit.
 pub const DEFAULT_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How long the server waits before accepting again after a failed accept,
@@ -149,7 +149,7 @@ impl std::error::Error for DocumentError {}
 /// ```
 #[derive(Clone)]
 #[must_use = "a builder does nothing until it is started"]
-pub struct SimBuilder {
+pub struct SimServerBuilder {
     /// The document to serve; [`BASELINE_XML`] when `None`.
     xml: Option<String>,
     bind: SocketAddr,
@@ -161,7 +161,7 @@ pub struct SimBuilder {
     on_exchange: Option<ExchangeHook>,
 }
 
-impl Default for SimBuilder {
+impl Default for SimServerBuilder {
     fn default() -> Self {
         Self {
             xml: None,
@@ -176,9 +176,9 @@ impl Default for SimBuilder {
     }
 }
 
-impl fmt::Debug for SimBuilder {
+impl fmt::Debug for SimServerBuilder {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SimBuilder")
+        f.debug_struct("SimServerBuilder")
             .field("xml", &self.xml.as_ref().map(String::len))
             .field("bind", &self.bind)
             .field("clock", &self.clock)
@@ -191,7 +191,7 @@ impl fmt::Debug for SimBuilder {
     }
 }
 
-impl SimBuilder {
+impl SimServerBuilder {
     /// Serve `xml`, a vMix state document, instead of [`BASELINE_XML`].
     ///
     /// The document is stored as vMix sends it: a leading UTF-8 byte order
@@ -504,12 +504,12 @@ impl Drop for SimServer {
 impl SimServer {
     /// A builder that chooses the document, the address, the clock, the
     /// variants and the records.
-    pub fn builder() -> SimBuilder {
-        SimBuilder::default()
+    pub fn builder() -> SimServerBuilder {
+        SimServerBuilder::default()
     }
 
-    /// Start a simulator with the defaults of [`SimBuilder`]: shorthand for
-    /// `SimServer::builder().start()`.
+    /// Start a simulator with the defaults of [`SimServerBuilder`]: shorthand
+    /// for `SimServer::builder().start()`.
     ///
     /// # Errors
     ///
@@ -573,8 +573,8 @@ impl SimServer {
     }
 
     /// Every byte received and sent, in order, one row per command line or
-    /// write. Empty when [`SimBuilder::record_transcript`] turned recording
-    /// off.
+    /// write. Empty when [`SimServerBuilder::record_transcript`] turned
+    /// recording off.
     pub async fn transcript(&self) -> Vec<Exchange> {
         self.inner.state.lock().await.transcript.clone()
     }
@@ -607,7 +607,7 @@ impl SimServer {
 
 /// Waiting. Each method checks what has already happened first, then waits
 /// for changes until the wait timeout, [`DEFAULT_WAIT_TIMEOUT`] unless
-/// [`SimBuilder::wait_timeout`] set another.
+/// [`SimServerBuilder::wait_timeout`] set another.
 impl SimServer {
     /// Wait for a received command line matching `predicate` and return it.
     /// Commands received before the call count. A later check may visit
@@ -636,7 +636,7 @@ impl SimServer {
     /// row again.
     ///
     /// It reads the kept transcript, so it times out when
-    /// [`SimBuilder::record_transcript`] turned recording off.
+    /// [`SimServerBuilder::record_transcript`] turned recording off.
     ///
     /// # Errors
     ///
@@ -907,7 +907,7 @@ impl SimServer {
     /// Serve `xml` from now on: the switcher's state changes with no
     /// notification, as when the operator loads a project.
     ///
-    /// The document is validated and stored as [`SimBuilder::xml`] stores
+    /// The document is validated and stored as [`SimServerBuilder::xml`] stores
     /// one. No effect is recorded, nothing is pushed, and nothing is listed
     /// as uncharacterised. Queued effects and scheduled actions stay pending
     /// and apply to the new document; the rest of the switcher's state, such

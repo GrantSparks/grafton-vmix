@@ -114,7 +114,7 @@ async fn xml_round_trip_is_exact() {
 
 #[tokio::test]
 async fn the_builder_defaults_to_the_baseline_in_real_time_on_loopback() {
-    let builder = SimBuilder::default();
+    let builder = SimServerBuilder::default();
     let debug = format!("{builder:?}");
     assert!(debug.contains("RealTime") && debug.contains("127.0.0.1:0"));
     let before = Instant::now();

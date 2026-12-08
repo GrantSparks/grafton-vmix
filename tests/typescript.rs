@@ -82,7 +82,7 @@ fn durations_are_numbers_under_any_large_integer_setting() {
             for (declaration, field) in [
                 (AppliedEffect::decl(&cfg), "elapsed: number,"),
                 (Exchange::decl(&cfg), "elapsed: number,"),
-                (ScheduledOperatorAction::decl(&cfg), "offset: number,"),
+                (ScheduledOperatorAction::decl(&cfg), "schedule: Schedule,"),
                 (Schedule::decl(&cfg), "offset: number,"),
                 (OperatorAction::decl(&cfg), "duration: number"),
                 (ObservationDelay::decl(&cfg), ": number"),
