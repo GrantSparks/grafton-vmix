@@ -34,7 +34,7 @@ endef
 
 # Explicit driving mode for `make capture`: one of the script's drive flags.
 VMIX_CAPTURE_MODE ?=
-DRIVE_MODES := --drive --drive-events --drive-catalog --drive-cut-interrupt --drive-output-edges --edge-queries --drive-gaps --drive-volume-fades --drive-fenced-queries --drive-output-sources
+DRIVE_MODES := --drive --drive-events --drive-catalog --drive-cut-interrupt --drive-output-edges --edge-queries --drive-gaps --drive-volume-fades --drive-fenced-queries --drive-output-sources --drive-bus-inputs --drive-added-inputs --drive-xml-pushes
 # Opt-in for live driving conformance; must be exactly 1.
 VMIX_CONFORMANCE_DRIVE ?= 0
 
