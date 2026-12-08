@@ -37,24 +37,31 @@ fn reads_every_top_level_input_in_order() {
         keys,
         ["source-1", "virtual-wide", "virtual-close", "lower-third"]
     );
-    let virtuals = preset.inputs.iter().filter(|i| i.is_virtual()).count();
+    let virtuals = preset
+        .inputs
+        .iter()
+        .filter(|i| i.kind == Some(InputKind::Virtual))
+        .count();
     assert_eq!(virtuals, 2);
-    assert!(preset.duplicate_keys().is_empty());
+    assert_eq!(Preset::parse_strict(SAMPLE), Ok(preset));
 }
 
 #[test]
 fn a_child_elements_key_is_not_the_inputs_key() {
     let preset = sample();
-    assert!(preset.input_by_key("source-1").is_some());
-    assert!(preset.input_by_key("0").is_none());
+    assert!(preset.input("source-1").is_some());
+    assert!(preset.input("0").is_none());
 }
 
 #[test]
 fn reads_the_structured_fields_of_a_source_input() {
     let preset = sample();
-    let source = preset.input_by_key("source-1").unwrap();
-    assert!(!source.is_virtual());
-    assert_eq!(source.type_code, "4000");
+    let source = preset.input("source-1").unwrap();
+    assert!(
+        matches!(&source.kind, Some(InputKind::Other(code)) if code.as_str() == "4000"),
+        "{:?}",
+        source.kind
+    );
     assert_eq!(source.title, None);
     assert_eq!(source.original_title.as_deref(), Some("STUDIO-PC (Feed 1)"));
     assert_eq!(source.ptz_provider.as_deref(), Some("Example PTZ"));
@@ -68,7 +75,7 @@ fn reads_the_structured_fields_of_a_source_input() {
 #[test]
 fn the_null_key_is_no_reference() {
     let preset = sample();
-    let source = preset.input_by_key("source-1").unwrap();
+    let source = preset.input("source-1").unwrap();
     assert_eq!(source.shader_source, None);
     assert_eq!(source.source_reference(), None);
     assert!(preset.source_of(source).is_none());
@@ -77,8 +84,8 @@ fn the_null_key_is_no_reference() {
 #[test]
 fn a_virtual_input_references_its_source_by_virtual_input_key() {
     let preset = sample();
-    let wide = preset.input_by_key("virtual-wide").unwrap();
-    assert!(wide.is_virtual());
+    let wide = preset.input("virtual-wide").unwrap();
+    assert_eq!(wide.kind, Some(InputKind::Virtual));
     assert_eq!(
         wide.source_reference(),
         Some(SourceReference {
@@ -93,7 +100,7 @@ fn a_virtual_input_references_its_source_by_virtual_input_key() {
 #[test]
 fn a_null_virtual_input_key_falls_back_to_shader_source() {
     let preset = sample();
-    let close = preset.input_by_key("virtual-close").unwrap();
+    let close = preset.input("virtual-close").unwrap();
     assert_eq!(close.virtual_input_key, None);
     assert_eq!(
         close.source_reference(),
@@ -119,12 +126,12 @@ fn virtual_input_key_takes_precedence_over_shader_source() {
 fn source_of_follows_the_reference_to_another_input() {
     let preset = sample();
     for key in ["virtual-wide", "virtual-close"] {
-        let virtual_input = preset.input_by_key(key).unwrap();
+        let virtual_input = preset.input(key).unwrap();
         let source = preset.source_of(virtual_input).unwrap();
         assert_eq!(source.key, "source-1");
         assert_eq!(source.ptz_connection.as_deref(), Some("192.0.2.21"));
     }
-    let lower_third = preset.input_by_key("lower-third").unwrap();
+    let lower_third = preset.input("lower-third").unwrap();
     assert!(preset.source_of(lower_third).is_none());
 }
 
@@ -149,7 +156,7 @@ fn source_of_matches_keys_ignoring_ascii_case() {
     let source = preset.source_of(&preset.inputs[1]).unwrap();
     assert_eq!(source.key, "ABCDEF-01");
     assert_eq!(
-        preset.input_by_key("Abcdef-01").map(|i| i.key.as_str()),
+        preset.input("Abcdef-01").map(|i| i.key.as_str()),
         Some("ABCDEF-01")
     );
 }
@@ -163,7 +170,7 @@ fn titles_do_not_affect_references() {
            </XML>"#,
     )
     .unwrap();
-    let virtual_input = preset.input_by_key("v").unwrap();
+    let virtual_input = preset.input("v").unwrap();
     assert_eq!(virtual_input.title.as_deref(), Some("Not Feed 1 At All"));
     assert_eq!(
         preset.source_of(virtual_input).map(|i| i.key.as_str()),
@@ -179,7 +186,7 @@ fn blank_identifiers_read_as_none() {
     .unwrap();
     let input = &preset.inputs[0];
     assert_eq!(input.key, "v");
-    assert!(input.is_virtual());
+    assert_eq!(input.kind, Some(InputKind::Virtual));
     assert_eq!(input.ptz_provider, None);
     assert_eq!(input.ptz_connection.as_deref(), Some("192.0.2.1"));
     assert_eq!(input.ndi_source_name, None);
@@ -193,30 +200,86 @@ fn blank_identifiers_read_as_none() {
 fn a_virtual_input_without_references_has_no_source() {
     let preset = Preset::parse(r#"<XML><Input Type="22" Key="v" Title="Alone" /></XML>"#).unwrap();
     let input = &preset.inputs[0];
-    assert!(input.is_virtual());
+    assert_eq!(input.kind, Some(InputKind::Virtual));
     assert_eq!(input.source_reference(), None);
     assert!(preset.source_of(input).is_none());
 }
 
 #[test]
-fn duplicate_keys_are_counted_in_first_seen_order() {
-    let preset = Preset::parse(
-        r#"<XML>
+fn strict_parsing_refuses_a_repeated_key_naming_it_as_first_spelled() {
+    let document = r#"<XML>
              <Input Type="4000" Key="b" PTZConnection="192.0.2.1" />
              <Input Type="4000" Key="a" PTZConnection="192.0.2.2" />
-             <Input Type="4000" Key="B" PTZConnection="192.0.2.3" />
              <Input Type="4000" Key="unique" />
-             <Input Type="4000" Key="a" />
-             <Input Type="4000" Key="b" />
-             <Input Type="4000" />
-             <Input Type="4000" />
-           </XML>"#,
-    )
-    .unwrap();
-    assert_eq!(preset.duplicate_keys(), vec![("b", 3), ("a", 2)]);
+             <Input Type="4000" Key="A" />
+             <Input Type="4000" Key=" B " PTZConnection="192.0.2.3" />
+           </XML>"#;
+    let preset = Preset::parse(document).unwrap();
     assert_eq!(
-        preset.input_by_key("b").unwrap().ptz_connection.as_deref(),
+        preset.input("B").unwrap().ptz_connection.as_deref(),
         Some("192.0.2.1")
+    );
+    let refused = Preset::parse_strict(document).unwrap_err();
+    assert_eq!(
+        refused,
+        PresetError::Structure(StructureError::DuplicateInputKey("a".into()))
+    );
+    assert_eq!(refused.to_string(), r#"duplicate input key "a""#);
+}
+
+#[test]
+fn strict_parsing_matches_a_guid_in_any_form_and_skips_inputs_without_a_key() {
+    let guid = "4d08c3c4-dfd4-49db-9cf0-6712760c87f8";
+    let distinct = r#"<XML><Input Key="k1"/><Input/><Input Key=" "/><Input/></XML>"#;
+    assert_eq!(
+        Preset::parse_strict(distinct),
+        Ok(Preset::parse(distinct).unwrap())
+    );
+    for other in [
+        "{4D08C3C4-DFD4-49DB-9CF0-6712760C87F8}",
+        "4D08C3C4DFD449DB9CF06712760C87F8",
+        "(4d08c3c4-dfd4-49db-9cf0-6712760c87f8)",
+    ] {
+        assert_eq!(
+            Preset::parse_strict(&format!(
+                r#"<XML><Input Key="{guid}"/><Input Key="{other}"/></XML>"#
+            )),
+            Err(PresetError::Structure(StructureError::DuplicateInputKey(
+                guid.into()
+            ))),
+            "{other}"
+        );
+    }
+}
+
+#[test]
+fn strict_parsing_refuses_a_repeated_version() {
+    for document in [
+        "<XML><Version>9</Version><Version>10</Version></XML>",
+        r#"<XML><Version>9</Version><Input Key="k"/><Version>9</Version></XML>"#,
+    ] {
+        assert_eq!(
+            Preset::parse_strict(document),
+            Err(PresetError::Structure(StructureError::DuplicateElement(
+                "Version".into()
+            ))),
+            "{document}"
+        );
+        assert!(Preset::parse(document).is_ok());
+    }
+    assert_eq!(
+        Preset::parse_strict("<XML><Version>9</Version></XML>")
+            .unwrap()
+            .version
+            .as_deref(),
+        Some("9")
+    );
+    assert_eq!(
+        Preset::parse_strict("<Preset/>"),
+        Err(PresetError::Xml(crate::XmlError::WrongRoot {
+            found: "Preset".into(),
+            expected: "XML"
+        }))
     );
 }
 
@@ -227,9 +290,8 @@ fn an_input_without_a_key_is_kept_but_never_looked_up() {
     assert_eq!(preset.inputs.len(), 2);
     assert_eq!(preset.inputs[0].key, "");
     assert_eq!(preset.inputs[0].title.as_deref(), Some("No Key"));
-    assert_eq!(preset.inputs[1].type_code, "");
-    assert!(preset.input_by_key("").is_none());
-    assert!(preset.duplicate_keys().is_empty());
+    assert_eq!(preset.inputs[1].kind, None);
+    assert!(preset.input("").is_none());
 }
 
 #[test]
@@ -328,13 +390,13 @@ fn serde_field_names_are_camel_case() {
         keys,
         [
             "key",
+            "kind",
             "ndiSourceName",
             "originalTitle",
             "ptzConnection",
             "ptzProvider",
             "shaderSource",
             "title",
-            "typeCode",
             "virtualInputKey"
         ]
     );

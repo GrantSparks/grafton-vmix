@@ -26,7 +26,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     client.subscribe(Subscription::Tally).await?;
 
-    let preview = Function::preview_input(2);
+    let preview = Function::from(Function::preview_input(2));
     client.function(preview.clone()).await?;
     assert_eq!(sim.functions().await, [preview.to_string()]);
     client.function(Function::cut()).await?;

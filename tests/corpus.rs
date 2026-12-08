@@ -16,7 +16,7 @@
 //!
 //! The model's values are checked against an independent walk of each
 //! document, [`State::tally`] against the tally lines vMix sent with the
-//! documents in the capture transcripts, and [`State::find_input`] against
+//! documents in the capture transcripts, and [`State::input`] against
 //! what vMix put on output 2 for each `Input` the transcripts sent
 //! `SetOutput2 Value=Input`.
 
@@ -31,8 +31,10 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
-use grafton_vmix::function::{OutputSlot, OutputSource};
-use grafton_vmix::state::{InputKind, Output, Playback, TitleFieldKind};
+use grafton_vmix::function::{MixNumber, OutputSlot, OutputSource};
+use grafton_vmix::state::{
+    InputKind, Output, OutputKind, Playback, TitleFieldKind, TransitionEffect,
+};
 use grafton_vmix::{InputRef, State, Tally, TallyState};
 use percent_encoding::percent_decode_str;
 use quick_xml::events::{BytesStart, Event};
@@ -75,16 +77,16 @@ const MODELLED: &[(&str, &str)] = &[
     ("vmix/inputs/input", "Input and Input::text"),
     ("vmix/inputs/input/@key", "Input::key"),
     ("vmix/inputs/input/@number", "Input::number"),
-    ("vmix/inputs/input/@type", "Input::input_type"),
+    ("vmix/inputs/input/@type", "Input::kind"),
     ("vmix/inputs/input/@title", "Input::title"),
     ("vmix/inputs/input/@shortTitle", "Input::short_title"),
-    ("vmix/inputs/input/@state", "Input::state"),
+    ("vmix/inputs/input/@state", "Input::playback"),
     ("vmix/inputs/input/@position", "Input::position"),
     ("vmix/inputs/input/@duration", "Input::duration"),
     ("vmix/inputs/input/@loop", "Input::looping"),
     ("vmix/inputs/input/@selectedIndex", "Input::selected_index"),
     ("vmix/inputs/input/@muted", "InputAudio::muted"),
-    ("vmix/inputs/input/@volume", "InputAudio::volume"),
+    ("vmix/inputs/input/@volume", "InputAudio::amplitude"),
     ("vmix/inputs/input/@balance", "InputAudio::balance"),
     ("vmix/inputs/input/@solo", "InputAudio::solo"),
     ("vmix/inputs/input/@soloPFL", "InputAudio::solo_pfl"),
@@ -117,19 +119,19 @@ const MODELLED: &[(&str, &str)] = &[
     ),
     ("vmix/outputs", "State::outputs"),
     ("vmix/outputs/output", "Output"),
-    ("vmix/outputs/output/@type", "Output::output_type"),
+    ("vmix/outputs/output/@type", "Output::kind"),
     ("vmix/outputs/output/@number", "Output::number"),
     ("vmix/outputs/output/@source", "Output::source"),
-    ("vmix/outputs/output/@inputNumber", "Output::input"),
-    ("vmix/outputs/output/@mix", "Output::mix"),
+    ("vmix/outputs/output/@inputNumber", "Output::source"),
+    ("vmix/outputs/output/@mix", "Output::source"),
     ("vmix/outputs/output/@ndi", "Output::ndi"),
     ("vmix/audio", "State::audio"),
     ("vmix/audio/master", "Audio::master"),
-    ("vmix/audio/master/@volume", "Master::volume"),
+    ("vmix/audio/master/@volume", "Master::amplitude"),
     ("vmix/audio/master/@muted", "Master::muted"),
     (
         "vmix/audio/master/@headphonesVolume",
-        "Master::headphones_volume",
+        "Master::headphones_amplitude",
     ),
     ("vmix/audio/master/@meterF1", "Master::meter_left"),
     ("vmix/audio/master/@meterF2", "Master::meter_right"),
@@ -159,7 +161,7 @@ const IGNORED: &[(&str, &str)] = &[];
 /// model reads them back. `{bus}` stands for each of `busA` to `busG`.
 const UNCAPTURED: &[(&str, &str)] = &[
     ("vmix/audio/{bus}", "Bus and Audio::buses"),
-    ("vmix/audio/{bus}/@volume", "Bus::volume"),
+    ("vmix/audio/{bus}/@volume", "Bus::amplitude"),
     ("vmix/audio/{bus}/@muted", "Bus::muted"),
     ("vmix/audio/{bus}/@meterF1", "Bus::meter_left"),
     ("vmix/audio/{bus}/@meterF2", "Bus::meter_right"),
@@ -651,7 +653,17 @@ fn check_values(document: &Document) -> TestResult {
         let at = format!("{at}: input {number_of}");
         assert_eq!(input.number, number::<u32>(number_of), "{at}");
         assert_eq!(input.key, raw.attribute("key"), "{at}: key");
-        assert_eq!(input.input_type, raw.attribute("type"), "{at}: type");
+        // Every captured type is one the model recognises.
+        let kind = match raw.attribute("type") {
+            "NDI" => InputKind::Ndi,
+            "Virtual" => InputKind::Virtual,
+            "Colour" => InputKind::Colour,
+            "Blank" => InputKind::Blank,
+            "GT" => InputKind::Gt,
+            "Mix" => InputKind::Mix,
+            other => panic!("{at} has unexpected type {other:?}"),
+        };
+        assert_eq!(input.kind, Some(kind), "{at}: type");
         assert_eq!(input.title, raw.attribute("title"), "{at}: title");
         assert_eq!(input.short_title, raw.attribute("shortTitle"), "{at}");
         // Text that is only whitespace reads as empty (see `State::parse`).
@@ -668,8 +680,7 @@ fn check_values(document: &Document) -> TestResult {
             "Paused" => Playback::Paused,
             other => panic!("{at} has unexpected state {other:?}"),
         };
-        assert_eq!(input.state, raw.attribute("state"), "{at}: state");
-        assert_eq!(input.playback(), Some(expected_state), "{at}: playback");
+        assert_eq!(input.playback, Some(expected_state), "{at}: playback");
         // Every captured input reports its position and duration.
         let millis = |name| Some(Duration::from_millis(number(raw.attribute(name))));
         assert_eq!(input.position, millis("position"), "{at}: position");
@@ -698,7 +709,7 @@ fn check_values(document: &Document) -> TestResult {
         assert_eq!(input.audio.is_some(), has_audio, "{at}: audio");
         if let Some(audio) = &input.audio {
             assert_eq!(audio.muted, raw.flag("muted"), "{at}: muted");
-            assert_eq!(audio.volume, raw.real("volume"), "{at}: volume");
+            assert_eq!(audio.amplitude, raw.real("volume"), "{at}: volume");
             assert_eq!(audio.balance, raw.real("balance"), "{at}: balance");
             assert_eq!(audio.solo, raw.flag("solo"), "{at}: solo");
             assert_eq!(audio.solo_pfl, raw.flag("soloPFL"), "{at}: soloPFL");
@@ -756,15 +767,23 @@ fn check_values(document: &Document) -> TestResult {
     let transitions: Vec<_> = state
         .transitions
         .iter()
-        .map(|button| (button.number, button.effect.as_str(), button.duration))
+        .map(|button| (button.number, button.effect.clone(), button.duration))
         .collect();
     let walked: Vec<_> = walk
         .transitions
         .iter()
         .map(|button| {
+            // Every captured effect is one the model recognises.
+            let effect = match button.attribute("effect") {
+                "Fade" => TransitionEffect::Fade,
+                "Merge" => TransitionEffect::Merge,
+                "Wipe" => TransitionEffect::Wipe,
+                "CubeZoom" => TransitionEffect::CubeZoom,
+                other => panic!("{at} has unexpected effect {other:?}"),
+            };
             (
                 number(button.attribute("number")),
-                button.attribute("effect"),
+                Some(effect),
                 Some(Duration::from_millis(number(button.attribute("duration")))),
             )
         })
@@ -776,11 +795,9 @@ fn check_values(document: &Document) -> TestResult {
         .iter()
         .map(|output| {
             (
-                output.output_type.as_str(),
+                output.kind.clone(),
                 output.number,
-                output.source.as_str(),
-                output.input,
-                output.mix,
+                output.source.clone(),
                 output.ndi,
             )
         })
@@ -789,44 +806,59 @@ fn check_values(document: &Document) -> TestResult {
         .outputs
         .iter()
         .map(|output| {
+            // Every captured type is one the model recognises.
+            let kind = match output.attribute("type") {
+                "output" => OutputKind::Output,
+                "fullscreen" => OutputKind::Fullscreen,
+                other => panic!("{at} has unexpected output type {other:?}"),
+            };
+            // The captured sources are the four buses, an input or a mix
+            // with its number, and the numbers vMix writes after a `Mix`
+            // below 0, which are kept as written.
+            let source = match output.attribute("source") {
+                "Output" => OutputSource::Output,
+                "Preview" => OutputSource::Preview,
+                "MultiView" => OutputSource::MultiView,
+                "Replay" => OutputSource::Replay,
+                "Input" => {
+                    let input = bus(output.attribute("inputNumber"));
+                    OutputSource::Input(InputRef::from(input.expect("an input number")))
+                }
+                "Mix" => {
+                    let mix = output.whole("mix").expect("a mix number");
+                    OutputSource::Mix(MixNumber::try_from(mix + 1).expect("a mix"))
+                }
+                other => {
+                    assert!(other.parse::<u32>().is_ok(), "{at}: source {other:?}");
+                    OutputSource::from(other)
+                }
+            };
             (
-                output.attribute("type"),
+                Some(kind),
                 number(output.attribute("number")),
-                output.attribute("source"),
-                bus(output.attribute("inputNumber")),
-                output.whole("mix"),
+                Some(source),
                 output.flag("ndi"),
             )
         })
         .collect();
     assert_eq!(outputs, walked, "{at}: outputs");
-    for (output, (output_type, number, source, input, mix, _)) in state.outputs.iter().zip(walked) {
-        let slot = match (output_type, number) {
-            ("output", 2) => Some(OutputSlot::Output2),
-            ("output", 3) => Some(OutputSlot::Output3),
-            ("output", 4) => Some(OutputSlot::Output4),
-            ("fullscreen", 1) => Some(OutputSlot::Fullscreen),
-            ("fullscreen", 2) => Some(OutputSlot::Fullscreen2),
-            _ => None,
-        };
-        let source = match source {
-            "Output" => Some(OutputSource::Output),
-            "Preview" => Some(OutputSource::Preview),
-            "MultiView" => Some(OutputSource::MultiView),
-            "Replay" => Some(OutputSource::Replay),
-            "Input" => input.map(|number| OutputSource::Input(InputRef::Number(number))),
-            "Mix" => mix.map(OutputSource::Mix),
+    for (output, (kind, number, ..)) in state.outputs.iter().zip(walked) {
+        let slot = match (kind, number) {
+            (Some(OutputKind::Output), 2) => Some(OutputSlot::Output2),
+            (Some(OutputKind::Output), 3) => Some(OutputSlot::Output3),
+            (Some(OutputKind::Output), 4) => Some(OutputSlot::Output4),
+            (Some(OutputKind::Fullscreen), 1) => Some(OutputSlot::Fullscreen),
+            (Some(OutputKind::Fullscreen), 2) => Some(OutputSlot::Fullscreen2),
             _ => None,
         };
         assert_eq!(output.slot(), slot, "{at}: output slot");
-        assert_eq!(output.shows(), source, "{at}: output source");
     }
 
     let master = state.audio.master.map(|master| {
         (
-            master.volume,
+            master.amplitude,
             master.muted,
-            master.headphones_volume,
+            master.headphones_amplitude,
             master.meter_left,
             master.meter_right,
         )
@@ -849,7 +881,7 @@ fn check_values(document: &Document) -> TestResult {
         .map(|bus| {
             (
                 format!("bus{}", bus.bus.letter()),
-                bus.volume,
+                bus.amplitude,
                 bus.muted,
                 bus.meter_left,
                 bus.meter_right,
@@ -922,9 +954,9 @@ fn the_corpus_has_the_expected_documents() -> TestResult {
 fn every_captured_document_parses() -> TestResult {
     for document in documents()? {
         let tolerant = parse(&document)?;
-        let unique = State::parse_unique(&document.text)
+        let strict = State::parse_strict(&document.text)
             .map_err(|error| format!("{}: {error}", document.at))?;
-        assert_eq!(unique, tolerant, "{}", document.at);
+        assert_eq!(strict, tolerant, "{}", document.at);
     }
     Ok(())
 }
@@ -1258,7 +1290,7 @@ fn with_virtual_sources(state: &State, tally: &Tally) -> TestResult<Tally> {
         _ => 0,
     };
     for input in &state.inputs {
-        if input.kind() != Some(InputKind::Virtual) {
+        if input.kind != Some(InputKind::Virtual) {
             continue;
         }
         let lit = tally
@@ -1266,7 +1298,7 @@ fn with_virtual_sources(state: &State, tally: &Tally) -> TestResult<Tally> {
             .ok_or(format!("input {} is not in the tally", input.number))?
             .digit();
         for source in state.inputs.iter().filter(|source| {
-            source.kind() == Some(InputKind::Ndi) && source.title == input.short_title
+            source.kind == Some(InputKind::Ndi) && source.title == input.short_title
         }) {
             let slot = digits
                 .get_mut(source.number as usize - 1)
@@ -1428,16 +1460,12 @@ fn input_requests() -> TestResult<Vec<InputRequest>> {
 
 /// The row of output 2 in `state`.
 fn output2(state: &State) -> TestResult<&Output> {
-    let output = state
-        .outputs
-        .iter()
-        .find(|output| output.output_type == "output" && output.number == 2)
-        .ok_or("no output 2")?;
+    let output = state.output(OutputSlot::Output2).ok_or("no output 2")?;
     Ok(output)
 }
 
 #[test]
-fn find_input_selects_the_input_vmix_selected() -> TestResult {
+fn state_input_selects_the_input_vmix_selected() -> TestResult {
     let requests = input_requests()?;
     for request in &requests {
         let InputRequest {
@@ -1454,18 +1482,18 @@ fn find_input_selects_the_input_vmix_selected() -> TestResult {
         let selected = if row == output2(before)? {
             None
         } else {
-            match (row.source.as_str(), row.input) {
-                ("Input", Some(number)) => Some(
+            match &row.source {
+                Some(OutputSource::Input(InputRef::Number(number))) => Some(
                     before
-                        .input(number)
+                        .input(*number)
                         .ok_or(format!("{at}: no input {number}"))?,
                 ),
-                ("Preview", None) => before.preview_input(),
-                ("Output", None) => before.program_input(),
+                Some(OutputSource::Preview) => before.preview_input(),
+                Some(OutputSource::Output) => before.program_input(),
                 _ => return Err(format!("{at}: output 2 became {row:?}").into()),
             }
         };
-        assert_eq!(before.find_input(input), selected, "{at}: {input:?}");
+        assert_eq!(before.input(input.clone()), selected, "{at}: {input:?}");
     }
     assert_eq!(
         requests.len(),

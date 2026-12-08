@@ -190,6 +190,7 @@ macro_rules! wire_text {
 pub mod activator;
 #[cfg(feature = "client")]
 pub mod client;
+mod command_text;
 pub mod endpoint;
 #[cfg(feature = "client")]
 mod error;
@@ -205,6 +206,7 @@ pub mod sim;
 pub mod state;
 pub mod switcher;
 pub mod tally;
+mod vocabulary;
 mod xml;
 
 pub use activator::Activator;
@@ -215,11 +217,12 @@ pub use client::{
 };
 pub use endpoint::{DEFAULT_PORT, Endpoint};
 #[cfg(feature = "client")]
-pub use error::{ConnectError, ConnectionError, Error};
+pub use error::{ArgumentError, ConnectError, ConnectionError, Error};
 pub use function::{Function, InputRef};
 pub use state::State;
 pub use tally::{Tally, TallyState};
-pub use xml::XmlError;
+pub use vocabulary::Unrecognised;
+pub use xml::{StructureError, XmlError};
 
 // Compile and run the README's examples as doctests so they track the API.
 #[cfg(all(doctest, feature = "client", feature = "sim"))]

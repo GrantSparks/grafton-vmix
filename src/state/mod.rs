@@ -3,8 +3,8 @@
 //! [`State::parse`] turns the document into plain Rust types. Parsing is
 //! lenient value by value, so one odd value never costs the whole document.
 //! A value vMix did not report, or reported unreadably, is `None`: a flag
-//! such as [`State::recording`], a gain such as [`Master::volume`], a time
-//! such as [`Input::position`]. The model never invents `false` or `0` for
+//! such as [`State::recording`], an amplitude such as [`Master::amplitude`],
+//! a time such as [`Input::position`]. The model never invents `false` or `0` for
 //! one. Identity and naming fields, such as an input's number, key and
 //! title, fall back to the documented defaults instead. Elements the model
 //! does not know are skipped. Only XML that is not well formed, or a
@@ -18,13 +18,40 @@
 //! `<busA>` to `<busG>` ([`Audio::buses`]) and image title fields
 //! ([`TitleFieldKind::Image`]).
 //!
-//! # Volumes
+//! # Vocabularies
 //!
-//! vMix reports an audio `volume` as a gain from 0 to 100, which is 100 times
-//! the fourth power of the fader position. `SetVolume` and the vMix user
-//! interface use the fader position. [`InputAudio::level`],
-//! [`Master::level`] and [`Bus::level`] convert: a gain of 6.25 is a fader
-//! position of 50. Each is `None` when the gain is.
+//! Some values are names from a set vMix keeps open: an input's type
+//! ([`InputKind`]) and playback state ([`Playback`]), a transition's effect
+//! ([`TransitionEffect`]), an output row's type ([`OutputKind`]) and what
+//! it shows ([`OutputSource`]). Each is an enum with a variant for every
+//! name this crate recognises and an `Other` variant that keeps any other
+//! text as written, in an [`Unrecognised`]. Recognised names compare
+//! ignoring ASCII case and display in vMix's spelling.
+//! Reading text with `From<&str>` or `From<String>` is the only way to
+//! build an `Other`, and it gives a recognised name its own variant, so two
+//! equal values are always the same variant. The field is `None` when vMix
+//! wrote nothing: the attribute is absent, empty or only whitespace. JSON
+//! writes the text.
+//!
+//! ```
+//! use grafton_vmix::state::InputKind;
+//!
+//! assert_eq!(InputKind::from("ndi"), InputKind::Ndi);
+//! assert_eq!(InputKind::Ndi.to_string(), "NDI");
+//! let other = InputKind::from("Stream");
+//! assert!(matches!(&other, InputKind::Other(text) if text.as_str() == "Stream"));
+//! ```
+//!
+//! # Audio levels
+//!
+//! vMix writes an audio `volume` attribute as a linear amplitude, a
+//! percentage of unity from 0 to 100, which is 100 times the fourth power of
+//! the fader position. The model keeps it as `amplitude`. `SetVolume`, the
+//! other volume functions and the vMix user interface use the fader
+//! position, which [`InputAudio::level`], [`Master::level`] and
+//! [`Bus::level`] give: an amplitude of 6.25 is a fader position of 50. Each
+//! is `None` when the amplitude is, and passes straight to
+//! [`Function::set_volume`](crate::Function::set_volume) and its siblings.
 //!
 //! # Building a state
 //!
@@ -38,26 +65,26 @@
 //!
 //! use grafton_vmix::State;
 //! use grafton_vmix::function::AudioBus;
-//! use grafton_vmix::state::{Bus, Input, InputAudio, Master};
+//! use grafton_vmix::state::{Bus, Input, InputAudio, Master, Playback};
 //!
 //! let mut audio = InputAudio::default();
 //! audio.muted = Some(false);
-//! audio.volume = Some(6.25);
+//! audio.amplitude = Some(6.25);
 //!
 //! let mut input = Input::default();
 //! input.number = 1;
 //! input.key = "a1".to_owned();
 //! input.title = "Camera 1".to_owned();
-//! input.state = "Running".into();
+//! input.playback = Some(Playback::Running);
 //! input.position = Some(Duration::ZERO);
 //! input.audio = Some(audio);
 //!
 //! let mut master = Master::default();
-//! master.volume = Some(100.0);
+//! master.amplitude = Some(100.0);
 //! master.muted = Some(false);
 //!
 //! let mut bus = Bus::new(AudioBus::A);
-//! bus.volume = Some(31.64063);
+//! bus.amplitude = Some(31.64063);
 //! bus.send_to_master = Some(true);
 //!
 //! let mut state = State::default();
@@ -77,13 +104,15 @@
 //! assert_eq!(state.tally().as_str(), "1");
 //! ```
 
+use std::num::NonZeroU32;
 use std::str::FromStr;
 use std::time::Duration;
 
-use crate::function::{AudioBus, InputRef, MixBus, OutputSlot, OutputSource};
+use crate::function::{AudioBus, InputRef, MixBus, MixNumber, OutputSlot, OutputSource};
 use crate::input_key::InputKey;
 use crate::tally::{Tally, TallyState};
-use crate::xml::{boolean, identifier, number, real};
+use crate::vocabulary::{Unrecognised, vocabulary};
+use crate::xml::{boolean, identifier, identifier_text, number, real};
 
 mod xml;
 
@@ -165,9 +194,8 @@ impl State {
     /// - Free text is kept as written: an input's title, short title and
     ///   text, a title field's value, and the dynamic slots. Element text
     ///   that is only whitespace reads as empty, because the XML reader
-    ///   drops it. vMix writes such text for an input titled with
-    ///   whitespace alone, whose title and short title keep it
-    ///   (`title-blank` in the `added-inputs-20261208` capture).
+    ///   drops it; an attribute keeps it, so an input titled with
+    ///   whitespace alone keeps it in its title and short title.
     ///
     /// Entities are decoded in both. A leading byte order mark is skipped,
     /// and CRLF line endings read like LF.
@@ -181,7 +209,7 @@ impl State {
     /// read.
     /// The playlist accepts both `<playList>` and `<playlist>` and
     /// prefers `<playList>` when both are present. Use
-    /// [`State::parse_unique`] to reject repeated single-value elements,
+    /// [`State::parse_strict`] to reject repeated single-value elements,
     /// child elements inside scalar text fields, and duplicate collection
     /// identifiers.
     ///
@@ -189,11 +217,18 @@ impl State {
     ///
     /// Fails when the document is not well-formed XML, or when its root
     /// element is not `<vmix>`.
+    ///
+    /// # Evidence
+    ///
+    /// In `title-blank` of `added-inputs-20261208`, vMix wrote an input
+    /// titled with a single space as `title=" " shortTitle=" "` and the
+    /// element text ` `.
     pub fn parse(document: &str) -> Result<Self, StateError> {
         Self::parse_document(document, false)
     }
 
-    /// Parse an `XML` state document with unique fields and identifiers.
+    /// Parse an `XML` state document whose fields and identifiers are
+    /// unique.
     ///
     /// Uniqueness applies to modeled children of `<vmix>` with a single
     /// value, the master and each lettered bus in `<audio>`, individual
@@ -207,11 +242,12 @@ impl State {
     ///
     /// Collections retain their document order. Inputs may not repeat a
     /// number or key, and overlays, transitions and mixes may not repeat a
-    /// number. Two keys repeat a key when [`State::find_input`] matches
+    /// number. Two keys repeat a key when [`State::input`] matches
     /// them alike, so that it could never select the second of them by its
     /// key: two that spell one GUID, in whichever form and case each is
     /// written, and two that are no GUID and differ only in ASCII case. An
-    /// output is identified by its type and number together.
+    /// output is identified by its [`OutputId`], so two outputs repeat one
+    /// when [`State::output`] could never find the second.
     /// Input titles can repeat. Identifiers use the same normalization as
     /// [`State::parse`], and missing or unreadable identifiers are skipped
     /// by the uniqueness check. Missing values, unreadable values and
@@ -219,74 +255,74 @@ impl State {
     ///
     /// # Errors
     ///
-    /// Fails on the same documents as [`State::parse`] and on documents
-    /// that repeat a modeled single-value element or collection identifier,
-    /// or put child elements inside a modeled text-only field.
-    pub fn parse_unique(document: &str) -> Result<Self, StateError> {
+    /// Fails on the same documents as [`State::parse`], and with
+    /// [`StateError::Structure`] on documents that repeat a modeled
+    /// single-value element or collection identifier, or put child elements
+    /// inside a modeled text-only field.
+    pub fn parse_strict(document: &str) -> Result<Self, StateError> {
         Self::parse_document(document, true)
     }
 
-    fn parse_document(document: &str, unique: bool) -> Result<Self, StateError> {
+    fn parse_document(document: &str, strict: bool) -> Result<Self, StateError> {
         let raw: xml::RawState = crate::xml::parse(document, "vmix")?;
-        if unique && let Some(error) = raw.structure_error() {
+        if strict && let Some(error) = raw.structure_error() {
             return Err(error.into());
         }
         Ok(Self::from(raw))
     }
 
-    /// The input with this number.
-    #[must_use]
-    pub fn input(&self, number: u32) -> Option<&Input> {
-        self.inputs.iter().find(|input| input.number == number)
-    }
-
-    /// The first input with this nonempty key. Equivalent GUID spellings
-    /// match, and other keys are compared ignoring ASCII case.
-    #[must_use]
-    pub fn input_by_key(&self, key: &str) -> Option<&Input> {
-        self.find_key(InputKey::new(key)?)
-    }
-
-    fn find_key(&self, key: InputKey<'_>) -> Option<&Input> {
-        self.inputs.iter().find(|input| key.matches(&input.key))
-    }
-
-    /// The input an `Input` parameter would select.
+    /// The input an `Input` parameter naming `input` would select, `None`
+    /// when it selects none. A number, a key or a title converts with
+    /// `.into()`, as does an [`Input`] (see [`InputRef`]).
     ///
     /// vMix 29.0.0.47 reads the parameter by what it spells, whichever
-    /// [`InputRef`] variant rendered it. The first of these rules that fits
-    /// the token decides:
+    /// [`InputRef`] variant rendered it, and so does this. The first rule
+    /// that fits the token decides:
     ///
     /// 1. An empty token selects no input.
-    /// 2. A token that is a number selects by number alone. 0 is the input
-    ///    on Preview and -1 the input on Program, as vMix's developer
-    ///    documentation says: "0 can be used for Preview and -1 for Active".
-    ///    Any other number is the input with that number, or none.
-    /// 3. A token that is a GUID selects the input with that key, or none.
-    /// 4. Any other token selects the first input in document order whose
-    ///    title or short title it is, exactly as written: case and white
-    ///    space count.
+    /// 2. A number selects by number alone: 0 is the input on Preview, -1
+    ///    the input on Program, and any other number the input with that
+    ///    number.
+    /// 3. A GUID selects the input with that key.
+    /// 4. Any other token selects the input whose key it is in either ASCII
+    ///    case, and otherwise the first input in document order whose title
+    ///    or short title it is exactly, case and white space included.
     ///
     /// So a title that is a number or a GUID never selects its input.
     ///
-    /// vMix writes every key as a GUID. A document can hold a key that is
-    /// none, as a hand-written one may: a token that is neither a number nor
-    /// a GUID selects the input whose key it is in either ASCII case, and
-    /// goes on to the titles only when no key matches.
-    ///
-    /// # Numbers
-    ///
     /// A token is a number when it is ASCII digits behind a plus sign, a
     /// minus sign or neither, with or without white space before and after,
-    /// and its value fits a signed 32-bit integer. White space is a tab, a
-    /// line feed, a vertical tab, a form feed, a carriage return or a space.
-    /// This is how .NET's `int.TryParse` reads an integer, and every
-    /// captured spelling agrees with it.
+    /// and its value fits a signed 32-bit integer: how .NET's `int.TryParse`
+    /// reads an integer. White space is a tab, a line feed, a vertical tab,
+    /// a form feed, a carriage return or a space.
     ///
-    /// `output-parameters-20261208` sent each spelling as the `Input` of
-    /// `SetOutput2 Value=Input`, whose row in the state document then names
-    /// the input vMix selected. The row showed input 1 for `1`, `+1` and
-    /// `01` (`output2-input`, `output2-input-plus`,
+    /// A token is a GUID when, without any Unicode white space around it, it
+    /// is 32 hexadecimal digits in either case, in one of the five forms
+    /// .NET writes a GUID in. vMix writes a key in the second form, in lower
+    /// case:
+    ///
+    /// ```text
+    /// 4d08c3c4dfd449db9cf06712760c87f8
+    /// 4d08c3c4-dfd4-49db-9cf0-6712760c87f8
+    /// {4d08c3c4-dfd4-49db-9cf0-6712760c87f8}
+    /// (4d08c3c4-dfd4-49db-9cf0-6712760c87f8)
+    /// {0x4d08c3c4,0xdfd4,0x49db,{0x9c,0xf0,0x67,0x12,0x76,0x0c,0x87,0xf8}}
+    /// ```
+    ///
+    /// Spellings no capture sent follow these rules as stated: `+01` between
+    /// spaces is 1, a key in upper case and braces is that key, and a bus
+    /// that holds no input selects none. The .NET parsers may read
+    /// spellings that no capture sent, such as a number followed by NUL
+    /// characters, or the hexadecimal fields of a GUID behind `0X`, in fewer
+    /// digits than a field holds, or with white space among them; each is
+    /// no number and no GUID here, and is read as a title.
+    ///
+    /// # Evidence
+    ///
+    /// Numbers: `output-parameters-20261208` sent each spelling as the
+    /// `Input` of `SetOutput2 Value=Input`, whose row in the state document
+    /// then names the input vMix selected. The row showed input 1 for `1`,
+    /// `+1` and `01` (`output2-input`, `output2-input-plus`,
     /// `output2-input-leading-zero`), for `1` behind a space, a tab, a line
     /// feed, a vertical tab, a form feed or a carriage return
     /// (`output2-input-leading-space`, `output2-input-leading-tab`,
@@ -301,17 +337,18 @@ impl State {
     /// for `-1`, `-01` and `-1` between spaces (`output2-input-minus-one`,
     /// `output2-input-minus-zero-one`, `output2-input-minus-one-in-spaces`):
     /// that function shows the bus itself for the two numbers (see
-    /// [`OutputSource::Input`]). The
-    /// row stayed as it was for `23` among 22 inputs and for `-3`
-    /// (`output2-input-unlisted`, `output2-input-negative`), and for each
-    /// spelling vMix does not read as a number: `1` behind a no-break
-    /// space, `1.0`, `1.5`, `2.5`, `1e0`, `0x1`, `&H1`, `(1)`, `1x` and the
-    /// full-width digit U+FF11 (`output2-input-leading-no-break-space`,
-    /// `output2-input-fraction`, `output2-input-half`,
-    /// `output2-input-next-half`, `output2-input-exponent`,
-    /// `output2-input-hexadecimal`, `output2-input-basic-hexadecimal`,
-    /// `output2-input-parenthesised`, `output2-input-trailing-letter`,
-    /// `output2-input-full-width`).
+    /// [`OutputSource::Input`]). The row stayed as it was for `23` among 22
+    /// inputs and for `-3` (`output2-input-unlisted`,
+    /// `output2-input-negative`), and for each spelling vMix does not read
+    /// as a number: `1` behind a no-break space, `1.0`, `1.5`, `2.5`, `1e0`,
+    /// `0x1`, `&H1`, `(1)`, `1x` and the full-width digit U+FF11
+    /// (`output2-input-leading-no-break-space`, `output2-input-fraction`,
+    /// `output2-input-half`, `output2-input-next-half`,
+    /// `output2-input-exponent`, `output2-input-hexadecimal`,
+    /// `output2-input-basic-hexadecimal`, `output2-input-parenthesised`,
+    /// `output2-input-trailing-letter`, `output2-input-full-width`).
+    /// vMix's developer documentation says of the buses: "0 can be used for
+    /// Preview and -1 for Active".
     ///
     /// `bus-inputs-20261208` shows which inputs 0 and -1 are. With input 3
     /// on Program and input 2 on Preview, `SetVolume` set the level of
@@ -324,7 +361,6 @@ impl State {
     /// changed nothing in any of the six (`volume-input-empty`,
     /// `preview-input-empty`, `cut-direct-input-empty`,
     /// `active-input-empty`, `audio-input-empty`, `overlay-input-empty`).
-    ///
     /// 0 and -1 are the buses of the main mix whichever mix a function
     /// addresses. With input 1 on the Preview of `<mix number="2">` and
     /// input 2 on its Program, `PreviewInput` with `Mix=1` put input 2 on
@@ -343,27 +379,8 @@ impl State {
     /// past the largest 32-bit integer and so no number: with input 23
     /// titled that, it showed input 23 (`title-past-largest-number`).
     ///
-    /// # Keys
-    ///
-    /// A token is a GUID when, without the white space around it, it is 32
-    /// hexadecimal digits in either case, in one of the five forms .NET
-    /// writes a GUID in:
-    ///
-    /// ```text
-    /// 4d08c3c4dfd449db9cf06712760c87f8
-    /// 4d08c3c4-dfd4-49db-9cf0-6712760c87f8
-    /// {4d08c3c4-dfd4-49db-9cf0-6712760c87f8}
-    /// (4d08c3c4-dfd4-49db-9cf0-6712760c87f8)
-    /// {0x4d08c3c4,0xdfd4,0x49db,{0x9c,0xf0,0x67,0x12,0x76,0x0c,0x87,0xf8}}
-    /// ```
-    ///
-    /// White space around a GUID is any Unicode white space, a wider set
-    /// than around a number: a no-break space before a key is dropped, where
-    /// before digits it leaves no number. vMix writes a key in the second
-    /// form, in lower case.
-    ///
-    /// `output-parameters-20261208` sent the key of input 1 in each of the
-    /// five forms, and the row showed input 1 each time
+    /// Keys: `output-parameters-20261208` sent the key of input 1 in each
+    /// of the five forms, and the row showed input 1 each time
     /// (`output2-input-key-without-hyphens`, `output2-input-key`,
     /// `output2-input-key-in-braces`, `output2-input-key-in-parentheses`,
     /// `output2-input-key-hexadecimal-fields`). It showed input 1 too for
@@ -371,21 +388,22 @@ impl State {
     /// space, a tab or a no-break space (`output2-input-key-leading-space`,
     /// `output2-input-key-leading-tab`,
     /// `output2-input-key-leading-no-break-space`) and before a space
-    /// (`output2-input-key-trailing-space`).
+    /// (`output2-input-key-trailing-space`): around a GUID, a no-break space
+    /// is white space, where before digits it leaves no number.
     ///
     /// `added-inputs-20261208` shows that a GUID is never read as a title.
     /// With input 23 titled with the key of input 24, that key showed input
     /// 24, and with input 24 titled with the key of input 23, input 23
     /// (`title-later-key`, `title-earlier-key`). With input 23 titled with
     /// a GUID that is no input's key, the GUID changed nothing
-    /// (`title-unlisted-key`).
+    /// (`title-unlisted-key`). vMix writes every key as a GUID; a key that
+    /// is none, as a hand-written document may hold, is matched before the
+    /// titles by rule 4.
     ///
-    /// # Titles
-    ///
-    /// In `output-parameters-20261208` the title of input 1 showed input 1,
-    /// though it is also the short title of the virtual inputs 6, 7 and 17
-    /// (`output2-input-title`). The same title in the other case, or with a
-    /// space before or after it, changed nothing
+    /// Titles: in `output-parameters-20261208` the title of input 1 showed
+    /// input 1, though it is also the short title of the virtual inputs 6,
+    /// 7 and 17 (`output2-input-title`). The same title in the other case,
+    /// or with a space before or after it, changed nothing
     /// (`output2-input-title-other-case`,
     /// `output2-input-title-leading-space`,
     /// `output2-input-title-trailing-space`), and neither did an empty
@@ -409,33 +427,23 @@ impl State {
     /// (`title-earlier-long-title`). So the earlier input wins, by its title
     /// or by its short title.
     ///
-    /// # What no capture shows
-    ///
     /// No capture combines the spellings of a number or of a key, puts white
     /// space other than a space or a tab after a number, or sends 0 or -1
-    /// while that bus holds no input. For those this follows the rules as
-    /// stated: `+01` between spaces is 1, a key in upper case and braces is
-    /// that key, and a bus that holds no input selects none.
-    ///
-    /// The .NET parsers may read spellings that no capture sent: a number
-    /// followed by NUL characters, or the hexadecimal fields of a GUID
-    /// behind `0X`, in fewer digits than a field holds, or with white space
-    /// among them. Each is no number and no GUID here, and is read as a
-    /// title.
+    /// while that bus holds no input.
     #[must_use]
-    pub fn find_input(&self, input: &InputRef) -> Option<&Input> {
-        let token = input.to_string();
+    pub fn input(&self, input: impl Into<InputRef>) -> Option<&Input> {
+        let token = input.into().to_string();
         if let Some(number) = input_number(&token) {
             return match number {
                 0 => self.preview_input(),
                 -1 => self.program_input(),
                 number => u32::try_from(number)
                     .ok()
-                    .and_then(|number| self.input(number)),
+                    .and_then(|number| self.numbered(number)),
             };
         }
         let key = InputKey::new(&token)?;
-        let matched = self.find_key(key);
+        let matched = self.inputs.iter().find(|input| key.matches(&input.key));
         if key.is_guid() {
             return matched;
         }
@@ -446,32 +454,43 @@ impl State {
         })
     }
 
+    /// The input with this number.
+    fn numbered(&self, number: u32) -> Option<&Input> {
+        self.inputs.iter().find(|input| input.number == number)
+    }
+
     /// The input on Program.
     #[must_use]
     pub fn program_input(&self) -> Option<&Input> {
-        self.program.and_then(|number| self.input(number))
+        self.program.and_then(|number| self.numbered(number))
     }
 
     /// The input on Preview.
     #[must_use]
     pub fn preview_input(&self) -> Option<&Input> {
-        self.preview.and_then(|number| self.input(number))
+        self.preview.and_then(|number| self.numbered(number))
     }
 
-    /// A transition button.
+    /// Transition button `number`, 1 to 4. A
+    /// [`TransitionButton`](crate::function::TransitionButton) converts with
+    /// `.into()`.
     #[must_use]
-    pub fn transition(&self, number: u32) -> Option<&Transition> {
+    pub fn transition(&self, number: impl Into<u32>) -> Option<&Transition> {
+        let number = number.into();
         self.transitions
             .iter()
             .find(|transition| transition.number == number)
     }
 
-    /// The output row for this routable slot.
+    /// The output row with this type and number. An [`OutputSlot`] converts
+    /// with `.into()`; so does an [`OutputId`] built for a row no slot
+    /// routes, such as Output 1.
     #[must_use]
-    pub fn output(&self, slot: OutputSlot) -> Option<&Output> {
+    pub fn output(&self, id: impl Into<OutputId>) -> Option<&Output> {
+        let id = id.into();
         self.outputs
             .iter()
-            .find(|output| output.slot() == Some(slot))
+            .find(|output| output.id().as_ref() == Some(&id))
     }
 
     /// Overlay channel `number`. An
@@ -479,18 +498,19 @@ impl State {
     /// `.into()`; the documents also list channels past 8 (see
     /// [`Overlay::number`]).
     #[must_use]
-    pub fn overlay(&self, number: u32) -> Option<&Overlay> {
+    pub fn overlay(&self, number: impl Into<u32>) -> Option<&Overlay> {
+        let number = number.into();
         self.overlays
             .iter()
             .find(|overlay| overlay.number == number)
     }
 
-    /// The mix the document numbers `number`, one of [`State::mixes`]. The
-    /// main mix is [`State::program`] and [`State::preview`]. A function's
-    /// `Mix` parameter counts from 0, the main mix, so the mix it addresses
-    /// has that parameter plus one for its `number` (see [`Mix::number`]).
+    /// The mix the document numbers `number`, one of [`State::mixes`]. A
+    /// [`MixNumber`] converts with `.into()`. The main mix, number 1, is
+    /// [`State::program`] and [`State::preview`], and is not listed.
     #[must_use]
-    pub fn mix(&self, number: u32) -> Option<&Mix> {
+    pub fn mix(&self, number: impl Into<u32>) -> Option<&Mix> {
+        let number = number.into();
         self.mixes.iter().find(|mix| mix.number == number)
     }
 
@@ -498,24 +518,28 @@ impl State {
     ///
     /// An input is Program (`1`) when it is on [`State::program`] or shown
     /// on any overlay channel, otherwise Preview (`2`) when it is on
-    /// [`State::preview`], otherwise off. That matches the tally vMix sends:
-    /// in `outputs-20261123`, with input 1 on Program, input 2 on Preview
-    /// and overlay channel 1 showing input 2, vMix sent `TALLY OK 110`.
-    /// Reading the tally this way keeps input numbers and bus state from the
+    /// [`State::preview`], otherwise off. That matches the tally vMix sends,
+    /// and reading it this way keeps input numbers and bus state from the
     /// same instant.
     ///
     /// The document cannot show everything vMix tallies. vMix also reports
     /// indirect sources as on air, such as the camera a virtual input on
-    /// Program takes its picture from: in `edges-20261123`, with virtual
-    /// input 8 on Program and its source, input 2, on Preview, vMix sent
-    /// `TALLY OK 010000010…` where this method gives `020000010…`. And
-    /// as a transition starts, the document and vMix's tally can disagree
-    /// for a moment: in `cut-during-fade-20261123` vMix tallied the input
-    /// fading in as Program while the document still had it on Preview, and
-    /// in `media-stinger-target-20261123` the document listed a GT stinger
-    /// on overlay channel 9 a few snapshots before vMix tallied it. The
-    /// tally vMix sends, from `Client::tally` or a tally subscription, is the
+    /// Program takes its picture from, and as a transition starts the
+    /// document and vMix's tally can disagree for a moment. The tally vMix
+    /// sends, from `Client::tally` or a tally subscription, is the
     /// authority.
+    ///
+    /// # Evidence
+    ///
+    /// In `outputs-20261123`, with input 1 on Program, input 2 on Preview
+    /// and overlay channel 1 showing input 2, vMix sent `TALLY OK 110`. In
+    /// `edges-20261123`, with virtual input 8 on Program and its source,
+    /// input 2, on Preview, vMix sent `TALLY OK 010000010…` where this
+    /// method gives `020000010…`. In `cut-during-fade-20261123` vMix
+    /// tallied the input fading in as Program while the document still had
+    /// it on Preview, and in `media-stinger-target-20261123` the document
+    /// listed a GT stinger on overlay channel 9 a few snapshots before vMix
+    /// tallied it.
     #[must_use]
     pub fn tally(&self) -> Tally {
         let overlaid = |number| {
@@ -618,7 +642,8 @@ impl From<xml::RawState> for State {
                 .into_iter()
                 .map(|transition| Transition {
                     number: number(transition.number.as_deref()).unwrap_or(0),
-                    effect: identifier(transition.effect.as_deref()).unwrap_or_default(),
+                    effect: identifier_text(transition.effect.as_deref())
+                        .map(TransitionEffect::from),
                     duration: millis(transition.duration.as_deref()),
                 })
                 .collect(),
@@ -628,19 +653,21 @@ impl From<xml::RawState> for State {
                 .output
                 .into_iter()
                 .map(|output| Output {
+                    kind: identifier_text(output.kind.as_deref()).map(OutputKind::from),
                     number: number(output.number.as_deref()).unwrap_or(0),
-                    output_type: identifier(output.output_type.as_deref()).unwrap_or_default(),
-                    source: identifier(output.source.as_deref()).unwrap_or_default(),
-                    input: shown_input(output.input.as_deref()),
-                    mix: number(output.mix.as_deref()),
+                    source: output_source(
+                        output.source.as_deref(),
+                        output.input.as_deref(),
+                        output.mix.as_deref(),
+                    ),
                     ndi: boolean(output.ndi.as_deref()),
                 })
                 .collect(),
             audio: Audio {
                 master: audio.master.map(|master| Master {
-                    volume: real(master.volume.as_deref()),
+                    amplitude: real(master.volume.as_deref()),
                     muted: boolean(master.muted.as_deref()),
-                    headphones_volume: real(master.headphones_volume.as_deref()),
+                    headphones_amplitude: real(master.headphones_volume.as_deref()),
                     meter_left: real(master.meter_left.as_deref()),
                     meter_right: real(master.meter_right.as_deref()),
                 }),
@@ -649,7 +676,7 @@ impl From<xml::RawState> for State {
                     .into_iter()
                     .map(|(bus, raw)| Bus {
                         bus,
-                        volume: real(raw.volume.as_deref()),
+                        amplitude: real(raw.volume.as_deref()),
                         muted: boolean(raw.muted.as_deref()),
                         meter_left: real(raw.meter_left.as_deref()),
                         meter_right: real(raw.meter_right.as_deref()),
@@ -700,9 +727,9 @@ pub struct Input {
     /// Key (a GUID) that identifies the input while it exists; empty if it
     /// was missing.
     pub key: String,
-    /// Input type as vMix spells it, such as `NDI`, `Virtual`, `Colour`,
-    /// `Blank` or `GT`; empty if it was missing. See [`Input::kind`].
-    pub input_type: String,
+    /// The input's type, `None` when the `type` attribute is absent or
+    /// blank.
+    pub kind: Option<InputKind>,
     /// Title; empty if it was missing.
     pub title: String,
     /// Short title; empty if it was missing.
@@ -711,8 +738,9 @@ pub struct Input {
     /// for file-based inputs. Empty where that text is only whitespace: see
     /// [`State::parse`].
     pub text: String,
-    /// Playback state as vMix spells it, empty when absent. See [`Self::playback`].
-    pub state: String,
+    /// The input's playback state, `None` when the `state` attribute is
+    /// absent or blank.
+    pub playback: Option<Playback>,
     /// Playback position, `None` when the `position` attribute is absent or
     /// unreadable.
     #[cfg_attr(feature = "serde", serde(default, with = "crate::millis::option"))]
@@ -742,25 +770,11 @@ pub struct Input {
     pub fields: Vec<TitleField>,
 }
 
-impl Input {
-    /// The input type as a known kind.
-    #[must_use]
-    pub fn kind(&self) -> Option<InputKind> {
-        InputKind::of(&self.input_type)
-    }
-
-    /// The playback state, if recognised.
-    #[must_use]
-    pub fn playback(&self) -> Option<Playback> {
-        Playback::of(&self.state)
-    }
-}
-
 impl From<xml::RawInput> for Input {
     fn from(raw: xml::RawInput) -> Self {
         let audio = raw.has_audio().then(|| InputAudio {
             muted: boolean(raw.muted.as_deref()),
-            volume: real(raw.volume.as_deref()),
+            amplitude: real(raw.volume.as_deref()),
             balance: real(raw.balance.as_deref()),
             solo: boolean(raw.solo.as_deref()),
             solo_pfl: boolean(raw.solo_pfl.as_deref()),
@@ -794,11 +808,11 @@ impl From<xml::RawInput> for Input {
         Self {
             number: number(raw.number.as_deref()).unwrap_or(0),
             key: identifier(raw.key.as_deref()).unwrap_or_default(),
-            input_type: identifier(raw.input_type.as_deref()).unwrap_or_default(),
+            kind: identifier_text(raw.kind.as_deref()).map(InputKind::from),
             title: raw.title.unwrap_or_default(),
             short_title: raw.short_title.unwrap_or_default(),
             text,
-            state: raw.state.unwrap_or_default(),
+            playback: identifier_text(raw.state.as_deref()).map(Playback::from),
             position: millis(raw.position.as_deref()),
             duration: millis(raw.duration.as_deref()),
             looping: boolean(raw.looping.as_deref()),
@@ -815,31 +829,52 @@ impl From<&Input> for InputRef {
     ///
     /// The key is preferred because it is the input's identity: vMix keeps
     /// it for as long as the input exists. A number is a position in the
-    /// input list, and a title need not be unique (the `edges-20261123`
-    /// documents give up to four inputs one title), so either can select a
-    /// different input than the one this came from. In `catalog-20261123`,
-    /// `SetInputName` changed an input's title and kept its key.
+    /// input list, and a title need not be unique, so either can select a
+    /// different input than the one this came from. An input the document
+    /// gave no number has the number 0, which names no input of its own.
     ///
-    /// An input the document gave no number has the number 0, which vMix
-    /// reads as the input on Preview, so the number is used only when it is
-    /// one an input can have.
+    /// # Evidence
+    ///
+    /// In `catalog-20261123`, `SetInputName` changed an input's title and
+    /// kept its key. The `edges-20261123` documents give up to four inputs
+    /// one title.
     fn from(input: &Input) -> Self {
         if !input.key.is_empty() {
             Self::Key(input.key.clone())
-        } else if input.number != 0 {
-            Self::Number(input.number)
+        } else if let Some(number) = NonZeroU32::new(input.number) {
+            Self::Number(number)
         } else {
             Self::Title(input.title.clone())
         }
     }
 }
 
-/// Known input types.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// An input's type, the `type` attribute of `<input>`.
+///
+/// An open vocabulary (see [the module documentation](self#vocabularies)):
+/// the five recognised names read as their own variants in any ASCII case,
+/// and any other type as [`InputKind::Other`] with its text as written. It
+/// displays and serializes as vMix spells it.
+///
+/// An input added with [`AddInputKind::Colour`](crate::function::AddInputKind::Colour)
+/// reads back as [`InputKind::Colour`]. The kinds no capture adds read back
+/// as whatever vMix writes for them.
+///
+/// # Evidence
+///
+/// The captures of vMix 29.0.0.47 write `NDI`, `Virtual`, `Colour`,
+/// `Blank`, `GT` and `Mix`; `type="Mix"` is input 22 of
+/// `bus-inputs-20261208`. `AddInput Value=Colour|…` added an input of type
+/// `Colour` in `added-inputs-20261208`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
-#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "schemars",
+    derive(schemars::JsonSchema),
+    schemars(with = "String")
+)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS), ts(type = "string"))]
+#[cfg_attr(feature = "serde", serde(from = "String", into = "String"))]
 #[non_exhaustive]
 pub enum InputKind {
     /// An NDI source (`NDI`).
@@ -853,54 +888,124 @@ pub enum InputKind {
     Blank,
     /// A GT title (`GT`).
     Gt,
+    /// A mix input, which shows one of the mixes (`Mix`).
+    Mix,
+    /// A type this crate does not recognise, as written.
+    Other(Unrecognised),
 }
 
-impl InputKind {
-    /// Classify a vMix input type, ignoring ASCII case.
-    #[must_use]
-    pub fn of(input_type: &str) -> Option<Self> {
-        const KINDS: [(&str, InputKind); 5] = [
-            ("NDI", InputKind::Ndi),
-            ("Virtual", InputKind::Virtual),
-            ("Colour", InputKind::Colour),
-            ("Blank", InputKind::Blank),
-            ("GT", InputKind::Gt),
-        ];
-        KINDS
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case(input_type))
-            .map(|(_, kind)| *kind)
-    }
-}
+vocabulary!(InputKind {
+    Ndi = "NDI",
+    Virtual = "Virtual",
+    Colour = "Colour",
+    Blank = "Blank",
+    Gt = "GT",
+    Mix = "Mix",
+});
 
-/// A known input playback state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// An input's playback state, the `state` attribute of `<input>`.
+///
+/// An open vocabulary (see [the module documentation](self#vocabularies)):
+/// `Running` and `Paused` read as their own variants in any ASCII case, and
+/// any other state as [`Playback::Other`] with its text as written.
+///
+/// Evidence: the captures of vMix 29.0.0.47 write only `Running` and
+/// `Paused`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
-#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
-#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+#[cfg_attr(
+    feature = "schemars",
+    derive(schemars::JsonSchema),
+    schemars(with = "String")
+)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS), ts(type = "string"))]
+#[cfg_attr(feature = "serde", serde(from = "String", into = "String"))]
 #[non_exhaustive]
 pub enum Playback {
-    /// `Running`.
+    /// Playing (`Running`).
     Running,
-    /// `Paused`.
+    /// Not playing (`Paused`).
     Paused,
+    /// A state this crate does not recognise, as written.
+    Other(Unrecognised),
 }
 
-impl Playback {
-    /// Classify vMix's spelling, ignoring surrounding whitespace and ASCII case.
-    #[must_use]
-    pub fn of(state: &str) -> Option<Self> {
-        let state = state.trim();
-        if state.eq_ignore_ascii_case("Running") {
-            Some(Self::Running)
-        } else if state.eq_ignore_ascii_case("Paused") {
-            Some(Self::Paused)
-        } else {
-            None
-        }
-    }
+vocabulary!(Playback {
+    Running = "Running",
+    Paused = "Paused",
+});
+
+/// The effect of a transition button, the `effect` attribute of
+/// `<transition>`.
+///
+/// An open vocabulary (see [the module documentation](self#vocabularies)):
+/// the four recognised effects read as their own variants in any ASCII
+/// case, and any other effect as [`TransitionEffect::Other`] with its text
+/// as written.
+///
+/// Evidence: the captures of vMix 29.0.0.47 write `Fade`, `Merge`, `Wipe`
+/// and `CubeZoom`, the four buttons' effects in every captured document.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "schemars",
+    derive(schemars::JsonSchema),
+    schemars(with = "String")
+)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS), ts(type = "string"))]
+#[cfg_attr(feature = "serde", serde(from = "String", into = "String"))]
+#[non_exhaustive]
+pub enum TransitionEffect {
+    /// `Fade`.
+    Fade,
+    /// `Merge`.
+    Merge,
+    /// `Wipe`.
+    Wipe,
+    /// `CubeZoom`.
+    CubeZoom,
+    /// An effect this crate does not recognise, as written.
+    Other(Unrecognised),
 }
+
+vocabulary!(TransitionEffect {
+    Fade = "Fade",
+    Merge = "Merge",
+    Wipe = "Wipe",
+    CubeZoom = "CubeZoom",
+});
+
+/// The type of an output row, the `type` attribute of `<output>`.
+///
+/// An open vocabulary (see [the module documentation](self#vocabularies)):
+/// `output` and `fullscreen` read as their own variants in any ASCII case,
+/// and any other type as [`OutputKind::Other`] with its text as written.
+///
+/// Evidence: the captures of vMix 29.0.0.47 write `output`, for Outputs 1
+/// to 4, and `fullscreen`, for the two fullscreen outputs.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "schemars",
+    derive(schemars::JsonSchema),
+    schemars(with = "String")
+)]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS), ts(type = "string"))]
+#[cfg_attr(feature = "serde", serde(from = "String", into = "String"))]
+#[non_exhaustive]
+pub enum OutputKind {
+    /// One of the numbered outputs (`output`).
+    Output,
+    /// One of the fullscreen outputs (`fullscreen`).
+    Fullscreen,
+    /// A type this crate does not recognise, as written.
+    Other(Unrecognised),
+}
+
+vocabulary!(OutputKind {
+    Output = "output",
+    Fullscreen = "fullscreen",
+});
 
 /// The buses in vMix's `audiobusses` attribute, such as `M,A,C`: one letter
 /// each, with commas and whitespace between. Unknown letters and repeats are
@@ -928,9 +1033,10 @@ pub struct InputAudio {
     /// Whether the input is muted, `None` when the `muted` attribute is
     /// absent or unreadable.
     pub muted: Option<bool>,
-    /// Gain from 0 to 100, `None` when the `volume` attribute is absent or
-    /// unreadable; see [`InputAudio::level`].
-    pub volume: Option<f64>,
+    /// Linear amplitude as a percentage of unity, 0 to 100, as the `volume`
+    /// attribute writes it; `None` when absent or unreadable. The fader
+    /// position is [`InputAudio::level`].
+    pub amplitude: Option<f64>,
     /// Balance from -1 (left) to 1 (right), `None` when the `balance`
     /// attribute is absent or unreadable.
     pub balance: Option<f64>,
@@ -956,10 +1062,10 @@ pub struct InputAudio {
 
 impl InputAudio {
     /// The fader position from 0 to 100 that `SetVolume` uses, `None` when
-    /// [`InputAudio::volume`] is `None`.
+    /// [`InputAudio::amplitude`] is `None`.
     #[must_use]
     pub fn level(&self) -> Option<f64> {
-        self.volume.map(gain_to_level)
+        self.amplitude.map(amplitude_to_level)
     }
 
     /// Whether the input is routed to `bus`, the master bus or an
@@ -1049,9 +1155,9 @@ pub struct Overlay {
 pub struct Transition {
     /// Button number, 1 to 4; 0 if it was missing.
     pub number: u32,
-    /// Effect, such as `Fade`, `Merge`, `Wipe` or `CubeZoom`; empty if it
-    /// was missing.
-    pub effect: String,
+    /// The button's effect, `None` when the `effect` attribute is absent or
+    /// blank.
+    pub effect: Option<TransitionEffect>,
     /// Duration, `None` when the `duration` attribute is absent or
     /// unreadable.
     #[cfg_attr(feature = "serde", serde(default, with = "crate::millis::option"))]
@@ -1060,7 +1166,7 @@ pub struct Transition {
     pub duration: Option<Duration>,
 }
 
-/// One output.
+/// One output row, `<output>`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -1068,52 +1174,52 @@ pub struct Transition {
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 #[non_exhaustive]
 pub struct Output {
+    /// The output's type, `None` when the `type` attribute is absent or
+    /// blank.
+    pub kind: Option<OutputKind>,
     /// Output number within its type; 0 if it was missing.
     pub number: u32,
-    /// Output type as vMix spells it, such as `fullscreen` or `output`;
-    /// empty if it was missing.
-    pub output_type: String,
-    /// What the output shows, such as `Output`; empty if it was missing. The
-    /// captures of vMix 29.0.0.47 write `Output`, `Preview`, `MultiView`,
-    /// `Replay`, `Input` and `Mix`, and a number where a function sent a
-    /// `Mix` below 0: after `SetOutput2 Value=Mix` with a `Mix` from -1 to
-    /// -8 the row read `source="39"` down to `source="32"`, with neither
-    /// `inputNumber` nor `mix` (`output2-mix-negative-sweep` in
-    /// `output-parameters-20261208`).
-    pub source: String,
-    /// Number of the input the output shows, `None` when the `inputNumber`
-    /// attribute is absent, 0 or unreadable. In the captures vMix 29.0.0.47
-    /// writes it only while `source` is `Input`, and as the input's number
-    /// whether the function named the input by number, key or title.
+    /// What the output shows, `None` when the `source` attribute is absent
+    /// or blank.
     ///
-    /// It is not always the number of that input in [`State::inputs`], or
-    /// of any. vMix keeps the number as written while inputs are removed:
-    /// in `added-inputs-20261208` the row still read `inputNumber="24"`
+    /// The `source` attribute names it, compared ignoring ASCII case.
+    /// `Output`, `Preview`, `MultiView` and `Replay` are those variants.
+    /// `Input` is [`OutputSource::Input`] with the number of the
+    /// `inputNumber` attribute, when it is 1 or more. `Mix` is
+    /// [`OutputSource::Mix`] with the mix one more than the `mix`
+    /// attribute, which counts from 0 as the `Mix` parameter of the
+    /// function that set it does. Any other source, and `Input` or `Mix`
+    /// without a number that reads, is [`OutputSource::Other`] with the
+    /// source as written.
+    ///
+    /// The number of an [`OutputSource::Input`] is not always the number of
+    /// that input in [`State::inputs`], or of any: vMix keeps the number as
+    /// written while inputs are removed, and writes numbers past the last
+    /// input.
+    ///
+    /// Evidence: the captures of vMix 29.0.0.47 write `Output`, `Preview`,
+    /// `MultiView`, `Replay`, `Input` and `Mix`. They write `inputNumber`
+    /// only beside `Input`, as the input's number whether the function
+    /// named the input by number, key or title, and `mix` only beside `Mix`.
+    /// In `added-inputs-20261208` the row still read `inputNumber="24"`
     /// once the input before the one shown was removed and the one shown
     /// had become input 23 (`output2-renumbered`), and `inputNumber="23"`
-    /// once the input shown was itself removed (`output2-removed`). And in
-    /// `output-parameters-20261208`, `SetOutput2 Value=Mix` wrote
-    /// `source="Input"` for each `Mix` it was sent from 60 up, with the
-    /// `Mix` less 59 as the number: `inputNumber="1"` for 60 and
-    /// `inputNumber="941"` for 1000, in a document of 22 inputs
-    /// (`output2-mix-sweep`).
-    pub input: Option<u32>,
-    /// Mix the output shows, `None` when the `mix` attribute is absent or
-    /// unreadable. In the captures vMix 29.0.0.47 writes it only while
-    /// `source` is `Mix`, as the `Mix` parameter of the `SetOutput…`
-    /// function that set the output. `output-parameters-20261208` shows
-    /// every number from 0 to 59 written back (`output2-mix-sweep`), and 0
-    /// where the function sent no `Mix`, an empty one or one that is no
-    /// 32-bit integer (`output2-mix-missing`, `output2-mix-empty`,
-    /// `output2-mix-text`, `output2-mix-fraction`,
-    /// `output2-mix-past-largest`).
-    ///
-    /// The document does not show which mix the output then shows. Where a
-    /// function moves a mix's buses, its `Mix` parameter counts from 0, the
-    /// main mix (see [`Mix::number`]). By that reading, which no capture of
-    /// an output confirms, `Some(0)` is the main mix and `Some(1)` the
-    /// [`Mix`] the document numbers 2.
-    pub mix: Option<u32>,
+    /// once the input shown was itself removed (`output2-removed`).
+    /// `output-parameters-20261208` shows what `SetOutput2 Value=Mix` writes
+    /// back. Each `Mix` from 0 to 59 became the row's `mix`
+    /// (`output2-mix-sweep`), and 0 where the function sent no `Mix`, an
+    /// empty one or one that is no 32-bit integer (`output2-mix-missing`,
+    /// `output2-mix-empty`, `output2-mix-text`, `output2-mix-fraction`,
+    /// `output2-mix-past-largest`). Each `Mix` from 60 up gave
+    /// `source="Input"` with the `Mix` less 59 as the number:
+    /// `inputNumber="1"` for 60 and `inputNumber="941"` for 1000, in a
+    /// document of 22 inputs (`output2-mix-sweep`). A `Mix` from -1 to -8
+    /// left `source="39"` down to `source="32"`, with neither
+    /// `inputNumber` nor `mix` (`output2-mix-negative-sweep`). The document
+    /// does not show which mix the row then shows; that `mix` counts from
+    /// 0 is inferred from the functions that move a mix's buses (see
+    /// [`MixNumber`]).
+    pub source: Option<OutputSource>,
     /// Whether the output is also sent over NDI, `None` when the `ndi`
     /// attribute is absent or unreadable. The captured vMix 29.0.0.47
     /// documents write it only on outputs sent over NDI, as `True`.
@@ -1121,36 +1227,78 @@ pub struct Output {
 }
 
 impl Output {
+    /// The type and number that identify this row, `None` when it has no
+    /// type.
+    #[must_use]
+    pub fn id(&self) -> Option<OutputId> {
+        Some(OutputId {
+            kind: self.kind.clone()?,
+            number: self.number,
+        })
+    }
+
     /// The routable slot identified by this row's type and number.
     /// Output 1 has no source-selection function.
     #[must_use]
     pub fn slot(&self) -> Option<OutputSlot> {
-        match (self.output_type.as_str(), self.number) {
-            ("output", 2) => Some(OutputSlot::Output2),
-            ("output", 3) => Some(OutputSlot::Output3),
-            ("output", 4) => Some(OutputSlot::Output4),
-            ("fullscreen", 1) => Some(OutputSlot::Fullscreen),
-            ("fullscreen", 2) => Some(OutputSlot::Fullscreen2),
+        match (self.kind.as_ref()?, self.number) {
+            (OutputKind::Output, 2) => Some(OutputSlot::Output2),
+            (OutputKind::Output, 3) => Some(OutputSlot::Output3),
+            (OutputKind::Output, 4) => Some(OutputSlot::Output4),
+            (OutputKind::Fullscreen, 1) => Some(OutputSlot::Fullscreen),
+            (OutputKind::Fullscreen, 2) => Some(OutputSlot::Fullscreen2),
             _ => None,
         }
     }
+}
 
-    /// The source this row reports, if recognised and fully specified.
-    #[must_use]
-    pub fn shows(&self) -> Option<OutputSource> {
-        match self.source.as_str() {
-            "Output" => Some(OutputSource::Output),
-            "Preview" => Some(OutputSource::Preview),
-            "MultiView" => Some(OutputSource::MultiView),
-            "Replay" => Some(OutputSource::Replay),
-            "Input" => self
-                .input
-                .filter(|&number| number != 0)
-                .map(|number| OutputSource::Input(InputRef::Number(number))),
-            "Mix" => self.mix.map(OutputSource::Mix),
-            _ => None,
-        }
+/// The type and number that identify an output row: Output 1 is
+/// `output` 1, and the second fullscreen output `fullscreen` 2.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+pub struct OutputId {
+    /// The row's type.
+    pub kind: OutputKind,
+    /// The row's number within its type.
+    pub number: u32,
+}
+
+impl From<OutputSlot> for OutputId {
+    /// The row of the output the slot's `SetOutput…` function routes.
+    fn from(slot: OutputSlot) -> Self {
+        let (kind, number) = match slot {
+            OutputSlot::Output2 => (OutputKind::Output, 2),
+            OutputSlot::Output3 => (OutputKind::Output, 3),
+            OutputSlot::Output4 => (OutputKind::Output, 4),
+            OutputSlot::Fullscreen => (OutputKind::Fullscreen, 1),
+            OutputSlot::Fullscreen2 => (OutputKind::Fullscreen, 2),
+        };
+        Self { kind, number }
     }
+}
+
+/// An output row's source from its `source`, `inputNumber` and `mix`
+/// attributes, as [`Output::source`] describes.
+fn output_source(
+    source: Option<&str>,
+    input: Option<&str>,
+    mix: Option<&str>,
+) -> Option<OutputSource> {
+    let source = identifier_text(source)?;
+    let numbered = if source.eq_ignore_ascii_case("Input") {
+        shown_input(input).map(|number| OutputSource::Input(InputRef::from(number)))
+    } else if source.eq_ignore_ascii_case("Mix") {
+        number::<u32>(mix)
+            .and_then(|mix| mix.checked_add(1))
+            .and_then(|number| MixNumber::try_from(number).ok())
+            .map(OutputSource::Mix)
+    } else {
+        None
+    };
+    Some(numbered.unwrap_or_else(|| OutputSource::from(source)))
 }
 
 /// Master and auxiliary bus audio, `<audio>`.
@@ -1184,15 +1332,17 @@ impl Audio {
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 #[non_exhaustive]
 pub struct Master {
-    /// Gain from 0 to 100, `None` when the `volume` attribute is absent or
-    /// unreadable; see [`Master::level`].
-    pub volume: Option<f64>,
+    /// Linear amplitude as a percentage of unity, 0 to 100, as the `volume`
+    /// attribute writes it; `None` when absent or unreadable. The fader
+    /// position is [`Master::level`].
+    pub amplitude: Option<f64>,
     /// Whether the master is muted, `None` when the `muted` attribute is
     /// absent or unreadable.
     pub muted: Option<bool>,
-    /// Headphones gain from 0 to 100, `None` when the `headphonesVolume`
-    /// attribute is absent or unreadable; see [`Master::headphones_level`].
-    pub headphones_volume: Option<f64>,
+    /// Headphones linear amplitude as a percentage of unity, 0 to 100, as
+    /// the `headphonesVolume` attribute writes it; `None` when absent or
+    /// unreadable. The fader position is [`Master::headphones_level`].
+    pub headphones_amplitude: Option<f64>,
     /// Left meter level, vMix's `meterF1`; `None` when it is absent or
     /// unreadable.
     pub meter_left: Option<f64>,
@@ -1203,17 +1353,17 @@ pub struct Master {
 
 impl Master {
     /// The master fader position from 0 to 100, `None` when
-    /// [`Master::volume`] is `None`.
+    /// [`Master::amplitude`] is `None`.
     #[must_use]
     pub fn level(&self) -> Option<f64> {
-        self.volume.map(gain_to_level)
+        self.amplitude.map(amplitude_to_level)
     }
 
     /// The headphones fader position from 0 to 100, `None` when
-    /// [`Master::headphones_volume`] is `None`.
+    /// [`Master::headphones_amplitude`] is `None`.
     #[must_use]
     pub fn headphones_level(&self) -> Option<f64> {
-        self.headphones_volume.map(gain_to_level)
+        self.headphones_amplitude.map(amplitude_to_level)
     }
 }
 
@@ -1221,7 +1371,7 @@ impl Master {
 ///
 /// The bus functions set what this reads back: `SetBusAVolume`
 /// ([`Function::set_bus_volume`](crate::Function::set_bus_volume)) the
-/// volume, `BusXAudioOn` and `BusXAudioOff`
+/// level, `BusXAudioOn` and `BusXAudioOff`
 /// ([`Function::bus_audio_on`](crate::Function::bus_audio_on)) the mute.
 ///
 /// Which bus it is has no natural default, so it has no `Default`: build
@@ -1235,9 +1385,10 @@ impl Master {
 pub struct Bus {
     /// Which bus this is.
     pub bus: AudioBus,
-    /// Gain from 0 to 100, as for the master bus, `None` when the `volume`
-    /// attribute is absent or unreadable; see [`Bus::level`].
-    pub volume: Option<f64>,
+    /// Linear amplitude as a percentage of unity, 0 to 100, as the `volume`
+    /// attribute writes it; `None` when absent or unreadable. The fader
+    /// position is [`Bus::level`].
+    pub amplitude: Option<f64>,
     /// Whether the bus is muted, `None` when the `muted` attribute is
     /// absent or unreadable.
     pub muted: Option<bool>,
@@ -1261,7 +1412,7 @@ impl Bus {
     pub fn new(bus: AudioBus) -> Self {
         Self {
             bus,
-            volume: None,
+            amplitude: None,
             muted: None,
             meter_left: None,
             meter_right: None,
@@ -1270,11 +1421,11 @@ impl Bus {
         }
     }
 
-    /// The bus fader position from 0 to 100, `None` when [`Bus::volume`] is
-    /// `None`.
+    /// The bus fader position from 0 to 100, `None` when [`Bus::amplitude`]
+    /// is `None`.
     #[must_use]
     pub fn level(&self) -> Option<f64> {
-        self.volume.map(gain_to_level)
+        self.amplitude.map(amplitude_to_level)
     }
 }
 
@@ -1300,16 +1451,17 @@ pub struct Dynamic {
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 #[non_exhaustive]
 pub struct Mix {
-    /// Mix number as the document writes it; 0 if it was missing. It is one
-    /// more than the `Mix` parameter that addresses the mix, which counts
-    /// from 0, the main mix. In `bus-inputs-20261208`,
-    /// `PreviewInput Input=4&Mix=1` put input 4 on the Preview of
-    /// `<mix number="2">` and `ActiveInput Input=4&Mix=1` on its Program
-    /// (`preview-input-mix`, `active-input-mix`), while
-    /// `PreviewInput Input=4&Mix=2` changed nothing in that document, whose
-    /// only `<mix>` is that one (`preview-input-mix-number`). In
-    /// `edges-20261123`, `PreviewInput Input=3&Mix=0` put input 3 on the
-    /// main Preview.
+    /// Mix number as the document writes it, the number [`MixNumber`]
+    /// holds; 0 if it was missing. It is one more than the `Mix` parameter
+    /// that addresses the mix, which counts from 0, the main mix.
+    ///
+    /// Evidence: in `bus-inputs-20261208`, `PreviewInput Input=4&Mix=1` put
+    /// input 4 on the Preview of `<mix number="2">` and
+    /// `ActiveInput Input=4&Mix=1` on its Program (`preview-input-mix`,
+    /// `active-input-mix`), while `PreviewInput Input=4&Mix=2` changed
+    /// nothing in that document, whose only `<mix>` is that one
+    /// (`preview-input-mix-number`). In `edges-20261123`,
+    /// `PreviewInput Input=3&Mix=0` put input 3 on the main Preview.
     pub number: u32,
     /// Input number on the mix's Program (`<active>`), `None` when there is
     /// none.
@@ -1318,61 +1470,31 @@ pub struct Mix {
     pub preview: Option<u32>,
 }
 
-/// Convert a gain from 0 to 100 to a fader position from 0 to 100, rounded
-/// to two decimal places. A gain outside 0 to 100 is clamped to that range
-/// first, and NaN reads as 0, so the result is always from 0 to 100.
+/// Convert a linear amplitude, a percentage of unity from 0 to 100, to a
+/// fader position from 0 to 100, rounded to two decimal places. An
+/// amplitude outside 0 to 100 is clamped to that range first, and NaN reads
+/// as 0, so the result is always from 0 to 100.
 #[must_use]
-pub fn gain_to_level(gain: f64) -> f64 {
-    let gain = if gain.is_nan() {
+pub fn amplitude_to_level(amplitude: f64) -> f64 {
+    let amplitude = if amplitude.is_nan() {
         0.0
     } else {
-        gain.clamp(0.0, 100.0)
+        amplitude.clamp(0.0, 100.0)
     };
-    (10_000.0 * (gain / 100.0).sqrt().sqrt()).round() / 100.0
+    (10_000.0 * (amplitude / 100.0).sqrt().sqrt()).round() / 100.0
 }
 
 /// The vMix state document failed [`State::parse`] or
-/// [`State::parse_unique`].
+/// [`State::parse_strict`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum StateError {
     /// The XML could not be read as a state document.
     #[error("{0}")]
     Xml(#[from] crate::XmlError),
-    /// The document failed the checks in [`State::parse_unique`].
+    /// The document failed the checks in [`State::parse_strict`].
     #[error("{0}")]
-    Structure(#[from] StructureError),
-}
-
-/// A structural conflict in a vMix state document.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
-pub enum StructureError {
-    /// A single-value element was repeated. Holds the element path.
-    #[error("duplicate vMix state element {0}")]
-    DuplicateElement(String),
-    /// A text-only field contains markup. Holds the element path.
-    #[error("vMix state element {0} contains a child element")]
-    ChildElement(String),
-    /// A numbered collection contains a repeated number.
-    #[error("duplicate vMix state {collection} number {number}")]
-    DuplicateNumber {
-        /// The name of the collection.
-        collection: &'static str,
-        /// The number that was repeated.
-        number: u32,
-    },
-    /// Two inputs have the same key.
-    #[error("duplicate vMix state input key {0:?}")]
-    DuplicateInputKey(String),
-    /// Two outputs have the same type and number.
-    #[error("duplicate vMix state output type {output_type:?} number {number}")]
-    DuplicateOutput {
-        /// The repeated output's type.
-        output_type: String,
-        /// The repeated output's number.
-        number: u32,
-    },
+    Structure(#[from] crate::StructureError),
 }
 
 #[cfg(test)]

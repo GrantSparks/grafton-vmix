@@ -12,10 +12,15 @@
 //! quick-xml decodes entities in both, and drops element text that is only
 //! whitespace.
 
+use std::collections::HashSet;
+use std::hash::Hash;
 use std::str::FromStr;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
+
+use crate::input_key::InputKey;
+use crate::state::OutputId;
 
 /// Why a document was refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -35,6 +40,55 @@ pub enum XmlError {
         /// The root element expected by the parser.
         expected: &'static str,
     },
+}
+
+/// A well-formed document that a strict parser refuses:
+/// [`State::parse_strict`](crate::State::parse_strict) or
+/// [`Preset::parse_strict`](crate::preset::Preset::parse_strict).
+///
+/// Paths name elements as the document spells them, relative to its root,
+/// such as `active`, `audio/busA` or `Version`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum StructureError {
+    /// An element the model reads once is repeated. Holds its path.
+    #[error("duplicate element {0}")]
+    DuplicateElement(String),
+    /// A text-only element contains markup. Holds its path.
+    #[error("element {0} contains a child element")]
+    ChildElement(String),
+    /// A numbered collection repeats a number.
+    #[error("duplicate {collection} number {number}")]
+    DuplicateNumber {
+        /// The collection, such as `"input"` or `"overlay"`.
+        collection: &'static str,
+        /// The repeated number.
+        number: u32,
+    },
+    /// Two inputs have one key. Holds the key as the first of them spells
+    /// it.
+    #[error("duplicate input key {0:?}")]
+    DuplicateInputKey(String),
+    /// Two outputs have one type and number. Holds them as the first of
+    /// the outputs reads.
+    #[error("duplicate output {} {}", .0.kind, .0.number)]
+    DuplicateOutput(OutputId),
+}
+
+/// The first key that repeats an earlier one by the comparison input
+/// lookups use, as the earlier one spells it. Empty keys are skipped.
+pub(crate) fn duplicate_input_key<'a>(
+    keys: impl Iterator<Item = &'a str>,
+) -> Option<StructureError> {
+    first_duplicate(keys.filter_map(InputKey::new))
+        .map(|key| StructureError::DuplicateInputKey(key.as_str().to_owned()))
+}
+
+/// The first value that repeats an earlier one, as the earlier one is
+/// written.
+pub(crate) fn first_duplicate<T: Eq + Hash>(mut values: impl Iterator<Item = T>) -> Option<T> {
+    let mut seen = HashSet::new();
+    values.find_map(|value| seen.replace(value))
 }
 
 /// Deserialize `document` after checking that its root element is `<root>`.
@@ -112,14 +166,6 @@ impl First<Option<String>> {
             repeated: values.next().is_some(),
         })
     }
-}
-
-/// The direct text of the first occurrence of an element that holds one
-/// value, `None` when the element is absent.
-pub(crate) fn first_text<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<String>, D::Error> {
-    First::text(deserializer).map(|first| first.value)
 }
 
 /// An element's text runs joined, with the presence of child elements

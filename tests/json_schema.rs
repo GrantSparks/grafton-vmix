@@ -15,11 +15,11 @@ use std::{fmt::Debug, fs, path::Path, time::Duration};
 use grafton_vmix::{
     Activator, Endpoint, Function, InputRef, State, Tally,
     function::{
-        AddInputKind, AudioBus, MixBus, OutputSlot, OutputSource, OverlayChannel, Stinger,
-        StreamIndex, TitleFieldRef, TransitionButton,
+        AddInputKind, AudioBus, MixBus, MixNumber, OutputSlot, OutputSource, OverlayChannel,
+        Stinger, StreamNumber, TitleFieldRef, TransitionButton,
     },
     preset::{Preset, ReferenceField},
-    state::{InputKind, Playback, TitleFieldKind},
+    state::{InputKind, OutputId, OutputKind, Playback, TitleFieldKind, TransitionEffect},
     switcher::BusEffect,
     tally::TallyState,
 };
@@ -118,8 +118,8 @@ fn every_captured_state_document_matches_the_schema() {
         }
         previous = tally;
         for input in &state.inputs {
-            check(&input.kind());
-            check(&input.state);
+            check(&input.kind);
+            check(&input.playback);
         }
     }
 }
@@ -194,11 +194,33 @@ fn every_enumeration_matches_its_schema() {
         InputKind::Colour,
         InputKind::Blank,
         InputKind::Gt,
+        InputKind::Mix,
+        InputKind::from("Stream"),
     ] {
         check(&kind);
     }
-    for state in [Playback::Running, Playback::Paused] {
+    for state in [
+        Playback::Running,
+        Playback::Paused,
+        Playback::from("Stopped"),
+    ] {
         check(&state);
+    }
+    for effect in [
+        TransitionEffect::Fade,
+        TransitionEffect::Merge,
+        TransitionEffect::Wipe,
+        TransitionEffect::CubeZoom,
+        TransitionEffect::from("Slide"),
+    ] {
+        check(&effect);
+    }
+    for kind in [
+        OutputKind::Output,
+        OutputKind::Fullscreen,
+        OutputKind::from("future"),
+    ] {
+        check(&kind);
     }
     for kind in [
         TitleFieldKind::Text,
@@ -238,7 +260,7 @@ fn every_enumeration_matches_its_schema() {
         check(&slot);
     }
     for input in [
-        InputRef::Number(3),
+        InputRef::from(3),
         InputRef::Key("6f3d2a10-1c4b-4d62-9a8e-0b1c2d3e4f50".to_owned()),
         InputRef::Title("Camera 1".to_owned()),
     ] {
@@ -250,10 +272,12 @@ fn every_enumeration_matches_its_schema() {
         OutputSource::Preview,
         OutputSource::MultiView,
         OutputSource::Replay,
-        OutputSource::Mix(2),
+        OutputSource::Mix(MixNumber::try_from(2).unwrap()),
+        OutputSource::from("39"),
     ] {
         check(&source);
     }
+    check(&OutputId::from(OutputSlot::Fullscreen2));
     for field in [
         TitleFieldRef::Name("Headline.Text".to_owned()),
         TitleFieldRef::Index(1),
@@ -263,12 +287,22 @@ fn every_enumeration_matches_its_schema() {
 }
 
 #[test]
+fn mix_numbers_are_whole_numbers_from_one() {
+    for number in [1, 2, 60, u32::MAX] {
+        let mix = MixNumber::try_from(number).unwrap();
+        check(&mix);
+        assert_eq!(serde_json::to_value(mix).unwrap(), json!(number));
+    }
+    assert_eq!(schema::<MixNumber>()["minimum"], json!(1));
+}
+
+#[test]
 fn closed_sets_list_exactly_their_members() {
     lists_exactly(&AudioBus::ALL);
     lists_exactly(&MixBus::ALL);
     lists_exactly(&OverlayChannel::ALL);
     lists_exactly(&Stinger::ALL);
-    lists_exactly(&StreamIndex::ALL);
+    lists_exactly(&StreamNumber::ALL);
     lists_exactly(&TransitionButton::ALL);
 }
 
@@ -280,9 +314,16 @@ fn schemas_reject_what_deserialization_rejects() {
     rejects::<OverlayChannel>(&json!(0));
     rejects::<OverlayChannel>(&json!(9));
     rejects::<Stinger>(&json!(9));
-    rejects::<StreamIndex>(&json!(-1));
-    rejects::<StreamIndex>(&json!(3));
-    rejects::<StreamIndex>(&json!("0"));
+    rejects::<MixNumber>(&json!(0));
+    rejects::<InputRef>(&json!({ "number": 0 }));
+    rejects::<InputKind>(&json!(1));
+    rejects::<OutputSource>(&json!({ "other": 39 }));
+    rejects::<OutputSource>(&json!("input"));
+    rejects::<MixNumber>(&json!(-1));
+    rejects::<MixNumber>(&json!("2"));
+    rejects::<StreamNumber>(&json!(0));
+    rejects::<StreamNumber>(&json!(4));
+    rejects::<StreamNumber>(&json!("1"));
     rejects::<TransitionButton>(&json!(5));
     rejects::<Tally>(&json!("0123"));
     rejects::<Tally>(&json!(12));
@@ -300,15 +341,16 @@ fn json_names_are_camel_case_and_durations_are_milliseconds() {
     .expect("a state document");
     let json = serde_json::to_value(&state).expect("serializes");
     assert_eq!(json["fadeToBlack"], json!(false));
-    assert_eq!(json["inputs"][0]["inputType"], json!("VideoList"));
-    assert_eq!(json["inputs"][0]["state"], json!("Running"));
+    assert_eq!(json["inputs"][0]["kind"], json!("VideoList"));
+    assert_eq!(json["inputs"][0]["playback"], json!("Running"));
+    assert_eq!(json["transitions"][0]["effect"], json!("Fade"));
     assert_eq!(json["inputs"][0]["position"], json!(1500));
     // Rust keeps the exact integer even above JavaScript's safe range.
     let duration_ms = 9_007_199_254_740_993_u64;
     assert_eq!(json["inputs"][0]["duration"], json!(duration_ms));
     assert_eq!(json["transitions"][0]["duration"], json!(500));
     assert_eq!(
-        serde_json::to_value(OutputSource::Input(InputRef::Number(3))).expect("serializes"),
+        serde_json::to_value(OutputSource::Input(InputRef::from(3))).expect("serializes"),
         json!({ "input": { "number": 3 } })
     );
     assert_eq!(
@@ -334,12 +376,10 @@ fn absent_values_are_null_and_match_the_schema() {
     assert_eq!(json["inputs"][0].get("position"), Some(&Value::Null));
     assert_eq!(json["inputs"][0].get("duration"), Some(&Value::Null));
     assert_eq!(json["inputs"][0]["looping"], Value::Null);
-    assert_eq!(json["inputs"][0]["audio"]["volume"], Value::Null);
+    assert_eq!(json["inputs"][0]["audio"]["amplitude"], Value::Null);
     assert_eq!(json["transitions"][0].get("duration"), Some(&Value::Null));
-    for key in ["input", "mix", "ndi"] {
-        assert_eq!(json["outputs"][0].get(key), Some(&Value::Null), "{key}");
-    }
-    assert_eq!(json["audio"]["master"]["volume"], Value::Null);
+    assert_eq!(json["outputs"][0].get("ndi"), Some(&Value::Null));
+    assert_eq!(json["audio"]["master"]["amplitude"], Value::Null);
     assert_eq!(json["audio"]["buses"][0]["muted"], Value::Null);
 
     // The schema does not require an optional key, and deserialization
@@ -355,12 +395,10 @@ fn absent_values_are_null_and_match_the_schema() {
         .as_object_mut()
         .expect("a transition object")
         .remove("duration");
-    for key in ["input", "mix", "ndi"] {
-        trimmed["outputs"][0]
-            .as_object_mut()
-            .expect("an output object")
-            .remove(key);
-    }
+    trimmed["outputs"][0]
+        .as_object_mut()
+        .expect("an output object")
+        .remove("ndi");
     assert!(violations::<State>(&trimmed).is_empty());
     let back: State = serde_json::from_value(trimmed).expect("reads back");
     assert_eq!(back, state);
@@ -371,25 +409,56 @@ fn an_output_on_an_input_or_a_mix_matches_the_schema() {
     // The rows the transcript of `output-sources-20261207` shows. That
     // capture saved no `.xml` file with an output on an input or a mix, so
     // `every_captured_state_document_matches_the_schema` does not reach one.
-    for (row, input, mix) in [
+    for (row, source) in [
         (
             r#"<output type="output" number="2" source="Input" inputNumber="1" />"#,
-            json!(1),
-            Value::Null,
+            json!({ "input": { "number": 1 } }),
         ),
         (
             r#"<output type="output" number="2" source="Mix" mix="1" />"#,
-            Value::Null,
-            json!(1),
+            json!({ "mix": 2 }),
+        ),
+        (
+            r#"<output type="output" number="2" source="39" />"#,
+            json!({ "other": "39" }),
+        ),
+        (
+            r#"<output type="output" number="2" source="MultiView" />"#,
+            json!("multiView"),
         ),
     ] {
         let state = State::parse(&format!("<vmix><outputs>{row}</outputs></vmix>"))
             .expect("a state document");
         check(&state);
         let json = serde_json::to_value(&state).expect("serializes");
-        assert_eq!(json["outputs"][0]["input"], input, "{row}");
-        assert_eq!(json["outputs"][0]["mix"], mix, "{row}");
+        assert_eq!(json["outputs"][0]["source"], source, "{row}");
+        assert_eq!(json["outputs"][0]["kind"], json!("output"), "{row}");
     }
+}
+
+#[test]
+fn vocabularies_read_from_json_normalise_recognised_names() {
+    let read = |json: Value| serde_json::from_value::<OutputSource>(json).expect("reads");
+    assert_eq!(read(json!({ "other": "Preview" })), OutputSource::Preview);
+    assert_eq!(read(json!({ "other": "replay" })), OutputSource::Replay);
+    assert_eq!(read(json!("preview")), OutputSource::Preview);
+    let kept = read(json!({ "other": "Input" }));
+    assert_eq!(kept, OutputSource::from("Input"));
+    assert_eq!(
+        serde_json::to_value(&kept).unwrap(),
+        json!({ "other": "Input" })
+    );
+    assert_eq!(
+        serde_json::from_value::<InputKind>(json!("ndi")).unwrap(),
+        InputKind::Ndi
+    );
+    assert_eq!(serde_json::to_value(InputKind::Ndi).unwrap(), json!("NDI"));
+    let other: InputKind = serde_json::from_value(json!("stream")).unwrap();
+    assert_eq!(serde_json::to_value(&other).unwrap(), json!("stream"));
+    assert_eq!(
+        serde_json::to_value(OutputId::from(OutputSlot::Output2)).unwrap(),
+        json!({ "kind": "output", "number": 2 })
+    );
 }
 
 #[cfg(feature = "sim")]

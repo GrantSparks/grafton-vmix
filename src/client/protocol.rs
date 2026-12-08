@@ -425,7 +425,7 @@ mod tests {
 
     fn all() -> [Command; 8] {
         [
-            Command::Function(Function::cut()),
+            Command::Function(Function::cut().into()),
             Command::Xml,
             Command::XmlText("vmix/version".to_owned()),
             Command::Tally,
@@ -566,7 +566,7 @@ mod tests {
             Row {
                 line: "FUNCTION OK Completed",
                 answers: Some((
-                    Command::Function(Function::cut()),
+                    Command::Function(Function::cut().into()),
                     Reading::Reply("Completed"),
                 )),
                 pushed: None,
@@ -691,7 +691,7 @@ mod tests {
 
     #[test]
     fn function_replies() {
-        let function = Command::Function(Function::cut());
+        let function = Command::Function(Function::cut().into());
         let read = |line| read_any(&function, line);
         assert_eq!(read("FUNCTION OK Completed"), Reading::Reply("Completed"));
         assert_eq!(read("FUNCTION OK"), Reading::Reply(""));

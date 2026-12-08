@@ -17,16 +17,25 @@
 //! takes the bus letter as its `Value`; that constructor is
 //! [`Function::bus_audio`].
 //!
-//! Optional vMix parameters that are not arguments can be appended with
-//! [`Function::param`].
+//! Parameters follow one rule. Required parameters are constructor
+//! arguments. A function with optional parameters returns a small builder
+//! whose methods set them: [`Take`] for the switching functions with an
+//! optional `Input` and `Mix`, and [`EffectTake`] for the named transition
+//! effects, which add `Duration`. A builder becomes a [`Function`] through
+//! `From`. There are no `Option` arguments and no optional-parameter
+//! methods on `Function`; [`Function::param`] is the one generic way to
+//! append any other parameter. Functions whose vMix call differs by a
+//! selector, such as `SetText` with or without `SelectedName`, are sibling
+//! constructors ([`Function::set_text`] and [`Function::set_text_field`]).
 
 use super::{Function, InputRef};
 
 /// Give a numbered enum, whose variants have their numbers as explicit
 /// discriminants, its list of members and the conversions to and from
-/// `u32`.
+/// `u32`. `$expected` spells the range for `OutOfRangeError::expected`,
+/// such as `"1 to 8"`.
 macro_rules! numbered_family {
-    ($name:ident, $family:literal, [$($variant:ident),+ $(,)?]) => {
+    ($name:ident, $family:literal, $expected:literal, [$($variant:ident),+ $(,)?]) => {
         impl $name {
             /// Every member, in number order.
             pub const ALL: [Self; [$(stringify!($variant)),+].len()] = [$(Self::$variant),+];
@@ -51,11 +60,10 @@ macro_rules! numbered_family {
                 Self::ALL
                     .into_iter()
                     .find(|member| member.number() == number)
-                    .ok_or($crate::function::OutOfRangeError {
+                    .ok_or_else(|| $crate::function::OutOfRangeError {
                         family: $family,
-                        number,
-                        min: Self::ALL[0].number(),
-                        max: Self::ALL[Self::ALL.len() - 1].number(),
+                        value: number.to_string(),
+                        expected: $expected,
                     })
             }
         }
@@ -66,29 +74,46 @@ mod audio;
 mod inputs;
 mod outputs;
 mod overlays;
+mod presets;
 mod ptz;
 mod replay;
 mod switching;
 mod titles;
 
-pub use self::audio::{AudioBus, MixBus, UnknownBusError};
+pub use self::audio::{AudioBus, MixBus};
 pub use self::inputs::AddInputKind;
-pub use self::outputs::{OutputSlot, OutputSource, StreamIndex};
+pub use self::outputs::{OutputSlot, OutputSource, StreamNumber};
 pub use self::overlays::OverlayChannel;
-pub use self::switching::{Stinger, TransitionButton};
+pub use self::switching::{EffectTake, Stinger, Take, TransitionButton};
 
-/// A volume clamped to vMix's 0–100 range.
-fn volume(level: u8) -> u8 {
-    level.min(100)
+/// A fader level as vMix accepts it: a whole number from 0 to 100. NaN reads
+/// as 0, a level outside the range is clamped to it, and the rest is rounded
+/// to the nearest whole number, halves away from zero.
+fn fader_level(level: f64) -> u8 {
+    if level.is_nan() {
+        0
+    } else {
+        // In range after the clamp, so the cast is exact.
+        level.clamp(0.0, 100.0).round() as u8
+    }
 }
 
 impl Function {
-    /// `PreviewInput`: put an input on Preview.
+    /// `PreviewInput`: put an input on Preview. With [`Take::mix`] it acts on
+    /// that mix instead of the main one.
     ///
-    /// Wire: `FUNCTION PreviewInput Input=2`
-    #[must_use]
-    pub fn preview_input(input: impl Into<InputRef>) -> Self {
-        Self::known("PreviewInput").param("Input", input.into())
+    /// Wire: `FUNCTION PreviewInput Input=2`, or
+    /// `FUNCTION PreviewInput Input=4&Mix=1`
+    ///
+    /// # Evidence
+    ///
+    /// `PreviewInput Input=2` is the `preview` scenario of
+    /// `drive-20261123-corrected`. In `bus-inputs-20261208`,
+    /// `PreviewInput Input=4&Mix=1` put input 4 on the Preview of
+    /// `<mix number="2">` (`preview-input-mix`), and in `edges-20261123`
+    /// `PreviewInput Input=3&Mix=0` put input 3 on the main Preview.
+    pub fn preview_input(input: impl Into<InputRef>) -> Take {
+        Take::new("PreviewInput", Some(input.into()))
     }
 
     /// `PreviewInputNext`: put the next input on Preview.
@@ -121,17 +146,19 @@ impl Function {
 mod family_tests {
     use std::fmt::Debug;
 
-    use crate::function::{Function, OutOfRangeError, UnknownBusError};
+    use crate::function::{Function, OutOfRangeError};
 
     /// Each catalogue wire fixture also checks the public text round trip.
     #[track_caller]
-    pub(super) fn assert_wire(function: Function, expected: impl AsRef<str>) {
+    pub(super) fn assert_wire(function: impl Into<Function>, expected: impl AsRef<str>) {
+        let function = function.into();
         assert_eq!(function.line(), expected.as_ref());
         assert_eq!(function.to_string().parse::<Function>(), Ok(function));
     }
 
-    /// Members are consecutive from `min`, convert both ways, and
-    /// refuse numbers outside the family.
+    /// Members are consecutive from `min`, convert both ways, and refuse
+    /// numbers outside the family with an error that names the family and
+    /// its range.
     pub(super) fn numbered<T>(all: &[T], family: &'static str, min: u32)
     where
         T: Copy + Debug + PartialEq + Into<u32> + TryFrom<u32, Error = OutOfRangeError>,
@@ -141,31 +168,27 @@ mod family_tests {
             assert_eq!(member.into(), number);
             assert_eq!(T::try_from(number), Ok(member));
         }
+        let expected = format!("{min} to {max}");
         for number in min.checked_sub(1).into_iter().chain([max + 1, u32::MAX]) {
-            assert_eq!(
-                T::try_from(number),
-                Err(OutOfRangeError {
-                    family,
-                    number,
-                    min,
-                    max
-                })
-            );
+            let error = T::try_from(number).unwrap_err();
+            assert_eq!(error.family, family);
+            assert_eq!(error.value, number.to_string());
+            assert_eq!(error.expected, expected);
         }
-        assert_eq!(
-            T::try_from(max + 1).unwrap_err().to_string(),
-            format!(
-                "{family} {} does not exist; the range is {min}-{max}",
-                max + 1
-            )
+        let error = T::try_from(max + 1).unwrap_err().to_string();
+        assert!(
+            error.starts_with(&format!("{} is not a", max + 1))
+                && error.ends_with(&format!(" {family} (expected {expected})")),
+            "{error}"
         );
     }
 
     /// Members convert to their letters and back, in either case, and reject
-    /// a letter that is not a bus.
-    pub(super) fn lettered<T>(all: &[T], letters: &str)
+    /// a letter that is not a bus with an error that names the family and
+    /// its letters.
+    pub(super) fn lettered<T>(all: &[T], letters: &str, family: &str, expected: &str)
     where
-        T: Copy + Debug + PartialEq + Into<char> + TryFrom<char, Error = UnknownBusError>,
+        T: Copy + Debug + PartialEq + Into<char> + TryFrom<char, Error = OutOfRangeError>,
     {
         assert_eq!(all.len(), letters.chars().count());
         for (member, letter) in all.iter().copied().zip(letters.chars()) {
@@ -174,7 +197,11 @@ mod family_tests {
             assert_eq!(T::try_from(letter.to_ascii_lowercase()), Ok(member));
         }
         for other in ['H', 'h', 'Z', '1', ' ', 'é'] {
-            assert_eq!(T::try_from(other), Err(UnknownBusError { letter: other }));
+            let error = T::try_from(other).unwrap_err();
+            assert_eq!(
+                (error.family, error.value.as_str(), error.expected),
+                (family, other.to_string().as_str(), expected)
+            );
         }
     }
 
@@ -223,15 +250,28 @@ mod tests {
     #[test]
     fn cut_direct_line() {
         assert_wire(
-            Function::cut_direct(InputRef::Number(3)),
+            Function::cut_direct(InputRef::from(3)),
             "FUNCTION CutDirect Input=3\r\n",
         );
     }
 
     #[test]
-    fn volumes_clamp_to_one_hundred() {
-        assert_eq!(volume(0), 0);
-        assert_eq!(volume(100), 100);
-        assert_eq!(volume(255), 100);
+    fn fader_levels_round_to_a_whole_number_from_zero_to_one_hundred() {
+        for (level, sent) in [
+            (0.0, 0),
+            (50.0, 50),
+            (100.0, 100),
+            (49.5, 50),
+            (49.4, 49),
+            (0.5, 1),
+            (99.6, 100),
+            (-3.0, 0),
+            (140.0, 100),
+            (f64::NAN, 0),
+            (f64::INFINITY, 100),
+            (f64::NEG_INFINITY, 0),
+        ] {
+            assert_eq!(fader_level(level), sent, "{level}");
+        }
     }
 }

@@ -153,8 +153,9 @@ let xml = r#"<vmix><version>29.0.0.47</version><inputs>
 let state: State = xml.parse()?;
 assert_eq!(state.preview_input().map(|input| input.title.as_str()), Some("Camera 1"));
 let audio = state.inputs[1].audio.as_ref().expect("an NDI input carries audio");
-assert_eq!(audio.level(), Some(50.0)); // level() is the fader position
-assert_eq!(state.inputs[1].playback(), Some(grafton_vmix::state::Playback::Running));
+assert_eq!(audio.amplitude, Some(6.25)); // the volume attribute, linear
+assert_eq!(audio.level(), Some(50.0)); // level() is the fader position SetVolume takes
+assert_eq!(state.inputs[1].playback, Some(grafton_vmix::state::Playback::Running));
 assert_eq!(audio.solo, None); // a value vMix did not report is None
 assert_eq!(state.tally().as_str(), "12");
 # Ok::<(), grafton_vmix::state::StateError>(())
@@ -179,9 +180,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = Client::new();
     client.connect(sim.local_addr()).await?;
 
-    client.function(Function::preview_input(2)).await?;
+    let preview = Function::from(Function::preview_input(2));
+    client.function(preview.clone()).await?;
     assert_eq!(client.state().await?.preview, Some(2));
-    assert_eq!(sim.functions().await, [Function::preview_input(2).to_string()]);
+    assert_eq!(sim.functions().await, [preview.to_string()]);
     assert!(sim.uncharacterised().await.is_empty());
     Ok(())
 }

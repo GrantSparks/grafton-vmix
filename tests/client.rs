@@ -7,12 +7,13 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use grafton_vmix::client::ArgumentError;
 use grafton_vmix::client::{
     Backoff, Client, ClientBuilder, ConnectionError, Event, Events, MAX_BODY, MAX_LINE,
     Subscription,
 };
 use grafton_vmix::endpoint::EndpointError;
-use grafton_vmix::function::{CommandError, Stinger, TransitionButton};
+use grafton_vmix::function::{EffectTake, MixNumber, Stinger, TransitionButton};
 use grafton_vmix::gate::{Delivery, Disposition, SendGate, Unsent};
 use grafton_vmix::sim::{
     self, AcceptFaults, Banner, ClockMode, Direction, Faults, OperatorAction, SimServer,
@@ -1126,22 +1127,51 @@ async fn a_length_prefixed_xmltext_reply_is_read_as_a_body() {
 #[tokio::test]
 async fn arguments_are_checked_before_anything_is_sent() {
     let disconnected = builder().build();
-    assert!(matches!(
-        disconnected.xml_text("vmix/version\r\nFUNCTION Cut").await,
-        Err(Error::Command(CommandError::LineBreak("XMLTEXT path")))
-    ));
-    assert!(matches!(
-        disconnected.activator("Input Preview").await,
-        Err(Error::Command(CommandError::NotSingleToken(
-            "activator name"
-        )))
-    ));
+    let refused = disconnected
+        .xml_text("vmix/version\r\nFUNCTION Cut")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            Error::Argument(ArgumentError::LineBreak {
+                argument: "XMLTEXT path"
+            })
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(refused.disposition(), Some(Disposition::Unsent));
+    assert_eq!(
+        refused.to_string(),
+        "XMLTEXT path must not contain CR or LF"
+    );
+    let refused = disconnected.activator("Input Preview").await.unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            Error::Argument(ArgumentError::NotSingleToken {
+                argument: "activator name"
+            })
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(
+        refused.to_string(),
+        "activator name must be one non-empty token without white space"
+    );
     let (sim, client, _events) = connected(builder()).await;
     assert!(matches!(
         client.xml_text("vmix\npreset").await,
-        Err(Error::Command(_))
+        Err(Error::Argument(ArgumentError::LineBreak { .. }))
     ));
-    assert!(matches!(client.activator("").await, Err(Error::Command(_))));
+    assert!(matches!(
+        client.activator("").await,
+        Err(Error::Argument(ArgumentError::NotSingleToken { .. }))
+    ));
+    assert!(matches!(
+        client.activator("Input\r\n").await,
+        Err(Error::Argument(ArgumentError::LineBreak { .. }))
+    ));
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
     assert_eq!(sim.commands().await, ["VERSION"]);
 }
@@ -1309,17 +1339,17 @@ async fn a_switching_function_on_another_mix_moves_neither_main_bus() {
         .unwrap();
     let client = builder().build();
     client.connect(sim.local_addr()).await.unwrap();
-    let mut functions = vec![
-        Function::preview_input(3),
+    let mut functions: Vec<Function> = vec![
+        Function::preview_input(3).into(),
         Function::preview_input_next(),
         Function::preview_input_previous(),
         Function::cut_direct(3),
-        Function::active_input(3),
-        Function::cut(),
-        Function::cut().input(3),
+        Function::active_input(3).into(),
+        Function::cut().into(),
+        Function::cut().input(3).into(),
         Function::fade_to_black(),
     ];
-    let named: [fn() -> Function; 5] = [
+    let named: [fn() -> EffectTake; 5] = [
         Function::fade,
         Function::zoom,
         Function::wipe,
@@ -1327,13 +1357,15 @@ async fn a_switching_function_on_another_mix_moves_neither_main_bus() {
         Function::merge,
     ];
     for transition in named {
-        functions.push(transition());
-        functions.push(transition().input(3).duration(ms(100)));
+        functions.push(transition().into());
+        functions.push(transition().input(3).duration(ms(100)).into());
     }
-    functions.extend(TransitionButton::ALL.map(Function::transition));
+    for button in TransitionButton::ALL {
+        functions.push(Function::transition(button).into());
+    }
     for stinger in Stinger::ALL {
-        functions.push(Function::stinger(stinger));
-        functions.push(Function::stinger(stinger).input(3));
+        functions.push(Function::stinger(stinger).into());
+        functions.push(Function::stinger(stinger).input(3).into());
     }
     for function in functions {
         assert!(function.bus_effect().is_some(), "{function}");
@@ -1372,16 +1404,17 @@ async fn preview_and_active_input_move_the_buses_of_a_listed_mix() {
     let client = builder().build();
     client.connect(sim.local_addr()).await.unwrap();
     let before = client.state().await.unwrap();
-    let mix = before.mix(2).expect("the mix");
+    let second = MixNumber::try_from(2).unwrap();
+    let mix = before.mix(second).expect("the mix");
     assert_eq!((mix.preview, mix.program), (Some(1), Some(2)));
     for function in [
-        Function::preview_input(4).param("Mix", 1),
-        Function::active_input(5).param("Mix", 1),
+        Function::preview_input(4).mix(second),
+        Function::active_input(5).mix(second),
     ] {
         assert_eq!(client.function(function).await.unwrap(), "Completed");
     }
     let after = client.state().await.unwrap();
-    let mix = after.mix(2).expect("the mix");
+    let mix = after.mix(second).expect("the mix");
     assert_eq!((mix.preview, mix.program), (Some(4), Some(5)));
     assert_eq!(
         (after.program, after.preview),
@@ -1390,13 +1423,13 @@ async fn preview_and_active_input_move_the_buses_of_a_listed_mix() {
     assert!(sim.uncharacterised().await.is_empty());
 }
 
-/// The simulator and [`State::find_input`] read an `Input` by the same
+/// The simulator and [`State::input`] read an `Input` by the same
 /// rules, each in code of its own. For every token here, the row
-/// `SetOutput2 Value=Input` leaves in the simulator shows what `find_input`
+/// `SetOutput2 Value=Input` leaves in the simulator shows what `State::input`
 /// selects in the document the simulator serves: that input, the bus where
 /// the token names one, or the row as it was where it names none.
 #[tokio::test]
-async fn the_simulator_and_find_input_read_an_input_alike() {
+async fn the_simulator_and_state_input_read_an_input_alike() {
     use grafton_vmix::function::{OutputSlot, OutputSource};
     use grafton_vmix::{InputRef, State};
 
@@ -1496,24 +1529,20 @@ async fn the_simulator_and_find_input_read_an_input_alike() {
         "00000000-0000-4000-8000-00000000000g",
     ];
     let output2 = |state: &State| {
-        let row = state
-            .outputs
-            .iter()
-            .find(|output| output.output_type == "output" && output.number == 2)
-            .expect("output 2");
-        (row.source.clone(), row.input)
+        let row = state.output(OutputSlot::Output2).expect("output 2");
+        row.source.clone().expect("a source")
     };
     let mut rows = std::collections::BTreeMap::new();
     for token in numbers.into_iter().chain(texts).chain(keys) {
         let named = InputRef::Title(token.to_owned());
-        let selected = |state: &State| state.find_input(&named).map(|input| input.number);
+        let selected = |state: &State| state.input(named.clone()).map(|input| input.number);
         let expected = match (selected(&state), selected(&moved)) {
             (here, there) if here == there => match here {
-                Some(input) => ("Input".to_owned(), Some(input)),
-                None => ("MultiView".to_owned(), None),
+                Some(input) => OutputSource::Input(InputRef::from(input)),
+                None => OutputSource::MultiView,
             },
-            buses if buses == (state.preview, moved.preview) => ("Preview".to_owned(), None),
-            buses if buses == (state.program, moved.program) => ("Output".to_owned(), None),
+            buses if buses == (state.preview, moved.preview) => OutputSource::Preview,
+            buses if buses == (state.program, moved.program) => OutputSource::Output,
             other => panic!("{token:?} selects {other:?}"),
         };
         for source in [OutputSource::MultiView, OutputSource::Input(named.clone())] {
@@ -1528,7 +1557,7 @@ async fn the_simulator_and_find_input_read_an_input_alike() {
     // What the two agree on is what the captures show: a number and a key
     // are never a title, 0 and -1 are the buses, and a text is the first
     // input titled so.
-    let input = |number| ("Input".to_owned(), Some(number));
+    let input = |number: u32| OutputSource::Input(InputRef::from(number));
     for (token, row) in [
         ("3", input(3)),
         (fourth_key, input(4)),
@@ -1536,10 +1565,10 @@ async fn the_simulator_and_find_input_read_an_input_alike() {
         (" ", input(7)),
         ("2147483648", input(8)),
         ("1.0", input(9)),
-        ("0", ("Preview".to_owned(), None)),
-        ("-1", ("Output".to_owned(), None)),
-        ("", ("MultiView".to_owned(), None)),
-        ("shared", ("MultiView".to_owned(), None)),
+        ("0", OutputSource::Preview),
+        ("-1", OutputSource::Output),
+        ("", OutputSource::MultiView),
+        ("shared", OutputSource::MultiView),
     ] {
         assert_eq!(rows[token], row, "{token:?}");
     }
@@ -1706,7 +1735,7 @@ async fn disconnecting_answers_the_pending_and_queued_sends() {
         .unwrap();
     assert_eq!(
         sim.functions().await,
-        [Function::preview_input(2).to_string()]
+        [Function::from(Function::preview_input(2)).to_string()]
     );
 }
 
@@ -3743,7 +3772,7 @@ async fn a_title_that_names_an_attribute_leaves_the_attribute_to_its_setter() {
         ("Mic volume=", "Mic volume=", "Mic volume=")
     );
     assert_eq!(
-        input.audio.as_ref().and_then(|audio| audio.volume),
+        input.audio.as_ref().and_then(|audio| audio.amplitude),
         Some(6.25)
     );
     assert!(sim.uncharacterised().await.is_empty());
@@ -3825,15 +3854,16 @@ async fn a_title_with_a_control_character_parses_back_as_it_was_set() {
 }
 
 #[tokio::test]
-async fn strict_reads_and_waits_report_duplicate_keys() -> Result<(), Error> {
-    use grafton_vmix::state::{StateError, StructureError};
+async fn strict_reads_and_waits_report_a_repeated_key() -> Result<(), Error> {
+    use grafton_vmix::StructureError;
+    use grafton_vmix::state::StateError;
 
     let (sim, client, _events) = connected(builder()).await;
     sim.replace_document(r#"<vmix><inputs><input number="1" key="Cam-1" /><input number="2" key="cam-1" /></inputs></vmix>"#)
         .await.unwrap();
     assert!(client.state().await.is_ok());
     assert!(matches!(
-        client.state_unique().await,
+        client.state_strict().await,
         Err(Error::State(StateError::Structure(StructureError::DuplicateInputKey(key)))) if key == "Cam-1"
     ));
     assert!(matches!(
@@ -3957,7 +3987,10 @@ async fn simulator_wait_predicates_can_mutate_captured_state() {
         })
         .await
         .unwrap();
-    assert_eq!(command, Function::preview_input(3).line().trim_end());
+    assert_eq!(
+        command,
+        Function::from(Function::preview_input(3)).line().trim_end()
+    );
     assert_eq!(commands, 1);
 
     let mut exchanges = 0;
@@ -3982,7 +4015,7 @@ async fn simulator_wait_predicates_can_mutate_captured_state() {
 #[tokio::test]
 async fn ungated_functions_report_each_delivery_outcome() {
     let client = builder().build();
-    let function = Function::preview_input(2);
+    let function = Function::from(Function::preview_input(2));
     assert!(matches!(
         client.function_gated(function.clone(), ()).await,
         Delivery::Unsent(Unsent::NotConnected)

@@ -110,8 +110,8 @@ impl Activator {
     /// The value as a number, for the level activators `InputVolume`,
     /// `MasterVolume` and `MasterHeadphones`; `None` when it is not a finite
     /// number. Their value runs from 0 to 1 and is one hundredth of the
-    /// gain, so [`gain_to_level`](crate::state::gain_to_level) of 100 times
-    /// it is the fader position.
+    /// amplitude, so [`amplitude_to_level`](crate::state::amplitude_to_level)
+    /// of 100 times it is the fader position.
     #[must_use]
     pub fn number(&self) -> Option<f64> {
         self.value

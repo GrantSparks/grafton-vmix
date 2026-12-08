@@ -14,11 +14,13 @@ use std::{collections::BTreeSet, fs, path::PathBuf};
 use grafton_vmix::{
     Activator, Endpoint, Function, InputRef, State, Tally,
     function::{
-        AddInputKind, AudioBus, MixBus, OutputSlot, OutputSource, OverlayChannel, Stinger,
-        StreamIndex, TitleFieldRef, TransitionButton,
+        AddInputKind, AudioBus, MixBus, MixNumber, OutputSlot, OutputSource, OverlayChannel,
+        Stinger, StreamNumber, TitleFieldRef, TransitionButton,
     },
     preset::{Preset, SourceReference},
-    state::{Input, InputKind, Playback, Transition},
+    state::{
+        Input, InputKind, Output, OutputId, OutputKind, Playback, Transition, TransitionEffect,
+    },
     switcher::BusEffect,
     tally::TallyChange,
 };
@@ -42,7 +44,8 @@ fn types_serialized_through_a_conversion_state_their_json() {
     assert_eq!(MixBus::inline(&cfg), union_of(&MixBus::ALL));
     assert_eq!(OverlayChannel::inline(&cfg), union_of(&OverlayChannel::ALL));
     assert_eq!(Stinger::inline(&cfg), union_of(&Stinger::ALL));
-    assert_eq!(StreamIndex::inline(&cfg), "0 | 1 | 2");
+    assert_eq!(StreamNumber::inline(&cfg), "1 | 2 | 3");
+    assert_eq!(MixNumber::inline(&cfg), "number");
     assert_eq!(
         TransitionButton::inline(&cfg),
         union_of(&TransitionButton::ALL)
@@ -52,9 +55,37 @@ fn types_serialized_through_a_conversion_state_their_json() {
         Activator::inline(&cfg),
         Endpoint::inline(&cfg),
         Function::inline(&cfg),
+        InputKind::inline(&cfg),
+        Playback::inline(&cfg),
+        TransitionEffect::inline(&cfg),
+        OutputKind::inline(&cfg),
     ] {
         assert_eq!(string, "string");
     }
+}
+
+#[test]
+fn output_sources_declare_their_json_with_other_as_text() {
+    let cfg = Config::new();
+    let source = OutputSource::inline(&cfg);
+    for member in [
+        "\"output\"",
+        "\"preview\"",
+        "\"multiView\"",
+        "\"replay\"",
+        "{ \"input\": InputRef }",
+        "{ \"mix\": MixNumber }",
+        "{ \"other\": string }",
+    ] {
+        assert!(source.contains(member), "{member} in {source}");
+    }
+    assert_eq!(OutputSource::name(&cfg), "OutputSource");
+    let id = OutputId::decl(&cfg);
+    assert!(id.contains("kind: OutputKind"), "{id}");
+    assert!(id.contains("number: number"), "{id}");
+    let output = Output::decl(&cfg);
+    assert!(output.contains("source: OutputSource | null"), "{output}");
+    assert!(output.contains("kind: OutputKind | null"), "{output}");
 }
 
 #[test]
@@ -146,6 +177,9 @@ fn export_all(cfg: &Config) -> BTreeSet<String> {
     Function::export_all(cfg).expect("Function");
     InputKind::export_all(cfg).expect("InputKind");
     Playback::export_all(cfg).expect("Playback");
+    TransitionEffect::export_all(cfg).expect("TransitionEffect");
+    OutputKind::export_all(cfg).expect("OutputKind");
+    OutputId::export_all(cfg).expect("OutputId");
     BusEffect::export_all(cfg).expect("BusEffect");
     InputRef::export_all(cfg).expect("InputRef");
     AddInputKind::export_all(cfg).expect("AddInputKind");
@@ -155,7 +189,8 @@ fn export_all(cfg: &Config) -> BTreeSet<String> {
     MixBus::export_all(cfg).expect("MixBus");
     OverlayChannel::export_all(cfg).expect("OverlayChannel");
     Stinger::export_all(cfg).expect("Stinger");
-    StreamIndex::export_all(cfg).expect("StreamIndex");
+    StreamNumber::export_all(cfg).expect("StreamNumber");
+    MixNumber::export_all(cfg).expect("MixNumber");
     TransitionButton::export_all(cfg).expect("TransitionButton");
     TitleFieldRef::export_all(cfg).expect("TitleFieldRef");
     #[cfg(feature = "client")]
@@ -205,6 +240,10 @@ fn every_type_exports_and_no_u64_escapes_the_setting() {
         "Input.ts",
         "InputAudio.ts",
         "Playback.ts",
+        "TransitionEffect.ts",
+        "OutputKind.ts",
+        "OutputId.ts",
+        "OutputSource.ts",
         "Audio.ts",
         "Master.ts",
         "Bus.ts",
@@ -214,7 +253,8 @@ fn every_type_exports_and_no_u64_escapes_the_setting() {
         "ReferenceField.ts",
         "TallyState.ts",
         "MixBus.ts",
-        "StreamIndex.ts",
+        "StreamNumber.ts",
+        "MixNumber.ts",
         "TitleFieldRef.ts",
     ] {
         assert!(

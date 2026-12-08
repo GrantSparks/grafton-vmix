@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
-use super::volume;
-use crate::function::{Function, InputRef};
+use super::fader_level;
+use crate::function::{Function, InputRef, OutOfRangeError};
 
 /// One of vMix's seven auxiliary audio buses, `A` to `G`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -63,24 +63,19 @@ impl From<AudioBus> for char {
 }
 
 impl TryFrom<char> for AudioBus {
-    type Error = UnknownBusError;
+    type Error = OutOfRangeError;
 
     /// The bus with this letter, in either ASCII case.
-    fn try_from(letter: char) -> Result<Self, UnknownBusError> {
+    fn try_from(letter: char) -> Result<Self, OutOfRangeError> {
         Self::ALL
             .into_iter()
             .find(|bus| bus.letter().eq_ignore_ascii_case(&letter))
-            .ok_or(UnknownBusError { letter })
+            .ok_or_else(|| OutOfRangeError {
+                family: "audio bus",
+                value: letter.to_string(),
+                expected: "A to G",
+            })
     }
-}
-
-/// A letter that names no audio bus.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("{letter:?} is not an audio bus letter")]
-#[non_exhaustive]
-pub struct UnknownBusError {
-    /// The letter given.
-    pub letter: char,
 }
 
 /// A mix bus: the master bus or one of the auxiliary buses. Functions that
@@ -141,22 +136,28 @@ impl From<MixBus> for char {
 }
 
 impl TryFrom<char> for MixBus {
-    type Error = UnknownBusError;
+    type Error = OutOfRangeError;
 
     /// `M` for the master bus, otherwise an auxiliary bus letter, in either
     /// ASCII case.
-    fn try_from(letter: char) -> Result<Self, UnknownBusError> {
+    fn try_from(letter: char) -> Result<Self, OutOfRangeError> {
         if letter.eq_ignore_ascii_case(&'M') {
             Ok(Self::Master)
         } else {
-            AudioBus::try_from(letter).map(Self::Aux)
+            AudioBus::try_from(letter)
+                .map(Self::Aux)
+                .map_err(|_| OutOfRangeError {
+                    family: "mix bus",
+                    value: letter.to_string(),
+                    expected: "M or A to G",
+                })
         }
     }
 }
 
-/// A volume and a fade time in one value, `<volume>,<milliseconds>`.
-fn fade_value(level: u8, duration: Duration) -> String {
-    format!("{},{}", volume(level), duration.as_millis())
+/// A fader level and a fade time in one value, `<level>,<milliseconds>`.
+fn fade_value(level: f64, duration: Duration) -> String {
+    format!("{},{}", fader_level(level), duration.as_millis())
 }
 
 impl Function {
@@ -249,62 +250,85 @@ impl Function {
         Self::known("MasterAudioOff")
     }
 
-    /// `SetVolume`: set an input's volume, 0–100; larger values are clamped
-    /// to 100.
+    /// `SetVolume`: set an input's fader level, on the 0 to 100 scale that
+    /// [`InputAudio::level`](crate::state::InputAudio::level) reads back.
+    ///
+    /// vMix takes a level only as a whole number, so every fader-level
+    /// constructor sends its level as one: clamped to 0 to 100, with NaN as
+    /// 0, and rounded to the nearest whole number, halves away from zero. A
+    /// level read from state sends the nearest whole position, so
+    /// `Function::set_volume(3, audio.level()?)` puts the fader back where
+    /// it was to within half a step.
     ///
     /// Wire: `FUNCTION SetVolume Input=3&Value=50`
+    ///
+    /// # Evidence
+    ///
+    /// vMix 29.0.0.47 answered `FUNCTION ER Invalid Parameters.` to
+    /// `SetVolume Input=1&Value=100.00000000`,
+    /// `SetMasterVolume Value=100.00000000` and
+    /// `SetHeadphonesVolume Value=100.00000000` in the restoration commands
+    /// of `drive-20261123`, and accepted each with `Value=100`. In
+    /// `bus-inputs-20261208` it acknowledged `SetVolume Input=23&Value=50.5`
+    /// only because it listed no input 23 (`volume-input-unlisted-fraction`).
     #[must_use]
-    pub fn set_volume(input: impl Into<InputRef>, level: u8) -> Self {
+    pub fn set_volume(input: impl Into<InputRef>, level: impl Into<f64>) -> Self {
         Self::known("SetVolume")
             .param("Input", input.into())
-            .param("Value", volume(level))
+            .param("Value", fader_level(level.into()))
     }
 
-    /// `SetVolumeFade`: fade an input's volume to 0–100 (larger values are
-    /// clamped to 100) over a duration sent in whole milliseconds. vMix takes
-    /// both in one value, `<volume>,<milliseconds>`.
+    /// `SetVolumeFade`: fade an input's fader level to `level` over
+    /// `duration`. vMix takes both in one value, `<level>,<milliseconds>`:
+    /// the level is sent as [`Function::set_volume`] describes, and the
+    /// duration in whole milliseconds.
     ///
     /// Wire: `FUNCTION SetVolumeFade Input=3&Value=50%2C200`
     #[must_use]
-    pub fn set_volume_fade(input: impl Into<InputRef>, level: u8, duration: Duration) -> Self {
+    pub fn set_volume_fade(
+        input: impl Into<InputRef>,
+        level: impl Into<f64>,
+        duration: Duration,
+    ) -> Self {
         Self::known("SetVolumeFade")
             .param("Input", input.into())
-            .param("Value", fade_value(level, duration))
+            .param("Value", fade_value(level.into(), duration))
     }
 
-    /// Set one input's level in the selected bus using `SetVolumeBusMixerM`
-    /// or `SetVolumeBusMixerA` through `SetVolumeBusMixerG`. Values above
-    /// 100 are clamped to 100.
+    /// `SetVolumeBusMixerM` and `SetVolumeBusMixerA` to `SetVolumeBusMixerG`:
+    /// set one input's fader level in the selected bus. The level is sent as
+    /// [`Function::set_volume`] describes.
     ///
-    /// `FUNCTION SetVolumeBusMixerM Input=3&Value=50` sets input 3 to 50
-    /// on the master bus.
+    /// Wire: `FUNCTION SetVolumeBusMixerM Input=3&Value=50`
     #[must_use]
     pub fn set_volume_bus_mixer(
         input: impl Into<InputRef>,
         bus: impl Into<MixBus>,
-        level: u8,
+        level: impl Into<f64>,
     ) -> Self {
         Self::known(format!("SetVolumeBusMixer{}", bus.into().letter()))
             .param("Input", input.into())
-            .param("Value", volume(level))
+            .param("Value", fader_level(level.into()))
     }
 
-    /// `SetMasterVolume`: set the master volume, 0–100; larger values are
-    /// clamped to 100.
+    /// `SetMasterVolume`: set the master fader level, on the scale
+    /// [`Master::level`](crate::state::Master::level) reads back. The level
+    /// is sent as [`Function::set_volume`] describes.
     ///
     /// Wire: `FUNCTION SetMasterVolume Value=80`
     #[must_use]
-    pub fn set_master_volume(level: u8) -> Self {
-        Self::known("SetMasterVolume").param("Value", volume(level))
+    pub fn set_master_volume(level: impl Into<f64>) -> Self {
+        Self::known("SetMasterVolume").param("Value", fader_level(level.into()))
     }
 
-    /// `SetHeadphonesVolume`: set the headphones volume, 0–100; larger values
-    /// are clamped to 100.
+    /// `SetHeadphonesVolume`: set the headphones fader level, on the scale
+    /// [`Master::headphones_level`](crate::state::Master::headphones_level)
+    /// reads back. The level is sent as [`Function::set_volume`] describes.
     ///
     /// Wire: `FUNCTION SetHeadphonesVolume Value=80`
     #[must_use]
-    pub fn set_headphones_volume(level: u8) -> Self {
-        Self::known("SetHeadphonesVolume").param("Value", volume(level))
+    pub fn set_headphones_volume(level: impl Into<f64>) -> Self {
+        Self::known("SetHeadphonesVolume").param("Value", fader_level(level.into()))
     }
 
     /// `AudioBus`: toggle whether an input is routed to a bus.
@@ -337,24 +361,28 @@ impl Function {
             .param("Value", bus.into().letter())
     }
 
-    /// `SetBusAVolume` to `SetBusGVolume`: set an auxiliary bus volume,
-    /// 0–100; larger values are clamped to 100.
+    /// `SetBusAVolume` to `SetBusGVolume`: set an auxiliary bus fader level,
+    /// on the scale [`Bus::level`](crate::state::Bus::level) reads back. The
+    /// level is sent as [`Function::set_volume`] describes.
     ///
     /// Wire: `FUNCTION SetBusAVolume Value=75`
     #[must_use]
-    pub fn set_bus_volume(bus: AudioBus, level: u8) -> Self {
-        Self::known(format!("SetBus{}Volume", bus.letter())).param("Value", volume(level))
+    pub fn set_bus_volume(bus: AudioBus, level: impl Into<f64>) -> Self {
+        Self::known(format!("SetBus{}Volume", bus.letter()))
+            .param("Value", fader_level(level.into()))
     }
 
     /// `SetBusAVolumeFade` to `SetBusGVolumeFade`: fade an auxiliary bus
-    /// volume to 0–100 (larger values are clamped to 100) over a duration
-    /// sent in whole milliseconds, as one value `<volume>,<milliseconds>`.
+    /// fader level to `level` over `duration`, as one value
+    /// `<level>,<milliseconds>`. The level is sent as
+    /// [`Function::set_volume`] describes, and the duration in whole
+    /// milliseconds.
     ///
     /// Wire: `FUNCTION SetBusAVolumeFade Value=50%2C200`
     #[must_use]
-    pub fn set_bus_volume_fade(bus: AudioBus, level: u8, duration: Duration) -> Self {
+    pub fn set_bus_volume_fade(bus: AudioBus, level: impl Into<f64>, duration: Duration) -> Self {
         Self::known(format!("SetBus{}VolumeFade", bus.letter()))
-            .param("Value", fade_value(level, duration))
+            .param("Value", fade_value(level.into(), duration))
     }
 
     /// `BusXAudio`: toggle a bus mute.
@@ -471,6 +499,65 @@ mod tests {
             Function::set_volume(3, 200),
             "FUNCTION SetVolume Input=3&Value=100\r\n",
         );
+    }
+
+    #[test]
+    fn fader_levels_are_sent_as_whole_numbers() {
+        for (level, sent) in [
+            (49.5, "50"),
+            (49.4, "49"),
+            (-3.0, "0"),
+            (140.0, "100"),
+            (f64::NAN, "0"),
+        ] {
+            let query = format!("Input=3&Value={sent}");
+            assert_eq!(Function::set_volume(3, level).query(), query, "{level}");
+            let mixer = Function::set_volume_bus_mixer(3, MixBus::Master, level);
+            assert_eq!(mixer.query(), query, "{level}");
+            let value = format!("Value={sent}");
+            assert_eq!(Function::set_master_volume(level).query(), value);
+            assert_eq!(Function::set_headphones_volume(level).query(), value);
+            assert_eq!(Function::set_bus_volume(AudioBus::A, level).query(), value);
+            let fade = format!("Value={sent}%2C200");
+            let duration = Duration::from_millis(200);
+            assert_eq!(
+                Function::set_bus_volume_fade(AudioBus::A, level, duration).query(),
+                fade
+            );
+            assert_eq!(
+                Function::set_volume_fade(3, level, duration).query(),
+                format!("Input=3&{fade}")
+            );
+        }
+        // Integer levels of any type that converts to `f64` are accepted.
+        assert_wire(
+            Function::set_volume(3, 50_u8),
+            "FUNCTION SetVolume Input=3&Value=50\r\n",
+        );
+        assert_wire(
+            Function::set_master_volume(50_u32),
+            "FUNCTION SetMasterVolume Value=50\r\n",
+        );
+    }
+
+    #[test]
+    fn a_level_read_from_state_sends_its_nearest_whole_position() {
+        let state = crate::State::parse(
+            r#"<vmix><inputs><input key="k" number="3" type="NDI" volume="6.25">Cam</input><input key="j" number="4" type="NDI" volume="31.64063">Cam</input><input key="m" number="5" type="NDI" volume="10">Cam</input></inputs></vmix>"#,
+        )
+        .unwrap();
+        for (input, sent) in state.inputs.iter().zip(["50", "75", "56"]) {
+            let level = input
+                .audio
+                .as_ref()
+                .and_then(crate::state::InputAudio::level);
+            let level = level.unwrap();
+            assert_eq!(
+                Function::set_volume(input.number, level).query(),
+                format!("Input={}&Value={sent}", input.number),
+                "{level}"
+            );
+        }
     }
 
     #[test]
@@ -627,23 +714,25 @@ mod tests {
 
     #[test]
     fn audio_buses_are_lettered_a_to_g() {
-        family_tests::lettered(&AudioBus::ALL, "ABCDEFG");
+        family_tests::lettered(&AudioBus::ALL, "ABCDEFG", "audio bus", "A to G");
         // Master is not an auxiliary bus.
+        let error = AudioBus::try_from('M').unwrap_err();
+        assert_eq!(error.value, "M");
         assert_eq!(
-            AudioBus::try_from('M'),
-            Err(UnknownBusError { letter: 'M' })
-        );
-        assert_eq!(
-            UnknownBusError { letter: 'h' }.to_string(),
-            "'h' is not an audio bus letter"
+            AudioBus::try_from('h').unwrap_err().to_string(),
+            "h is not an audio bus (expected A to G)"
         );
     }
 
     #[test]
     fn mix_buses_are_master_then_a_to_g() {
-        family_tests::lettered(&MixBus::ALL, "MABCDEFG");
+        family_tests::lettered(&MixBus::ALL, "MABCDEFG", "mix bus", "M or A to G");
         assert_eq!(MixBus::try_from('m'), Ok(MixBus::Master));
         assert_eq!(MixBus::try_from('c'), Ok(MixBus::Aux(AudioBus::C)));
+        assert_eq!(
+            MixBus::try_from('Z').unwrap_err().to_string(),
+            "Z is not a mix bus (expected M or A to G)"
+        );
     }
 
     #[cfg(feature = "serde")]

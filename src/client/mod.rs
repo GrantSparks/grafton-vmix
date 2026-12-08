@@ -73,9 +73,10 @@ use tokio::task::JoinHandle;
 use tokio::time::{self, Instant};
 
 use crate::activator::Activator;
+use crate::command_text;
 use crate::endpoint::Endpoint;
 use crate::error::Error;
-use crate::function::{Function, validate_atom, validate_payload};
+use crate::function::Function;
 use crate::gate::{Delivery, SendGate, Unsent};
 use crate::state::State;
 use crate::tally::Tally;
@@ -83,7 +84,7 @@ use crate::tally::Tally;
 use self::connection::{Gated, Job, Opened, Task, queue};
 use self::protocol::{Command, Pushed};
 
-pub use crate::error::{ConnectError, ConnectionError};
+pub use crate::error::{ArgumentError, ConnectError, ConnectionError};
 
 mod connection;
 mod protocol;
@@ -929,8 +930,8 @@ async fn query(jobs: &mpsc::UnboundedSender<Job>, command: Command) -> Result<St
 }
 
 /// Read and validate state on a specific connection.
-async fn query_unique_state(jobs: &mpsc::UnboundedSender<Job>) -> Result<State, Error> {
-    Ok(State::parse_unique(&query(jobs, Command::Xml).await?)?)
+async fn query_strict_state(jobs: &mpsc::UnboundedSender<Job>) -> Result<State, Error> {
+    Ok(State::parse_strict(&query(jobs, Command::Xml).await?)?)
 }
 
 /// The reply text to a queued command. A reply dropped unanswered means the
@@ -1168,7 +1169,7 @@ impl Client {
     /// [`Error::Rejected`] when vMix answers `ER`; otherwise
     /// [`Error::NotConnected`], [`Error::ConnectionEnded`] or
     /// [`Error::OutcomeUnknown`].
-    pub async fn function(&self, function: Function) -> Result<String, Error> {
+    pub async fn function(&self, function: impl Into<Function>) -> Result<String, Error> {
         self.function_gated(function, ()).await.into_result()
     }
 
@@ -1184,9 +1185,10 @@ impl Client {
     /// until it completes.
     pub fn function_gated<G: SendGate>(
         &self,
-        function: Function,
+        function: impl Into<Function>,
         gate: G,
     ) -> impl Future<Output = Delivery<G::Refusal>> + Send + 'static {
+        let function = function.into();
         let client = self.clone();
         let (mut gated, delivery) = Gated::new(gate);
         async move {
@@ -1230,18 +1232,18 @@ impl Client {
         Ok(State::parse(&self.xml().await?)?)
     }
 
-    /// Read and validate the state document with [`State::parse_unique`].
+    /// Read and validate the state document with [`State::parse_strict`].
     ///
     /// # Errors
     ///
     /// As [`Client::xml`], or [`Error::State`] when the reply fails validation.
-    pub async fn state_unique(&self) -> Result<State, Error> {
+    pub async fn state_strict(&self) -> Result<State, Error> {
         let jobs = self.shared().jobs().ok_or(Error::NotConnected)?;
-        query_unique_state(&jobs).await
+        query_strict_state(&jobs).await
     }
 
     /// Read the state document on the current connection, validated as
-    /// [`Client::state_unique`] reads it, until `predicate` accepts one, and
+    /// [`Client::state_strict`] reads it, until `predicate` accepts one, and
     /// return that state. Gives up once `timeout` has passed since the call.
     ///
     /// The first read starts at once. Each later read starts the
@@ -1249,7 +1251,7 @@ impl Client {
     /// finished. One deadline, `timeout` from the call, bounds every read
     /// and every interval. All reads go to the connection current at the
     /// call: the wait fails if that connection ends. An `ER` reply or a
-    /// document [`State::parse_unique`] rejects is skipped, and the next
+    /// document [`State::parse_strict`] rejects is skipped, and the next
     /// read follows.
     ///
     /// This is useful after a function whose acknowledgment precedes its
@@ -1307,7 +1309,7 @@ impl Client {
             if Instant::now() >= deadline {
                 break;
             }
-            let read = match time::timeout_at(deadline, query_unique_state(&jobs)).await {
+            let read = match time::timeout_at(deadline, query_strict_state(&jobs)).await {
                 Ok(Ok(state)) => Ok(state),
                 Ok(Err(error @ (Error::Rejected(_) | Error::State(_)))) => Err(error),
                 Ok(Err(error)) => return Err(error),
@@ -1355,7 +1357,7 @@ impl Client {
     /// Fails when the path contains CR or LF, on a connection error, or on
     /// an `ER` reply.
     pub async fn xml_text(&self, path: &str) -> Result<String, Error> {
-        validate_payload("XMLTEXT path", path)?;
+        command_text::payload(path).map_err(|fault| ArgumentError::new("XMLTEXT path", fault))?;
         self.shared().query(Command::XmlText(path.to_owned())).await
     }
 
@@ -1410,7 +1412,7 @@ impl Client {
     /// on an `ER` reply (vMix answers `ER No Input` when the activator has
     /// no value).
     pub async fn activator(&self, name: &str) -> Result<Activator, Error> {
-        validate_atom("activator name", name)?;
+        command_text::token(name).map_err(|fault| ArgumentError::new("activator name", fault))?;
         let fields = self
             .shared()
             .query(Command::Activator(name.to_owned()))

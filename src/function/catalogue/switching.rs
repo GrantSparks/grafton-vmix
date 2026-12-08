@@ -1,6 +1,149 @@
 //! Switching: cuts, transitions, stingers and fade to black.
 
-use crate::function::{Function, InputRef};
+use std::time::Duration;
+
+use crate::function::{Function, InputRef, MixNumber};
+
+/// A switching function with its optional `Input` and `Mix` parameters.
+///
+/// [`Function::cut`], [`Function::transition`], [`Function::stinger`],
+/// [`Function::preview_input`] and [`Function::active_input`] return one.
+/// [`input`](Self::input) and [`mix`](Self::mix) set a parameter,
+/// replacing an earlier value, and the function sends `Input` before `Mix`
+/// whatever order they were set in. Convert it with `.into()`, or pass it
+/// to anything that takes `impl Into<Function>`, such as
+/// `Client::function`.
+///
+/// ```
+/// use grafton_vmix::Function;
+/// use grafton_vmix::function::MixNumber;
+///
+/// let second = MixNumber::try_from(2)?;
+/// let function: Function = Function::preview_input(4).mix(second).into();
+/// assert_eq!(function.to_string(), "PreviewInput Input=4&Mix=1");
+/// # Ok::<(), grafton_vmix::function::OutOfRangeError>(())
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[must_use]
+pub struct Take {
+    name: String,
+    input: Option<InputRef>,
+    mix: Option<MixNumber>,
+}
+
+impl Take {
+    pub(super) fn new(name: impl Into<String>, input: Option<InputRef>) -> Self {
+        Self {
+            name: name.into(),
+            input,
+            mix: None,
+        }
+    }
+
+    /// Set the `Input` parameter, replacing any earlier one.
+    pub fn input(mut self, input: impl Into<InputRef>) -> Self {
+        self.input = Some(input.into());
+        self
+    }
+
+    /// Set the mix the function addresses, sent as a `Mix` parameter one
+    /// less than its number. [`MixNumber::MAIN`] sends `Mix=0`.
+    pub fn mix(mut self, mix: MixNumber) -> Self {
+        self.mix = Some(mix);
+        self
+    }
+}
+
+impl Take {
+    /// The function, with its parameters in the order `Input`, `Duration`,
+    /// `Mix`.
+    fn into_function(self, duration: Option<Duration>) -> Function {
+        let mut function = Function::known(self.name);
+        if let Some(input) = self.input {
+            function = function.param("Input", input);
+        }
+        if let Some(duration) = duration {
+            function = function.param("Duration", duration.as_millis());
+        }
+        if let Some(mix) = self.mix {
+            function = function.param("Mix", mix.parameter());
+        }
+        function
+    }
+}
+
+impl From<Take> for Function {
+    /// The function with its parameters in the order `Input`, `Mix`.
+    fn from(take: Take) -> Self {
+        take.into_function(None)
+    }
+}
+
+/// A named transition effect with its optional `Input`, `Duration` and
+/// `Mix` parameters.
+///
+/// [`Function::fade`], [`Function::zoom`], [`Function::wipe`],
+/// [`Function::slide`] and [`Function::merge`] return one. Each method sets
+/// a parameter, replacing an earlier value, and the function sends `Input`,
+/// `Duration` and `Mix` in that order whatever order they were set in.
+/// Convert it with `.into()`, or pass it to anything that takes
+/// `impl Into<Function>`.
+///
+/// ```
+/// use std::time::Duration;
+///
+/// use grafton_vmix::Function;
+///
+/// let fade: Function = Function::fade()
+///     .duration(Duration::from_millis(500))
+///     .input(3)
+///     .into();
+/// assert_eq!(fade.to_string(), "Fade Input=3&Duration=500");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[must_use]
+pub struct EffectTake {
+    take: Take,
+    duration: Option<Duration>,
+}
+
+impl EffectTake {
+    fn new(name: &'static str) -> Self {
+        Self {
+            take: Take::new(name, None),
+            duration: None,
+        }
+    }
+
+    /// Set the `Input` parameter, the input the effect takes to Program,
+    /// replacing any earlier one.
+    pub fn input(mut self, input: impl Into<InputRef>) -> Self {
+        self.take = self.take.input(input);
+        self
+    }
+
+    /// Set the `Duration` parameter, how long the effect runs, replacing any
+    /// earlier one. It is sent in whole milliseconds, the unit vMix uses; a
+    /// sub-millisecond part is dropped.
+    pub fn duration(mut self, duration: Duration) -> Self {
+        self.duration = Some(duration);
+        self
+    }
+
+    /// Set the mix the function addresses, as [`Take::mix`] does.
+    pub fn mix(mut self, mix: MixNumber) -> Self {
+        self.take = self.take.mix(mix);
+        self
+    }
+}
+
+impl From<EffectTake> for Function {
+    /// The function with its parameters in the order `Input`, `Duration`,
+    /// `Mix`.
+    fn from(effect: EffectTake) -> Self {
+        effect.take.into_function(effect.duration)
+    }
+}
 
 /// One of vMix's eight stinger transitions, `Stinger1` to `Stinger8`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -38,6 +181,7 @@ pub enum Stinger {
 numbered_family!(
     Stinger,
     "stinger",
+    "1 to 8",
     [One, Two, Three, Four, Five, Six, Seven, Eight]
 );
 
@@ -66,82 +210,122 @@ pub enum TransitionButton {
 numbered_family!(
     TransitionButton,
     "transition button",
+    "1 to 4",
     [One, Two, Three, Four]
 );
 
 impl Function {
-    /// `Cut`: swap Program and Preview in the captured parameterless case.
-    /// [`input`](Function::input) can encode an explicit target. The effect
-    /// of that parameterized form still needs switcher verification.
+    /// `Cut`: swap Program and Preview. With [`Take::input`], vMix first
+    /// puts that input on Preview, unless it is there already, and then
+    /// swaps.
     ///
     /// Wire: `FUNCTION Cut`, or `FUNCTION Cut Input=3`
-    #[must_use]
-    pub fn cut() -> Self {
-        Self::known("Cut")
+    ///
+    /// # Evidence
+    ///
+    /// Bare `Cut` is `cut-swap` in the `outputs-*` captures. `Cut Input=3`
+    /// and `Cut Input=21`, with input 21 already on Preview, are
+    /// `cut-with-input` and `cut-with-preview-input` in `gaps-20261206`;
+    /// `contracts-switching-20261206` sends the form too. No capture sends
+    /// `Cut` with `Mix`.
+    pub fn cut() -> Take {
+        Take::new("Cut", None)
     }
 
     /// `ActiveInput`: put an input on Program at once, leaving Preview as it
-    /// is.
+    /// is. With [`Take::mix`] it acts on that mix instead of the main one.
+    ///
+    /// Wire: `FUNCTION ActiveInput Input=3`, or
+    /// `FUNCTION ActiveInput Input=4&Mix=1`
+    ///
+    /// # Evidence
     ///
     /// In `bus-inputs-20261208`, with input 3 on Program and input 2 on
     /// Preview, the state document read straight after the reply to
     /// `ActiveInput Input=4` had input 4 on Program and input 2 still on
     /// Preview (`active-input-number`). `ActiveInput Input=0` put input 2,
     /// the input on Preview, on Program and left it on Preview as well
-    /// (`active-input-zero`).
-    ///
-    /// Wire: `FUNCTION ActiveInput Input=3`
-    #[must_use]
-    pub fn active_input(input: impl Into<InputRef>) -> Self {
-        Self::known("ActiveInput").param("Input", input.into())
+    /// (`active-input-zero`). `ActiveInput Input=4&Mix=1` put input 4 on
+    /// the Program of `<mix number="2">` (`active-input-mix`).
+    pub fn active_input(input: impl Into<InputRef>) -> Take {
+        Take::new("ActiveInput", Some(input.into()))
     }
 
-    /// `Fade`: send a named fade. In the captured cases, vMix stages the
-    /// specified [`input`](Function::input) on Preview and swaps it to Program
-    /// over the supplied [`duration`](Function::duration). The builder sends
-    /// bare `Fade` until parameters are appended. The bare and partial forms
-    /// still need switcher verification, including their timing.
+    /// `Fade`: take an input to Program with a fade. With
+    /// [`EffectTake::input`], vMix stages that input on Preview and then
+    /// swaps the buses over the [`EffectTake::duration`]; without an input
+    /// it fades the input on Preview. Without a duration the captures ran
+    /// the fade for 500 ms, whatever the transition buttons held.
     ///
     /// Wire: `FUNCTION Fade`, or `FUNCTION Fade Input=3&Duration=500`
-    #[must_use]
-    pub fn fade() -> Self {
-        Self::known("Fade")
+    ///
+    /// # Evidence
+    ///
+    /// `Fade Input=3&Duration=2000` is the `fade` scenario of
+    /// `drive-20261123-corrected`, and `cut-during-fade-20261123` interrupts
+    /// one. `Fade Input=3`, `Fade Duration=500` and bare `Fade` are
+    /// `fade-without-duration`, `fade-without-input` and
+    /// `fade-without-input-or-duration` in `gaps-20261206`. No capture sends
+    /// a named effect with `Mix`, and only `Fade` is captured without
+    /// `Input`.
+    pub fn fade() -> EffectTake {
+        EffectTake::new("Fade")
     }
 
-    /// `Zoom`: send a named zoom. The parameters and capture coverage are as
+    /// `Zoom`: take an input to Program with a zoom. The parameters are as
     /// described for [`Function::fade`].
     ///
     /// Wire: `FUNCTION Zoom Input=3&Duration=200`
-    #[must_use]
-    pub fn zoom() -> Self {
-        Self::known("Zoom")
+    ///
+    /// # Evidence
+    ///
+    /// `Zoom Input=3&Duration=200` is the `zoom` scenario of
+    /// `drive-20261123-corrected`; `Zoom Input=3` and the form with a key
+    /// are in `gaps-20261206` and `contracts-switching-20261206`.
+    pub fn zoom() -> EffectTake {
+        EffectTake::new("Zoom")
     }
 
-    /// `Wipe`: send a named wipe. The parameters and capture coverage are as
+    /// `Wipe`: take an input to Program with a wipe. The parameters are as
     /// described for [`Function::fade`].
     ///
     /// Wire: `FUNCTION Wipe Input=3&Duration=200`
-    #[must_use]
-    pub fn wipe() -> Self {
-        Self::known("Wipe")
+    ///
+    /// # Evidence
+    ///
+    /// `Wipe Input=3&Duration=200` is the `wipe` scenario of
+    /// `drive-20261123-corrected`; the form with a key alone is in
+    /// `contracts-switching-20261206`.
+    pub fn wipe() -> EffectTake {
+        EffectTake::new("Wipe")
     }
 
-    /// `Slide`: send a named slide. The parameters and capture coverage are as
+    /// `Slide`: take an input to Program with a slide. The parameters are as
     /// described for [`Function::fade`].
     ///
     /// Wire: `FUNCTION Slide Input=3&Duration=200`
-    #[must_use]
-    pub fn slide() -> Self {
-        Self::known("Slide")
+    ///
+    /// # Evidence
+    ///
+    /// `Slide Input=3&Duration=200` is the `slide` scenario of
+    /// `drive-20261123-corrected`; the form with a key alone is in
+    /// `contracts-switching-20261206`.
+    pub fn slide() -> EffectTake {
+        EffectTake::new("Slide")
     }
 
-    /// `Merge`: send a named merge. The parameters and capture coverage are as
+    /// `Merge`: take an input to Program with a merge. The parameters are as
     /// described for [`Function::fade`].
     ///
     /// Wire: `FUNCTION Merge Input=3&Duration=200`
-    #[must_use]
-    pub fn merge() -> Self {
-        Self::known("Merge")
+    ///
+    /// # Evidence
+    ///
+    /// `Merge Input=3&Duration=200` is the `merge` scenario of
+    /// `drive-20261123-corrected`; `Merge Input=3` and the form with a key
+    /// are in `gaps-20261206` and `contracts-switching-20261206`.
+    pub fn merge() -> EffectTake {
+        EffectTake::new("Merge")
     }
 
     /// `FadeToBlack`: toggle fade to black on Program.
@@ -153,21 +337,54 @@ impl Function {
     }
 
     /// `Transition1` to `Transition4`: press one of the four transition
-    /// buttons, running the effect and duration configured on it.
+    /// buttons, running the effect and duration configured on it on the
+    /// input on Preview. vMix ignores an `Input` parameter here (see the
+    /// [`switcher`](crate::switcher) module).
     ///
     /// Wire: `FUNCTION Transition2`
-    #[must_use]
-    pub fn transition(button: TransitionButton) -> Self {
-        Self::known(format!("Transition{}", button.number()))
+    ///
+    /// # Evidence
+    ///
+    /// In `slot-ignores-parameters` of `drive-20261123-corrected`,
+    /// `Transition2 Input=3&Duration=2000` took the input on Preview with
+    /// the button's own effect and duration. No capture sends a button with
+    /// `Mix`.
+    pub fn transition(button: TransitionButton) -> Take {
+        Take::new(format!("Transition{}", button.number()), None)
     }
 
     /// `Stinger1` to `Stinger8`: run a stinger transition from Preview to
-    /// Program. Add [`input`](Function::input) to take another input.
+    /// Program, or to the input [`Take::input`] names.
     ///
     /// Wire: `FUNCTION Stinger1`, or `FUNCTION Stinger1 Input=3`
+    ///
+    /// # Evidence
+    ///
+    /// `Stinger1 Input=3` is `stinger-unconfigured` in
+    /// `drive-20261123-corrected`, and the media title captures send
+    /// `Stinger1` with the key of an input after configuring a GT stinger.
+    /// No capture sends a stinger without `Input`, a stinger other than 1,
+    /// or `Mix`.
+    pub fn stinger(stinger: Stinger) -> Take {
+        Take::new(format!("Stinger{}", stinger.number()), None)
+    }
+
+    /// `SetStingerGTInput1` to `SetStingerGTInput8`: make a GT title input
+    /// the source of a stinger, which [`Function::stinger`] then runs.
+    ///
+    /// Wire: `FUNCTION SetStingerGTInput1 Input=3`
+    ///
+    /// # Evidence
+    ///
+    /// In `media-title-setup-20261123`, `SetStingerGTInput1 Input=<key>` of
+    /// the GT title input it had just added was answered
+    /// `FUNCTION OK Completed`, and `Stinger1` then ran the title's stinger in
+    /// `media-title-stinger-20261123`, `media-title-stinger-repeat-20261123`
+    /// and `media-stinger-target-20261123`. The captures configure stinger
+    /// 1 only.
     #[must_use]
-    pub fn stinger(stinger: Stinger) -> Self {
-        Self::known(format!("Stinger{}", stinger.number()))
+    pub fn set_stinger_gt_input(stinger: Stinger, input: impl Into<InputRef>) -> Self {
+        Self::known(format!("SetStingerGTInput{}", stinger.number())).param("Input", input.into())
     }
 }
 
@@ -206,7 +423,7 @@ mod tests {
             Function::fade()
                 .duration(HALF_SECOND)
                 .input(InputRef::Key("f9166db7-afdc-4f6e-b7e3-fea6a765d176".into())),
-            "FUNCTION Fade Duration=500&Input=f9166db7%2Dafdc%2D4f6e%2Db7e3%2Dfea6a765d176\r\n",
+            "FUNCTION Fade Input=f9166db7%2Dafdc%2D4f6e%2Db7e3%2Dfea6a765d176&Duration=500\r\n",
         );
         assert_wire(
             Function::fade().duration(Duration::from_micros(2_000_999)),
@@ -244,6 +461,72 @@ mod tests {
             Function::merge().input(InputRef::Title("Camera 2".into())),
             "FUNCTION Merge Input=Camera%202\r\n",
         );
+    }
+
+    #[test]
+    fn a_take_sends_input_then_mix_whatever_order_they_were_set_in() {
+        let second = MixNumber::try_from(2).unwrap();
+        assert_wire(
+            Function::preview_input(4).mix(second),
+            "FUNCTION PreviewInput Input=4&Mix=1\r\n",
+        );
+        assert_wire(
+            Function::cut().mix(second).input(4),
+            "FUNCTION Cut Input=4&Mix=1\r\n",
+        );
+        assert_wire(
+            Function::active_input(3).mix(MixNumber::MAIN),
+            "FUNCTION ActiveInput Input=3&Mix=0\r\n",
+        );
+        assert_wire(
+            Function::transition(TransitionButton::Two).mix(second),
+            "FUNCTION Transition2 Mix=1\r\n",
+        );
+    }
+
+    #[test]
+    fn setting_a_take_parameter_twice_keeps_the_last_value() {
+        let third = MixNumber::try_from(3).unwrap();
+        assert_wire(
+            Function::cut()
+                .input(3)
+                .input(InputRef::Title("Camera 2".into())),
+            "FUNCTION Cut Input=Camera%202\r\n",
+        );
+        assert_wire(
+            Function::stinger(Stinger::One)
+                .mix(MixNumber::MAIN)
+                .input(3)
+                .mix(third),
+            "FUNCTION Stinger1 Input=3&Mix=2\r\n",
+        );
+        assert_wire(
+            Function::fade()
+                .input(3)
+                .duration(HALF_SECOND)
+                .input(4)
+                .duration(Duration::from_secs(2)),
+            "FUNCTION Fade Input=4&Duration=2000\r\n",
+        );
+    }
+
+    #[test]
+    fn an_effect_take_sends_input_duration_then_mix_whatever_order_they_were_set_in() {
+        let second = MixNumber::try_from(2).unwrap();
+        let expected = "FUNCTION Merge Input=3&Duration=500&Mix=1\r\n";
+        assert_wire(
+            Function::merge().input(3).duration(HALF_SECOND).mix(second),
+            expected,
+        );
+        assert_wire(
+            Function::merge().mix(second).duration(HALF_SECOND).input(3),
+            expected,
+        );
+        assert_wire(
+            Function::merge().duration(HALF_SECOND).mix(second).input(3),
+            expected,
+        );
+        assert_wire(Function::wipe().mix(second), "FUNCTION Wipe Mix=1\r\n");
     }
 
     #[test]
@@ -301,6 +584,18 @@ mod tests {
                 format!("FUNCTION {name} Input=3\r\n"),
             );
             assert_wire(Function::stinger(stinger), format!("FUNCTION {name}\r\n"));
+            assert_wire(
+                Function::set_stinger_gt_input(stinger, 3),
+                format!("FUNCTION SetStingerGTInput{} Input=3\r\n", stinger.number()),
+            );
         }
+        // The request of `media-title-setup-20261123`.
+        assert_wire(
+            Function::set_stinger_gt_input(
+                Stinger::One,
+                InputRef::Key("4411201f-2ab1-4ec0-ac2d-827df2b09c0f".into()),
+            ),
+            "FUNCTION SetStingerGTInput1 Input=4411201f%2D2ab1%2D4ec0%2Dac2d%2D827df2b09c0f\r\n",
+        );
     }
 }
