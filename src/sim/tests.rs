@@ -4132,3 +4132,70 @@ async fn pushes_sent_while_an_xml_reply_is_held_precede_it_or_are_recorded_as_lo
 async fn pushes_sent_during_a_reply_delay_precede_the_reply_or_are_recorded_as_lost() {
     pushes_precede_a_held_up_reply_or_are_recorded_as_lost(HeldUp::ReplyDelay).await;
 }
+
+/// A real-time simulator on [`buses`]`(1, 2)`.
+async fn real_time_on_three_inputs() -> SimServer {
+    SimServer::builder()
+        .xml(buses(1, 2))
+        .start()
+        .await
+        .expect("real-time simulator")
+}
+
+/// Write `PreviewInput` and then `CutDirect` of input 3 to `sim` and close
+/// the connection without reading anything, so that the reply to
+/// `CutDirect` cannot be written.
+async fn cut_without_reading_the_reply(sim: &SimServer) {
+    let mut stream = TcpStream::connect(sim.local_addr())
+        .await
+        .expect("connection");
+    // Unread bytes make the close reset the connection.
+    stream.peek(&mut [0; 1]).await.expect("the banner");
+    stream
+        .write_all(b"FUNCTION PreviewInput Input=3\r\n")
+        .await
+        .expect("PreviewInput");
+    sim.wait_for_exchange(|row| row.bytes == OK.as_bytes())
+        .await
+        .expect("the reply to PreviewInput");
+    // `CutDirect` is performed once the connection is reset.
+    let hold = sim.hold_next_function().await;
+    stream
+        .write_all(b"FUNCTION CutDirect Input=3\r\n")
+        .await
+        .expect("CutDirect");
+    sim.wait_for_command(|command| command == "FUNCTION CutDirect Input=3")
+        .await
+        .expect("CutDirect received");
+    drop(stream);
+    hold.release();
+}
+
+/// A FUNCTION whose reply cannot be written still wakes a real-time clock,
+/// which applies its cut when it falls due, with no other request.
+#[tokio::test]
+async fn a_cut_whose_reply_cannot_be_written_applies_when_it_falls_due() {
+    let sim = real_time_on_three_inputs().await;
+    cut_without_reading_the_reply(&sim).await;
+    let cut = sim
+        .wait_for_effect(|effect| effect.kind == EffectKind::Cut { input: 3 })
+        .await
+        .expect("the cut applies");
+    assert_eq!(cut.program, Some(3));
+}
+
+/// A connection subscribed to TALLY receives the push of that cut without
+/// sending anything.
+#[tokio::test]
+async fn a_subscriber_receives_the_push_of_a_cut_whose_reply_cannot_be_written() {
+    let sim = real_time_on_three_inputs().await;
+    let mut subscriber = connect(&sim).await;
+    assert_eq!(
+        request(&mut subscriber, "SUBSCRIBE TALLY").await,
+        "SUBSCRIBE OK TALLY Subscribed\r\n"
+    );
+    assert_eq!(line(&mut subscriber).await, "TALLY OK 120\r\n");
+    cut_without_reading_the_reply(&sim).await;
+    assert_eq!(line(&mut subscriber).await, "TALLY OK 102\r\n");
+    assert_eq!(line(&mut subscriber).await, "TALLY OK 001\r\n");
+}

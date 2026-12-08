@@ -7,6 +7,7 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     net::{TcpStream, tcp::OwnedWriteHalf},
     sync::{
+        Notify,
         broadcast::{
             self,
             error::{RecvError, TryRecvError},
@@ -267,7 +268,8 @@ impl Connection {
     /// whose pushes precede it there. Only when the client has stopped
     /// reading, or the faults split writes, does the rest of the reply wait
     /// outside the critical section; the effects then apply once it is
-    /// written, unless the clock reaches them first.
+    /// written, unless the clock reaches them first. A reply that cannot be
+    /// written ends the connection, and the clock applies the effects.
     ///
     /// Two test controls change that. A held reply leaves the critical
     /// section unwritten: the effects due now apply at once, the clock
@@ -294,6 +296,9 @@ impl Connection {
         self.drain(pushes).await?;
         let mut state = self.inner.synchronized().await;
         let reply = self.perform(&mut state, line, function, sequence);
+        // Every exit from here on, with the reply written or not, wakes a
+        // real-time clock to the deadlines the function queued.
+        let _wake = WakeClock(Arc::clone(&self.inner.signals.clock));
         let faults = state.faults.of_mut(self.id);
         let mut drop_reply = mem::take(&mut faults.drop_next_function_reply);
         if let Some(name) = name
@@ -319,7 +324,6 @@ impl Connection {
             state.release_observations();
             state.apply_due();
             drop(state);
-            self.inner.signals.clock.notify_one();
             return Ok(Next::Close);
         }
         // The pushes of effects applied before the reply precede it.
@@ -360,8 +364,6 @@ impl Connection {
             state.release_observations();
             state.apply_due();
         }
-        // A real-time clock applies the rest when they fall due.
-        self.inner.signals.clock.notify_one();
         Ok(Next::Continue)
     }
 
@@ -511,6 +513,17 @@ impl Connection {
             }
             None => self.write.write_all(bytes).await,
         }
+    }
+}
+
+/// Wakes a real-time clock when dropped. A FUNCTION that queued effects
+/// holds one until its reply ends, written or not, so the clock learns of
+/// their deadlines on every way out, and applies them when they fall due.
+struct WakeClock(Arc<Notify>);
+
+impl Drop for WakeClock {
+    fn drop(&mut self) {
+        self.0.notify_one();
     }
 }
 
