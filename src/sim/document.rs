@@ -72,11 +72,11 @@ impl Document {
         Self::default()
     }
 
-    /// Append an input of vMix type `input_type`, such as `Colour`, `NDI` or
-    /// `GT`, titled `title`. Its number is its position, counting from 1.
+    /// Append an input of vMix type `kind`, such as `Colour`, `NDI` or `GT`,
+    /// titled `title`. Its number is its position, counting from 1.
     #[must_use]
-    pub fn input(mut self, input_type: &str, title: &str) -> Self {
-        self.inputs.push((input_type.to_owned(), title.to_owned()));
+    pub fn input(mut self, kind: &str, title: &str) -> Self {
+        self.inputs.push((kind.to_owned(), title.to_owned()));
         self
     }
 
@@ -102,12 +102,12 @@ impl Document {
     pub fn to_xml(&self) -> String {
         let mut document =
             String::from("<vmix><version>29.0.0.47</version><edition>Max</edition><inputs>");
-        for (number, (input_type, title)) in (1_u32..).zip(&self.inputs) {
+        for (number, (kind, title)) in (1_u32..).zip(&self.inputs) {
             let key = xml::generated_key(number.into());
             document.push_str(&xml::input_element(
                 &key,
                 number,
-                input_type,
+                kind,
                 &xml::Titles::same(title),
             ));
         }

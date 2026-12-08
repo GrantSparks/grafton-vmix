@@ -942,8 +942,8 @@ fn guid(value: &str) -> Option<String> {
 /// (`output2-input-title-other-case`), nor does one with a space before or
 /// after it (`output2-input-title-leading-space`,
 /// `output2-input-title-trailing-space`), and an empty value names nothing
-/// (`output2-input-empty`). The client's `State::find_input` documents the
-/// same rules.
+/// (`output2-input-empty`). The client's `State::input` documents the same
+/// rules.
 pub(super) fn named(xml: &str, value: &str) -> Option<Named> {
     if value.is_empty() {
         return None;
