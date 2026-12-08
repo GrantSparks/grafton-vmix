@@ -42,8 +42,8 @@ tally and activator types, switcher semantics, preset parser) that also builds f
 
 JSON uses camelCase field names and whole milliseconds for durations. JSON Schema and
 TypeScript describe what `serde` writes. Client events and the connection errors they carry
-have JSON too; handles, other errors and values carrying caller-defined refusals are outside
-the JSON API. The
+have JSON too; handles, builders, other errors and values carrying caller-defined refusals
+are outside the JSON API. The
 [crate documentation](https://docs.rs/grafton-vmix/latest/grafton_vmix/#json) has the
 details, including the ts-rs setting for `u64` values.
 
@@ -180,7 +180,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = Client::new();
     client.connect(sim.local_addr()).await?;
 
-    let preview = Function::from(Function::preview_input(2));
+    let preview: Function = Function::preview_input(2).into();
     client.function(preview.clone()).await?;
     assert_eq!(client.state().await?.preview, Some(2));
     assert_eq!(sim.functions().await, [preview.to_string()]);
