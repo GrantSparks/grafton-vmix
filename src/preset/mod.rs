@@ -48,7 +48,7 @@
 //!        </XML>"#,
 //! )?;
 //!
-//! let wide = preset.input("virtual-1").ok_or("missing input")?;
+//! let wide = preset.input_by_key("virtual-1").ok_or("missing input")?;
 //! assert!(wide.is_virtual());
 //! let reference = wide.source_reference().ok_or("no reference")?;
 //! assert_eq!(reference.field, ReferenceField::VirtualInputKey);
@@ -60,8 +60,9 @@
 
 mod xml;
 
-use std::str::FromStr;
+use std::{collections::HashMap, str::FromStr};
 
+use crate::input_key::InputKey;
 use crate::xml::identifier;
 
 /// The `Type` code vMix writes for a virtual input.
@@ -71,7 +72,7 @@ pub const VIRTUAL_INPUT_TYPE: &str = "22";
 pub const NULL_KEY: &str = "00000000-0000-0000-0000-000000000000";
 
 /// A parsed preset.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
@@ -101,36 +102,33 @@ impl Preset {
         Ok(Self::from(raw))
     }
 
-    /// The first input with this key (keys compared ignoring ASCII case).
-    ///
-    /// An input without a key is never returned.
+    /// The first input with this nonempty key. Equivalent GUID spellings
+    /// match, and other keys are compared ignoring ASCII case.
     #[must_use]
-    pub fn input(&self, key: &str) -> Option<&PresetInput> {
-        if key.is_empty() {
-            return None;
-        }
-        self.inputs
-            .iter()
-            .find(|input| input.key.eq_ignore_ascii_case(key))
+    pub fn input_by_key(&self, key: &str) -> Option<&PresetInput> {
+        let key = InputKey::new(key)?;
+        self.inputs.iter().find(|input| key.matches(&input.key))
     }
 
     /// Keys used by more than one input, each with its count, in first-seen
     /// order.
     ///
-    /// Keys are compared ignoring ASCII case, as [`Preset::input`] compares
-    /// them, and each is reported as its first input spells it. Inputs
-    /// without a key are not counted.
+    /// Uses the same comparison as [`Self::input_by_key`] and reports each key
+    /// as its first input spells it. Inputs without a key are not counted.
     #[must_use]
     pub fn duplicate_keys(&self) -> Vec<(&str, usize)> {
+        let mut positions = HashMap::new();
         let mut counts: Vec<(&str, usize)> = Vec::new();
-        for input in self.inputs.iter().filter(|input| !input.key.is_empty()) {
-            match counts
-                .iter_mut()
-                .find(|(key, _)| key.eq_ignore_ascii_case(&input.key))
-            {
-                Some((_, count)) => *count += 1,
-                None => counts.push((&input.key, 1)),
-            }
+        for key in self
+            .inputs
+            .iter()
+            .filter_map(|input| InputKey::new(&input.key))
+        {
+            let index = *positions.entry(key).or_insert_with(|| {
+                counts.push((key.as_str(), 0));
+                counts.len() - 1
+            });
+            counts[index].1 += 1;
         }
         counts.retain(|&(_, count)| count > 1);
         counts
@@ -144,7 +142,7 @@ impl Preset {
     #[must_use]
     pub fn source_of(&self, input: &PresetInput) -> Option<&PresetInput> {
         let reference = input.source_reference()?;
-        self.input(&reference.key)
+        self.input_by_key(&reference.key)
     }
 }
 
@@ -167,7 +165,7 @@ impl From<xml::RawPreset> for Preset {
 }
 
 /// One `<Input>` of a preset.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
@@ -179,7 +177,7 @@ pub struct PresetInput {
     pub key: String,
     /// `Type`, vMix's numeric type code, verbatim (`"22"` is a virtual
     /// input). Empty when the input has none.
-    pub input_type: String,
+    pub type_code: String,
     /// `Title`, the name the operator gave the input, as written.
     pub title: Option<String>,
     /// `OriginalTitle`, the name vMix derived from the input's source, as
@@ -203,7 +201,7 @@ impl PresetInput {
     /// Whether this is a virtual input (Type code 22).
     #[must_use]
     pub fn is_virtual(&self) -> bool {
-        self.input_type == VIRTUAL_INPUT_TYPE
+        self.type_code == VIRTUAL_INPUT_TYPE
     }
 
     /// `VirtualInputKey` if set and not the null GUID, else `ShaderSource`
@@ -227,7 +225,7 @@ impl From<xml::RawInput> for PresetInput {
         let title = |value: Option<String>| value.filter(|title| !title.is_empty());
         Self {
             key: identifier(raw.key.as_deref()).unwrap_or_default(),
-            input_type: identifier(raw.input_type.as_deref()).unwrap_or_default(),
+            type_code: identifier(raw.input_type.as_deref()).unwrap_or_default(),
             title: title(raw.title),
             original_title: title(raw.original_title),
             virtual_input_key: reference(raw.virtual_input_key.as_deref()),

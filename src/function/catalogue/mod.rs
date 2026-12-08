@@ -78,8 +78,8 @@ pub use self::overlays::OverlayChannel;
 pub use self::switching::{Stinger, TransitionButton};
 
 /// A volume clamped to vMix's 0–100 range.
-fn volume(value: u8) -> u8 {
-    value.min(100)
+fn volume(level: u8) -> u8 {
+    level.min(100)
 }
 
 impl Function {

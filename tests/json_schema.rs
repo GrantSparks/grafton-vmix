@@ -19,7 +19,7 @@ use grafton_vmix::{
         StreamIndex, TitleFieldRef, TransitionButton,
     },
     preset::{Preset, ReferenceField},
-    state::{InputKind, InputState, TitleFieldKind},
+    state::{InputKind, Playback, TitleFieldKind},
     switcher::BusEffect,
     tally::TallyState,
 };
@@ -194,16 +194,10 @@ fn every_enumeration_matches_its_schema() {
         InputKind::Colour,
         InputKind::Blank,
         InputKind::Gt,
-        InputKind::Other,
     ] {
         check(&kind);
     }
-    for state in [
-        InputState::Running,
-        InputState::Paused,
-        InputState::Other("Completed".to_owned()),
-        InputState::Unknown,
-    ] {
+    for state in [Playback::Running, Playback::Paused] {
         check(&state);
     }
     for kind in [
@@ -308,7 +302,7 @@ fn json_names_are_camel_case_and_durations_are_milliseconds() {
     let json = serde_json::to_value(&state).expect("serializes");
     assert_eq!(json["fadeToBlack"], json!(false));
     assert_eq!(json["inputs"][0]["inputType"], json!("VideoList"));
-    assert_eq!(json["inputs"][0]["state"], json!("running"));
+    assert_eq!(json["inputs"][0]["state"], json!("Running"));
     assert_eq!(json["inputs"][0]["position"], json!(1500));
     // Rust keeps the exact integer even above JavaScript's safe range.
     let duration_ms = 9_007_199_254_740_993_u64;

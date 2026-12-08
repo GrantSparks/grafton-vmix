@@ -38,7 +38,7 @@
 //!
 //! use grafton_vmix::State;
 //! use grafton_vmix::function::AudioBus;
-//! use grafton_vmix::state::{Bus, Input, InputAudio, InputState, Master};
+//! use grafton_vmix::state::{Bus, Input, InputAudio, Master};
 //!
 //! let mut audio = InputAudio::default();
 //! audio.muted = Some(false);
@@ -48,7 +48,7 @@
 //! input.number = 1;
 //! input.key = "a1".to_owned();
 //! input.title = "Camera 1".to_owned();
-//! input.state = InputState::Running;
+//! input.state = "Running".into();
 //! input.position = Some(Duration::ZERO);
 //! input.audio = Some(audio);
 //!
@@ -80,7 +80,8 @@
 use std::str::FromStr;
 use std::time::Duration;
 
-use crate::function::{AudioBus, InputRef, MixBus, TransitionButton};
+use crate::function::{AudioBus, InputRef, MixBus, OutputSlot, OutputSource};
+use crate::input_key::InputKey;
 use crate::tally::{Tally, TallyState};
 use crate::xml::{boolean, identifier, number, real};
 
@@ -239,6 +240,17 @@ impl State {
         self.inputs.iter().find(|input| input.number == number)
     }
 
+    /// The first input with this nonempty key. Equivalent GUID spellings
+    /// match, and other keys are compared ignoring ASCII case.
+    #[must_use]
+    pub fn input_by_key(&self, key: &str) -> Option<&Input> {
+        self.find_key(InputKey::new(key)?)
+    }
+
+    fn find_key(&self, key: InputKey<'_>) -> Option<&Input> {
+        self.inputs.iter().find(|input| key.matches(&input.key))
+    }
+
     /// The input an `Input` parameter would select.
     ///
     /// vMix 29.0.0.47 reads the parameter by what it spells, whichever
@@ -289,7 +301,7 @@ impl State {
     /// for `-1`, `-01` and `-1` between spaces (`output2-input-minus-one`,
     /// `output2-input-minus-zero-one`, `output2-input-minus-one-in-spaces`):
     /// that function shows the bus itself for the two numbers (see
-    /// [`OutputSource::Input`](crate::function::OutputSource::Input)). The
+    /// [`OutputSource::Input`]). The
     /// row stayed as it was for `23` among 22 inputs and for `-3`
     /// (`output2-input-unlisted`, `output2-input-negative`), and for each
     /// spelling vMix does not read as a number: `1` behind a no-break
@@ -413,9 +425,6 @@ impl State {
     #[must_use]
     pub fn find_input(&self, input: &InputRef) -> Option<&Input> {
         let token = input.to_string();
-        if token.is_empty() {
-            return None;
-        }
         if let Some(number) = input_number(&token) {
             return match number {
                 0 => self.preview_input(),
@@ -425,22 +434,16 @@ impl State {
                     .and_then(|number| self.input(number)),
             };
         }
-        if let Some(key) = guid(&token) {
-            return self
-                .inputs
-                .iter()
-                .find(|candidate| guid(&candidate.key) == Some(key));
+        let key = InputKey::new(&token)?;
+        let matched = self.find_key(key);
+        if key.is_guid() {
+            return matched;
         }
-        self.inputs
-            .iter()
-            .find(|candidate| {
-                guid(&candidate.key).is_none() && candidate.key.eq_ignore_ascii_case(&token)
-            })
-            .or_else(|| {
-                self.inputs
-                    .iter()
-                    .find(|candidate| candidate.title == token || candidate.short_title == token)
-            })
+        matched.or_else(|| {
+            self.inputs
+                .iter()
+                .find(|input| input.title == token || input.short_title == token)
+        })
     }
 
     /// The input on Program.
@@ -457,10 +460,18 @@ impl State {
 
     /// A transition button.
     #[must_use]
-    pub fn transition(&self, button: TransitionButton) -> Option<&Transition> {
+    pub fn transition(&self, number: u32) -> Option<&Transition> {
         self.transitions
             .iter()
-            .find(|transition| transition.number == button.number())
+            .find(|transition| transition.number == number)
+    }
+
+    /// The output row for this routable slot.
+    #[must_use]
+    pub fn output(&self, slot: OutputSlot) -> Option<&Output> {
+        self.outputs
+            .iter()
+            .find(|output| output.slot() == Some(slot))
     }
 
     /// Overlay channel `number`. An
@@ -558,38 +569,6 @@ fn input_number(token: &str) -> Option<i32> {
         .trim_matches(|character| matches!(character, '\t'..='\r' | ' '))
         .parse()
         .ok()
-}
-
-/// The five forms .NET writes a GUID in. `h` stands for one hexadecimal
-/// digit, in either case, and every other character for itself.
-const GUID_FORMS: [&str; 5] = [
-    "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh",
-    "hhhhhhhh-hhhh-hhhh-hhhh-hhhhhhhhhhhh",
-    "{hhhhhhhh-hhhh-hhhh-hhhh-hhhhhhhhhhhh}",
-    "(hhhhhhhh-hhhh-hhhh-hhhh-hhhhhhhhhhhh)",
-    "{0xhhhhhhhh,0xhhhh,0xhhhh,{0xhh,0xhh,0xhh,0xhh,0xhh,0xhh,0xhh,0xhh}}",
-];
-
-/// The GUID `text` spells, as the number its 32 hexadecimal digits write.
-/// `text` is an `Input` token or an input's key, and spells a GUID when,
-/// without the Unicode white space around it, it is in one of
-/// [`GUID_FORMS`].
-fn guid(text: &str) -> Option<u128> {
-    let text = text.trim();
-    GUID_FORMS
-        .iter()
-        .filter(|form| form.len() == text.len())
-        .find_map(|form| {
-            let mut digits = 0_u128;
-            for (expected, byte) in form.bytes().zip(text.bytes()) {
-                if expected == b'h' {
-                    digits = (digits << 4) | u128::from(char::from(byte).to_digit(16)?);
-                } else if expected != byte {
-                    return None;
-                }
-            }
-            Some(digits)
-        })
 }
 
 /// Milliseconds as a duration, `None` when absent or unreadable.
@@ -732,8 +711,8 @@ pub struct Input {
     /// for file-based inputs. Empty where that text is only whitespace: see
     /// [`State::parse`].
     pub text: String,
-    /// Playback state, [`InputState::Unknown`] when it was absent or blank.
-    pub state: InputState,
+    /// Playback state as vMix spells it, empty when absent. See [`Self::playback`].
+    pub state: String,
     /// Playback position, `None` when the `position` attribute is absent or
     /// unreadable.
     #[cfg_attr(feature = "serde", serde(default, with = "crate::millis::option"))]
@@ -766,8 +745,14 @@ pub struct Input {
 impl Input {
     /// The input type as a known kind.
     #[must_use]
-    pub fn kind(&self) -> InputKind {
+    pub fn kind(&self) -> Option<InputKind> {
         InputKind::of(&self.input_type)
+    }
+
+    /// The playback state, if recognised.
+    #[must_use]
+    pub fn playback(&self) -> Option<Playback> {
+        Playback::of(&self.state)
     }
 }
 
@@ -813,7 +798,7 @@ impl From<xml::RawInput> for Input {
             title: raw.title.unwrap_or_default(),
             short_title: raw.short_title.unwrap_or_default(),
             text,
-            state: InputState::from(raw.state.unwrap_or_default()),
+            state: raw.state.unwrap_or_default(),
             position: millis(raw.position.as_deref()),
             duration: millis(raw.duration.as_deref()),
             looping: boolean(raw.looping.as_deref()),
@@ -866,17 +851,14 @@ pub enum InputKind {
     Colour,
     /// A blank input (`Blank`).
     Blank,
-    /// A GT title (`GT`). vMix has other title types, which are
-    /// [`InputKind::Other`].
+    /// A GT title (`GT`).
     Gt,
-    /// Any other type; see [`Input::input_type`].
-    Other,
 }
 
 impl InputKind {
     /// Classify a vMix input type, ignoring ASCII case.
     #[must_use]
-    pub fn of(input_type: &str) -> Self {
+    pub fn of(input_type: &str) -> Option<Self> {
         const KINDS: [(&str, InputKind); 5] = [
             ("NDI", InputKind::Ndi),
             ("Virtual", InputKind::Virtual),
@@ -887,57 +869,35 @@ impl InputKind {
         KINDS
             .iter()
             .find(|(name, _)| name.eq_ignore_ascii_case(input_type))
-            .map_or(Self::Other, |(_, kind)| *kind)
+            .map(|(_, kind)| *kind)
     }
 }
 
-/// An input's playback state.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+/// A known input playback state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 #[non_exhaustive]
-pub enum InputState {
+pub enum Playback {
     /// `Running`.
     Running,
     /// `Paused`.
     Paused,
-    /// Any other state, as vMix spelled it without surrounding whitespace.
-    Other(String),
-    /// The state was absent or blank.
-    #[default]
-    Unknown,
 }
 
-impl InputState {
-    /// The state as vMix spells it: `Running`, `Paused`, or the text of
-    /// [`InputState::Other`]. `None` for [`InputState::Unknown`].
+impl Playback {
+    /// Classify vMix's spelling, ignoring surrounding whitespace and ASCII case.
     #[must_use]
-    pub fn as_str(&self) -> Option<&str> {
-        match self {
-            Self::Running => Some("Running"),
-            Self::Paused => Some("Paused"),
-            Self::Other(state) => Some(state),
-            Self::Unknown => None,
-        }
-    }
-}
-
-impl From<String> for InputState {
-    /// Read a state through surrounding whitespace, ignoring ASCII case.
-    fn from(state: String) -> Self {
-        let trimmed = state.trim();
-        if trimmed.eq_ignore_ascii_case("Running") {
-            Self::Running
-        } else if trimmed.eq_ignore_ascii_case("Paused") {
-            Self::Paused
-        } else if trimmed.is_empty() {
-            Self::Unknown
-        } else if trimmed.len() == state.len() {
-            Self::Other(state)
+    pub fn of(state: &str) -> Option<Self> {
+        let state = state.trim();
+        if state.eq_ignore_ascii_case("Running") {
+            Some(Self::Running)
+        } else if state.eq_ignore_ascii_case("Paused") {
+            Some(Self::Paused)
         } else {
-            Self::Other(trimmed.to_owned())
+            None
         }
     }
 }
@@ -1158,6 +1118,39 @@ pub struct Output {
     /// attribute is absent or unreadable. The captured vMix 29.0.0.47
     /// documents write it only on outputs sent over NDI, as `True`.
     pub ndi: Option<bool>,
+}
+
+impl Output {
+    /// The routable slot identified by this row's type and number.
+    /// Output 1 has no source-selection function.
+    #[must_use]
+    pub fn slot(&self) -> Option<OutputSlot> {
+        match (self.output_type.as_str(), self.number) {
+            ("output", 2) => Some(OutputSlot::Output2),
+            ("output", 3) => Some(OutputSlot::Output3),
+            ("output", 4) => Some(OutputSlot::Output4),
+            ("fullscreen", 1) => Some(OutputSlot::Fullscreen),
+            ("fullscreen", 2) => Some(OutputSlot::Fullscreen2),
+            _ => None,
+        }
+    }
+
+    /// The source this row reports, if recognised and fully specified.
+    #[must_use]
+    pub fn shows(&self) -> Option<OutputSource> {
+        match self.source.as_str() {
+            "Output" => Some(OutputSource::Output),
+            "Preview" => Some(OutputSource::Preview),
+            "MultiView" => Some(OutputSource::MultiView),
+            "Replay" => Some(OutputSource::Replay),
+            "Input" => self
+                .input
+                .filter(|&number| number != 0)
+                .map(|number| OutputSource::Input(InputRef::Number(number))),
+            "Mix" => self.mix.map(OutputSource::Mix),
+            _ => None,
+        }
+    }
 }
 
 /// Master and auxiliary bus audio, `<audio>`.

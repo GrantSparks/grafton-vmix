@@ -31,7 +31,8 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
-use grafton_vmix::state::{InputKind, InputState, Output, TitleFieldKind};
+use grafton_vmix::function::{OutputSlot, OutputSource};
+use grafton_vmix::state::{InputKind, Output, Playback, TitleFieldKind};
 use grafton_vmix::{InputRef, State, Tally, TallyState};
 use percent_encoding::percent_decode_str;
 use quick_xml::events::{BytesStart, Event};
@@ -663,11 +664,12 @@ fn check_values(document: &Document) -> TestResult {
         let text = if blank { "" } else { raw.text.as_str() };
         assert_eq!(input.text, text, "{at}: text");
         let expected_state = match raw.attribute("state") {
-            "Running" => InputState::Running,
-            "Paused" => InputState::Paused,
+            "Running" => Playback::Running,
+            "Paused" => Playback::Paused,
             other => panic!("{at} has unexpected state {other:?}"),
         };
-        assert_eq!(input.state, expected_state, "{at}: state");
+        assert_eq!(input.state, raw.attribute("state"), "{at}: state");
+        assert_eq!(input.playback(), Some(expected_state), "{at}: playback");
         // Every captured input reports its position and duration.
         let millis = |name| Some(Duration::from_millis(number(raw.attribute(name))));
         assert_eq!(input.position, millis("position"), "{at}: position");
@@ -798,6 +800,27 @@ fn check_values(document: &Document) -> TestResult {
         })
         .collect();
     assert_eq!(outputs, walked, "{at}: outputs");
+    for (output, (output_type, number, source, input, mix, _)) in state.outputs.iter().zip(walked) {
+        let slot = match (output_type, number) {
+            ("output", 2) => Some(OutputSlot::Output2),
+            ("output", 3) => Some(OutputSlot::Output3),
+            ("output", 4) => Some(OutputSlot::Output4),
+            ("fullscreen", 1) => Some(OutputSlot::Fullscreen),
+            ("fullscreen", 2) => Some(OutputSlot::Fullscreen2),
+            _ => None,
+        };
+        let source = match source {
+            "Output" => Some(OutputSource::Output),
+            "Preview" => Some(OutputSource::Preview),
+            "MultiView" => Some(OutputSource::MultiView),
+            "Replay" => Some(OutputSource::Replay),
+            "Input" => input.map(|number| OutputSource::Input(InputRef::Number(number))),
+            "Mix" => mix.map(OutputSource::Mix),
+            _ => None,
+        };
+        assert_eq!(output.slot(), slot, "{at}: output slot");
+        assert_eq!(output.shows(), source, "{at}: output source");
+    }
 
     let master = state.audio.master.map(|master| {
         (
@@ -1235,18 +1258,16 @@ fn with_virtual_sources(state: &State, tally: &Tally) -> TestResult<Tally> {
         _ => 0,
     };
     for input in &state.inputs {
-        if input.kind() != InputKind::Virtual {
+        if input.kind() != Some(InputKind::Virtual) {
             continue;
         }
         let lit = tally
             .get(input.number)
             .ok_or(format!("input {} is not in the tally", input.number))?
             .digit();
-        for source in state
-            .inputs
-            .iter()
-            .filter(|source| source.kind() == InputKind::Ndi && source.title == input.short_title)
-        {
+        for source in state.inputs.iter().filter(|source| {
+            source.kind() == Some(InputKind::Ndi) && source.title == input.short_title
+        }) {
             let slot = digits
                 .get_mut(source.number as usize - 1)
                 .ok_or(format!("input {} is not in the tally", source.number))?;

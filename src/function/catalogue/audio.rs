@@ -155,8 +155,8 @@ impl TryFrom<char> for MixBus {
 }
 
 /// A volume and a fade time in one value, `<volume>,<milliseconds>`.
-fn fade_value(value: u8, duration: Duration) -> String {
-    format!("{},{}", volume(value), duration.as_millis())
+fn fade_value(level: u8, duration: Duration) -> String {
+    format!("{},{}", volume(level), duration.as_millis())
 }
 
 impl Function {
@@ -254,10 +254,10 @@ impl Function {
     ///
     /// Wire: `FUNCTION SetVolume Input=3&Value=50`
     #[must_use]
-    pub fn set_volume(input: impl Into<InputRef>, value: u8) -> Self {
+    pub fn set_volume(input: impl Into<InputRef>, level: u8) -> Self {
         Self::known("SetVolume")
             .param("Input", input.into())
-            .param("Value", volume(value))
+            .param("Value", volume(level))
     }
 
     /// `SetVolumeFade`: fade an input's volume to 0–100 (larger values are
@@ -266,10 +266,10 @@ impl Function {
     ///
     /// Wire: `FUNCTION SetVolumeFade Input=3&Value=50%2C200`
     #[must_use]
-    pub fn set_volume_fade(input: impl Into<InputRef>, value: u8, duration: Duration) -> Self {
+    pub fn set_volume_fade(input: impl Into<InputRef>, level: u8, duration: Duration) -> Self {
         Self::known("SetVolumeFade")
             .param("Input", input.into())
-            .param("Value", fade_value(value, duration))
+            .param("Value", fade_value(level, duration))
     }
 
     /// Set one input's level in the selected bus using `SetVolumeBusMixerM`
@@ -282,11 +282,11 @@ impl Function {
     pub fn set_volume_bus_mixer(
         input: impl Into<InputRef>,
         bus: impl Into<MixBus>,
-        value: u8,
+        level: u8,
     ) -> Self {
         Self::known(format!("SetVolumeBusMixer{}", bus.into().letter()))
             .param("Input", input.into())
-            .param("Value", volume(value))
+            .param("Value", volume(level))
     }
 
     /// `SetMasterVolume`: set the master volume, 0–100; larger values are
@@ -294,8 +294,8 @@ impl Function {
     ///
     /// Wire: `FUNCTION SetMasterVolume Value=80`
     #[must_use]
-    pub fn set_master_volume(value: u8) -> Self {
-        Self::known("SetMasterVolume").param("Value", volume(value))
+    pub fn set_master_volume(level: u8) -> Self {
+        Self::known("SetMasterVolume").param("Value", volume(level))
     }
 
     /// `SetHeadphonesVolume`: set the headphones volume, 0–100; larger values
@@ -303,8 +303,8 @@ impl Function {
     ///
     /// Wire: `FUNCTION SetHeadphonesVolume Value=80`
     #[must_use]
-    pub fn set_headphones_volume(value: u8) -> Self {
-        Self::known("SetHeadphonesVolume").param("Value", volume(value))
+    pub fn set_headphones_volume(level: u8) -> Self {
+        Self::known("SetHeadphonesVolume").param("Value", volume(level))
     }
 
     /// `AudioBus`: toggle whether an input is routed to a bus.
@@ -342,8 +342,8 @@ impl Function {
     ///
     /// Wire: `FUNCTION SetBusAVolume Value=75`
     #[must_use]
-    pub fn set_bus_volume(bus: AudioBus, value: u8) -> Self {
-        Self::known(format!("SetBus{}Volume", bus.letter())).param("Value", volume(value))
+    pub fn set_bus_volume(bus: AudioBus, level: u8) -> Self {
+        Self::known(format!("SetBus{}Volume", bus.letter())).param("Value", volume(level))
     }
 
     /// `SetBusAVolumeFade` to `SetBusGVolumeFade`: fade an auxiliary bus
@@ -352,9 +352,9 @@ impl Function {
     ///
     /// Wire: `FUNCTION SetBusAVolumeFade Value=50%2C200`
     #[must_use]
-    pub fn set_bus_volume_fade(bus: AudioBus, value: u8, duration: Duration) -> Self {
+    pub fn set_bus_volume_fade(bus: AudioBus, level: u8, duration: Duration) -> Self {
         Self::known(format!("SetBus{}VolumeFade", bus.letter()))
-            .param("Value", fade_value(value, duration))
+            .param("Value", fade_value(level, duration))
     }
 
     /// `BusXAudio`: toggle a bus mute.

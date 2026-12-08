@@ -271,3 +271,46 @@ fn identifiers_share_number_display_and_ordering_conventions() {
         identifier(ScheduleId::get);
     }
 }
+
+#[test]
+fn state_and_preset_share_key_identity_and_can_be_built_directly() {
+    use grafton_vmix::{
+        State,
+        preset::{Preset, PresetInput},
+        state::Input,
+    };
+    let mut state = State::default();
+    let mut preset = Preset::default();
+    for key in ["ab12-cd", "4d08c3c4-dfd4-49db-9cf0-6712760c87f8", ""] {
+        let mut input = Input::default();
+        input.key = key.into();
+        state.inputs.push(input);
+        let mut input = PresetInput::default();
+        input.key = key.into();
+        preset.inputs.push(input);
+    }
+    for (query, expected) in [
+        ("AB12-CD", Some("ab12-cd")),
+        (
+            "{4D08C3C4-DFD4-49DB-9CF0-6712760C87F8}",
+            Some("4d08c3c4-dfd4-49db-9cf0-6712760c87f8"),
+        ),
+        ("", None),
+    ] {
+        assert_eq!(
+            state.input_by_key(query).map(|input| input.key.as_str()),
+            expected
+        );
+        assert_eq!(
+            preset.input_by_key(query).map(|input| input.key.as_str()),
+            expected
+        );
+    }
+    let mut duplicate = PresetInput::default();
+    duplicate.key = "4D08C3C4DFD449DB9CF06712760C87F8".into();
+    preset.inputs.push(duplicate);
+    assert_eq!(
+        preset.duplicate_keys(),
+        [("4d08c3c4-dfd4-49db-9cf0-6712760c87f8", 2)]
+    );
+}

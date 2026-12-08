@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use super::*;
-use crate::function::{AudioBus, TransitionButton};
+use crate::function::AudioBus;
 
 const SAMPLE: &str = r#"<vmix><version>29.0.0.47</version><edition>Max</edition><preset>C:\Shows\show.vmix</preset><inputs><input key="k1" number="1" type="NDI" title="Cam 1" shortTitle="Cam 1" state="Running" position="0" duration="0" loop="False" muted="False" volume="6.25" balance="0" solo="False" soloPFL="False" audiobusses="MA" meterF1="0.5" meterF2="0.25" gainDb="3" selectedIndex="0">Cam 1</input><input key="k2" number="2" type="Colour" title="Black" shortTitle="Black" state="Paused" position="1500" duration="60000" loop="True">Black</input><input key="k3" number="3" type="GT" title="Lower third" shortTitle="Lower third" state="Running" position="0" duration="0" loop="False">lower.gtzip<text index="0" name="Headline.Text">Hello</text><color index="0" name="Backdrop.Fill.Color">#173E5A</color><text index="1" name="Sub.Text">World</text></input></inputs><outputs><output type="fullscreen" number="1" source="Output" /><output type="output" number="1" source="Output" ndi="True" /></outputs><overlays><overlay number="1" /><overlay number="2">3</overlay></overlays><preview>2</preview><active>1</active><fadeToBlack>False</fadeToBlack><transitions><transition number="1" effect="Fade" duration="500" /><transition number="2" effect="CubeZoom" duration="1000" /></transitions><recording>True</recording><external>False</external><streaming>False</streaming><playList>False</playList><multiCorder>False</multiCorder><fullscreen>False</fullscreen><audio><master volume="31.64063" muted="True" meterF1="0.1" meterF2="0.2" headphonesVolume="100" /></audio><dynamic><input1>k1</input1><input2></input2><input3></input3><input4></input4><value1>x</value1><value2></value2><value3></value3><value4></value4></dynamic></vmix>"#;
 
@@ -29,8 +29,8 @@ fn parses_the_top_level_document() {
 fn parses_inputs_with_audio_and_playback() {
     let state = State::parse(SAMPLE).unwrap();
     let camera = &state.inputs[0];
-    assert_eq!(camera.kind(), InputKind::Ndi);
-    assert_eq!(camera.state, InputState::Running);
+    assert_eq!(camera.kind(), Some(InputKind::Ndi));
+    assert_eq!(camera.state, "Running");
     assert_eq!(camera.text, "Cam 1");
     let audio = camera.audio.as_ref().unwrap();
     assert_eq!(audio.muted, Some(false));
@@ -45,8 +45,8 @@ fn parses_inputs_with_audio_and_playback() {
     assert_eq!(camera.selected_index, Some(0));
 
     let colour = &state.inputs[1];
-    assert_eq!(colour.kind(), InputKind::Colour);
-    assert_eq!(colour.state, InputState::Paused);
+    assert_eq!(colour.kind(), Some(InputKind::Colour));
+    assert_eq!(colour.state, "Paused");
     assert_eq!(colour.position, Some(Duration::from_millis(1500)));
     assert_eq!(colour.duration, Some(Duration::from_secs(60)));
     assert_eq!(colour.looping, Some(true));
@@ -57,7 +57,7 @@ fn parses_inputs_with_audio_and_playback() {
 fn keeps_title_fields_in_document_order_and_the_element_text() {
     let state = State::parse(SAMPLE).unwrap();
     let title = &state.inputs[2];
-    assert_eq!(title.kind(), InputKind::Gt);
+    assert_eq!(title.kind(), Some(InputKind::Gt));
     assert_eq!(title.text, "lower.gtzip");
     let fields: Vec<_> = title
         .fields
@@ -86,7 +86,7 @@ fn parses_overlays_transitions_outputs_audio_and_dynamic_slots() {
     let state = State::parse(SAMPLE).unwrap();
     assert_eq!(state.overlay(1).map(|overlay| overlay.input), Some(None));
     assert_eq!(state.overlay(2).map(|overlay| overlay.input), Some(Some(3)));
-    let cube = state.transition(TransitionButton::Two).unwrap();
+    let cube = state.transition(2).unwrap();
     assert_eq!(cube.effect, "CubeZoom");
     assert_eq!(cube.duration, Some(Duration::from_secs(1)));
     assert_eq!(state.outputs.len(), 2);
@@ -186,12 +186,9 @@ fn an_unreadable_value_never_fails_the_document() {
     // The input's other values still read.
     assert_eq!(audio.balance, Some(0.0));
     assert_eq!(audio.gain_db, Some(3.0));
+    assert_eq!(state.transition(1).unwrap().duration, None);
     assert_eq!(
-        state.transition(TransitionButton::One).unwrap().duration,
-        None
-    );
-    assert_eq!(
-        state.transition(TransitionButton::Two).unwrap().duration,
+        state.transition(2).unwrap().duration,
         Some(Duration::from_secs(1))
     );
 }
@@ -232,7 +229,7 @@ fn unknown_elements_and_attributes_are_skipped() {
         r#"<vmix><future a="b"><nested/></future><inputs><input key="k" number="1" type="Video" title="T" novel="x"><position x="1"/>T</input></inputs><audio><busH volume="1"/><bus volume="1"/><future/></audio></vmix>"#,
     )
     .unwrap();
-    assert_eq!(state.inputs[0].kind(), InputKind::Other);
+    assert_eq!(state.inputs[0].kind(), None);
     assert_eq!(state.inputs[0].input_type, "Video");
     assert_eq!(state.inputs[0].text, "T");
     assert!(state.inputs[0].fields.is_empty());
@@ -939,10 +936,7 @@ fn out_of_range_and_non_finite_numbers_read_as_absent_or_default() {
     );
     assert_eq!(audio.muted, Some(false));
     assert_eq!(state.overlay(1).unwrap().input, None);
-    assert_eq!(
-        state.transition(TransitionButton::One).unwrap().duration,
-        None
-    );
+    assert_eq!(state.transition(1).unwrap().duration, None);
     let master = state.audio.master.unwrap();
     assert_eq!(
         [
@@ -1523,36 +1517,30 @@ fn parses_the_other_mixes() {
 }
 
 #[test]
-fn input_states_read_through_whitespace_and_case() {
+fn playback_classifies_known_values_and_preserves_the_spelling() {
     for (text, expected) in [
-        ("Running", InputState::Running),
-        ("running", InputState::Running),
-        (" Paused", InputState::Paused),
-        ("PAUSED\t", InputState::Paused),
-        ("Completed", InputState::Other("Completed".into())),
-        (" Stopped ", InputState::Other("Stopped".into())),
-        ("", InputState::Unknown),
-        ("  ", InputState::Unknown),
+        ("Running", Some(Playback::Running)),
+        ("running", Some(Playback::Running)),
+        (" Paused", Some(Playback::Paused)),
+        ("PAUSED\t", Some(Playback::Paused)),
+        ("Completed", None),
+        (" Stopped ", None),
+        ("", None),
+        ("  ", None),
     ] {
-        assert_eq!(InputState::from(text.to_owned()), expected, "{text:?}");
+        assert_eq!(Playback::of(text), expected, "{text:?}");
     }
     let state = State::parse(
         r#"<vmix><inputs><input key="a" number="1" state="Completed"/><input key="b" number="2"/><input key="c" number="3" state=" running "/></inputs></vmix>"#,
-    )
-    .unwrap();
-    let states: Vec<_> = state
-        .inputs
-        .iter()
-        .map(|input| input.state.clone())
-        .collect();
-    assert_eq!(
-        states,
-        [
-            InputState::Other("Completed".into()),
-            InputState::Unknown,
-            InputState::Running
-        ]
-    );
+    ).unwrap();
+    for (input, (text, playback)) in state.inputs.iter().zip([
+        ("Completed", None),
+        ("", None),
+        (" running ", Some(Playback::Running)),
+    ]) {
+        assert_eq!(input.state, text);
+        assert_eq!(input.playback(), playback);
+    }
 }
 
 #[test]
@@ -1605,8 +1593,8 @@ Max
     let input = &state.inputs[0];
     assert_eq!(input.key, "k1");
     assert_eq!(input.input_type, "gt");
-    assert_eq!(input.kind(), InputKind::Gt);
-    assert_eq!(input.state, InputState::Paused);
+    assert_eq!(input.kind(), Some(InputKind::Gt));
+    assert_eq!(input.state, " Paused ");
     assert_eq!(
         (input.title.as_str(), input.short_title.as_str()),
         (" T ", " S ")
@@ -1614,7 +1602,7 @@ Max
     assert_eq!(input.text, "  text  ");
     assert_eq!(input.fields[0].name, "Headline.Text");
     assert_eq!(input.fields[0].value, " Hello ");
-    let transition = state.transition(TransitionButton::One).unwrap();
+    let transition = state.transition(1).unwrap();
     assert_eq!(transition.effect, "Fade");
     assert_eq!(transition.duration, Some(Duration::from_millis(500)));
     let output = &state.outputs[0];
@@ -1726,7 +1714,7 @@ fn durations_of(state: &State) -> Vec<Option<Duration>> {
     vec![
         input.position,
         input.duration,
-        state.transition(TransitionButton::One).unwrap().duration,
+        state.transition(1).unwrap().duration,
     ]
 }
 
@@ -1814,24 +1802,6 @@ fn level_is_none_without_a_gain() {
     // The helpers keep the clamping of `gain_to_level`.
     bus.volume = Some(150.0);
     assert_eq!(bus.level(), Some(100.0));
-}
-
-#[test]
-fn input_states_spell_as_vmix_does() {
-    for (state, spelled) in [
-        (InputState::Running, Some("Running")),
-        (InputState::Paused, Some("Paused")),
-        (InputState::Other("Completed".into()), Some("Completed")),
-        (InputState::Unknown, None),
-    ] {
-        assert_eq!(state.as_str(), spelled, "{state:?}");
-    }
-    // A state read from the document spells the way vMix does, whatever
-    // case it was written in.
-    assert_eq!(
-        InputState::from(" running ".to_owned()).as_str(),
-        Some("Running")
-    );
 }
 
 #[test]
@@ -2041,7 +2011,7 @@ fn serde_field_names_are_camel_case() {
     );
     assert_eq!(keys(&json["mixes"][0]), ["number", "preview", "program"]);
     assert_eq!(json["inputs"][2]["fields"][1]["kind"], "color");
-    assert_eq!(json["inputs"][0]["state"], "running");
+    assert_eq!(json["inputs"][0]["state"], "Running");
     assert_eq!(json["inputs"][1]["position"], 1500);
     assert_eq!(json["transitions"][1]["duration"], 1000);
     assert_eq!(json["recording"], true);
@@ -2098,4 +2068,46 @@ fn state_errors_expose_the_conflicting_field_or_identifier() {
             Err(StateError::Structure(error))
         );
     }
+}
+
+#[test]
+fn outputs_expose_routable_slots_and_typed_sources() {
+    let state = State::parse(
+        r#"<vmix><outputs>
+        <output type="output" number="1" source="Output"/>
+        <output type="output" number="2" source="Input" inputNumber="1"/>
+        <output type="output" number="3" source="Mix" mix="0"/>
+        <output type="output" number="4" source="Preview"/>
+        <output type="fullscreen" number="1" source="MultiView"/>
+        <output type="fullscreen" number="2" source="Replay"/>
+        <output type="future" number="2" source="39"/>
+        <output type="output" number="2" source="Input" inputNumber="0"/>
+        <output type="output" number="3" source="Mix"/>
+        <output type="output" number="4" source="Mix" mix="1"/>
+    </outputs></vmix>"#,
+    )
+    .unwrap();
+    for (row, slot, source) in [
+        (
+            1,
+            OutputSlot::Output2,
+            OutputSource::Input(InputRef::Number(1)),
+        ),
+        (2, OutputSlot::Output3, OutputSource::Mix(0)),
+        (3, OutputSlot::Output4, OutputSource::Preview),
+        (4, OutputSlot::Fullscreen, OutputSource::MultiView),
+        (5, OutputSlot::Fullscreen2, OutputSource::Replay),
+    ] {
+        assert_eq!(state.outputs[row].slot(), Some(slot));
+        assert_eq!(state.outputs[row].shows(), Some(source));
+        assert_eq!(state.output(slot), Some(&state.outputs[row]));
+    }
+    assert_eq!(state.outputs[0].slot(), None);
+    assert_eq!(state.outputs[0].shows(), Some(OutputSource::Output));
+    assert_eq!(state.outputs[6].slot(), None);
+    for row in &state.outputs[6..9] {
+        assert_eq!(row.shows(), None);
+    }
+    assert_eq!(state.outputs[6].source, "39");
+    assert_eq!(state.outputs[9].shows(), Some(OutputSource::Mix(1)));
 }

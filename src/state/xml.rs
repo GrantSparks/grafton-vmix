@@ -13,16 +13,13 @@
 //! Attributes use quick-xml's `@name` convention; element content uses
 //! `$value`.
 
-use std::{
-    collections::HashSet,
-    fmt,
-    hash::{Hash, Hasher},
-};
+use std::{collections::HashSet, fmt, hash::Hash};
 
 use serde::de::{IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 
 use crate::function::AudioBus;
+use crate::input_key::InputKey;
 use crate::xml::{DirectText, First, identifier_text, number};
 
 use super::StructureError;
@@ -153,9 +150,9 @@ impl RawState {
                     inputs
                         .iter()
                         .filter_map(|input| identifier_text(input.key.as_deref()))
-                        .map(InputKey),
+                        .filter_map(InputKey::new),
                 )
-                .map(|key| StructureError::DuplicateInputKey(key.0.to_owned()))
+                .map(|key| StructureError::DuplicateInputKey(key.as_str().to_owned()))
             })
             .or_else(|| {
                 duplicate_number(
@@ -198,36 +195,6 @@ fn duplicate_number<'a>(
 fn first_duplicate<T: Eq + Hash>(mut keys: impl Iterator<Item = T>) -> Option<T> {
     let mut seen = HashSet::new();
     keys.find_map(|key| seen.replace(key))
-}
-
-/// An input key as [`super::State::find_input`] matches it: two keys that
-/// spell one GUID are one key, in whichever form and case each is written,
-/// and so are two keys that are no GUID and differ only in ASCII case.
-struct InputKey<'a>(&'a str);
-
-impl PartialEq for InputKey<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        match (super::guid(self.0), super::guid(other.0)) {
-            (Some(one), Some(other)) => one == other,
-            (None, None) => self.0.eq_ignore_ascii_case(other.0),
-            _ => false,
-        }
-    }
-}
-
-impl Eq for InputKey<'_> {}
-
-impl Hash for InputKey<'_> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        match super::guid(self.0) {
-            Some(guid) => state.write_u128(guid),
-            None => {
-                for byte in self.0.bytes() {
-                    state.write_u8(byte.to_ascii_lowercase());
-                }
-            }
-        }
-    }
 }
 
 #[derive(Default, Deserialize)]

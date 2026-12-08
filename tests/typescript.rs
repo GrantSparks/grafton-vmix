@@ -18,7 +18,7 @@ use grafton_vmix::{
         StreamIndex, TitleFieldRef, TransitionButton,
     },
     preset::{Preset, SourceReference},
-    state::{Input, InputKind, Transition},
+    state::{Input, InputKind, Playback, Transition},
     switcher::BusEffect,
     tally::TallyChange,
 };
@@ -145,6 +145,7 @@ fn export_all(cfg: &Config) -> BTreeSet<String> {
     Endpoint::export_all(cfg).expect("Endpoint");
     Function::export_all(cfg).expect("Function");
     InputKind::export_all(cfg).expect("InputKind");
+    Playback::export_all(cfg).expect("Playback");
     BusEffect::export_all(cfg).expect("BusEffect");
     InputRef::export_all(cfg).expect("InputRef");
     AddInputKind::export_all(cfg).expect("AddInputKind");
@@ -202,7 +203,7 @@ fn every_type_exports_and_no_u64_escapes_the_setting() {
         "Function.ts",
         "Input.ts",
         "InputAudio.ts",
-        "InputState.ts",
+        "Playback.ts",
         "Audio.ts",
         "Master.ts",
         "Bus.ts",
