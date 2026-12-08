@@ -3508,7 +3508,7 @@ mod tests {
             },
             None,
         );
-        state.operate(OperatorAction::Remove(1), None);
+        state.operate(OperatorAction::Remove { input: 1 }, None);
         // Input 2 fades on its own, and its fader can still be set once
         // that ends.
         let other = "FUNCTION SetVolumeFade Input=2&Value=50%2C200";
@@ -4814,7 +4814,7 @@ mod tests {
         // late.
         let mut state = State::new(xml);
         let mut receiver = state.signals.pushes.subscribe();
-        state.operate(OperatorAction::Remove(3), None);
+        state.operate(OperatorAction::Remove { input: 3 }, None);
         assert_eq!(xml::inputs(&state.xml).len(), 2);
         assert_eq!(sent(&mut receiver), ["ACTS OK InputPlaying 3 0\r\n"]);
         state.step_to(REMOVE_INPUT_TALLY_DELAY - moment);
@@ -4948,7 +4948,7 @@ mod tests {
         // An operator's removal is one as any other.
         let mut state = State::new(with_inputs(&["C", "D"]));
         assert_eq!(state.removal_delay(), REMOVE_INPUT_DELAY);
-        state.operate(OperatorAction::Remove(4), None);
+        state.operate(OperatorAction::Remove { input: 4 }, None);
         assert_eq!(state.removal_delay(), REMOVE_INPUT_SPACING);
         state.step_to(REMOVE_INPUT_SPACING - REMOVE_INPUT_DELAY);
         assert_eq!(state.removal_delay(), REMOVE_INPUT_DELAY);

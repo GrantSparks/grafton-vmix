@@ -1,60 +1,10 @@
-//! Every public type the `serde` feature serializes is also described by the
-//! `schemars` and `ts-rs` features, so a consumer that exports a type's JSON
-//! Schema or TypeScript never finds one of its fields undescribed.
-//!
-//! The scan reads the source: each `derive(serde::Serialize,
-//! serde::Deserialize)` must sit in the same attribute block as a
-//! `derive(schemars::JsonSchema)` and a `derive(ts_rs::TS)`. The feature tests
-//! (tests/json_schema.rs, tests/typescript.rs) check what those derives say.
+//! Source conventions for every feature configuration, plus compile-time and
+//! round-trip checks for the public conversions.
 
-// The whole crate is test code, so helpers may unwrap like the tests.
 #![cfg(test)]
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
-
-const SERDE: &str = "derive(serde::Serialize, serde::Deserialize)";
-const DESCRIPTIONS: [&str; 2] = ["derive(schemars::JsonSchema)", "derive(ts_rs::TS)"];
-
-/// Every `.rs` file under `dir`.
-fn sources(dir: &Path) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    for entry in fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            files.extend(sources(&path));
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
-            files.push(path);
-        }
-    }
-    files
-}
-
-/// The doc comments and attributes of the item that line `at` belongs to:
-/// back to the blank line or item end before it, and on to its `struct` or
-/// `enum` line.
-fn attributes(lines: &[&str], at: usize) -> String {
-    let ends_item = |line: &str| {
-        let line = line.trim();
-        line.is_empty() || line == "}" || line.ends_with(';')
-    };
-    let is_item = |line: &str| {
-        let line = line.trim_start();
-        ["pub ", "pub(", "struct ", "enum "]
-            .iter()
-            .any(|start| line.starts_with(start))
-    };
-    let start = (0..at)
-        .rev()
-        .find(|&index| ends_item(lines[index]))
-        .map_or(0, |index| index + 1);
-    let end = (at..lines.len())
-        .find(|&index| is_item(lines[index]))
-        .unwrap_or(lines.len());
-    lines[start..end].join("\n")
-}
+use std::{collections::BTreeSet, fs, path::Path};
+use syn::{Attribute, Item, Meta, Token, Type, Visibility, punctuated::Punctuated};
 
 /// The public types that are not values with a JSON representation.
 const NO_JSON: &[(&str, &str)] = &[
@@ -97,80 +47,206 @@ const NO_JSON: &[(&str, &str)] = &[
     ("Unsent", "can carry a caller-defined refusal"),
 ];
 
-/// Public structs and enums retain their own attributes for the convention checks.
-fn public_type(line: &str) -> Option<&str> {
-    line.trim_start()
-        .strip_prefix("pub struct ")
-        .or_else(|| line.trim_start().strip_prefix("pub enum "))
-        .and_then(|item| {
-            item.split(|c: char| !(c.is_alphanumeric() || c == '_'))
-                .next()
-        })
+/// Public types that are intentionally exhaustive.
+const CLOSED: &[(&str, &str)] = &[
+    ("AudioBus", "lettered auxiliary buses A through G"),
+    ("MixBus", "the master bus and lettered buses A through G"),
+    (
+        "OverlayChannel",
+        "the eight channels the function family addresses",
+    ),
+    ("Stinger", "the eight stinger positions"),
+    ("TransitionButton", "the four function-addressable buttons"),
+    (
+        "StreamIndex",
+        "the three independently controllable streams",
+    ),
+    ("InputRef", "number, key, title or main bus selector"),
+    ("TitleFieldRef", "name or index selector"),
+    ("TallyState", "the three wire digits"),
+    ("TallyChange", "a complete tally change"),
+    ("Direction", "the two directions of a TCP exchange"),
+    ("Delivery", "every possible command outcome"),
+    ("Disposition", "every possible command disposition"),
+    ("Unsent", "every way a gated send can end before writing"),
+];
+
+struct PublicType {
+    name: String,
+    derives: BTreeSet<String>,
+    non_exhaustive: bool,
+    needs_non_exhaustive: bool,
+}
+
+#[derive(Default)]
+struct Api {
+    types: Vec<PublicType>,
+    error_impls: BTreeSet<String>,
+}
+
+impl Api {
+    fn read() -> Self {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut api = Self::default();
+        api.read_directory(&src);
+        api
+    }
+
+    fn read_directory(&mut self, dir: &Path) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                self.read_directory(&path);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                let text = fs::read_to_string(&path).unwrap();
+                let file = syn::parse_file(&text)
+                    .unwrap_or_else(|error| panic!("cannot parse {}: {error}", path.display()));
+                self.scan(&file.items);
+            }
+        }
+    }
+
+    fn scan(&mut self, items: &[Item]) {
+        for item in items {
+            match item {
+                Item::Struct(item) if matches!(item.vis, Visibility::Public(_)) => {
+                    let public_field = item
+                        .fields
+                        .iter()
+                        .any(|field| matches!(field.vis, Visibility::Public(_)));
+                    self.public_type(item.ident.to_string(), &item.attrs, public_field);
+                }
+                Item::Enum(item) if matches!(item.vis, Visibility::Public(_)) => {
+                    self.public_type(item.ident.to_string(), &item.attrs, true);
+                }
+                Item::Impl(item) => {
+                    if let Some((_, path, _)) = &item.trait_
+                        && path
+                            .segments
+                            .last()
+                            .is_some_and(|segment| segment.ident == "Error")
+                        && let Type::Path(value) = item.self_ty.as_ref()
+                        && let Some(segment) = value.path.segments.last()
+                    {
+                        self.error_impls.insert(segment.ident.to_string());
+                    }
+                }
+                Item::Mod(module) => {
+                    if let Some((_, items)) = &module.content {
+                        self.scan(items);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn public_type(&mut self, name: String, attributes: &[Attribute], needs_non_exhaustive: bool) {
+        let mut derives = BTreeSet::new();
+        for attr in attributes {
+            collect_derives(&attr.meta, &mut derives);
+            assert!(!attr.path().is_ident("deprecated"), "{name} is deprecated");
+        }
+        self.types.push(PublicType {
+            name,
+            derives,
+            non_exhaustive: attributes
+                .iter()
+                .any(|attr| attr.path().is_ident("non_exhaustive")),
+            needs_non_exhaustive,
+        });
+    }
+}
+
+fn collect_derives(meta: &Meta, derives: &mut BTreeSet<String>) {
+    let Meta::List(list) = meta else { return };
+    if list.path.is_ident("cfg_attr") {
+        let items = list
+            .parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated)
+            .unwrap();
+        for item in items.iter().skip(1) {
+            collect_derives(item, derives);
+        }
+    } else if list.path.is_ident("derive") {
+        let paths = list
+            .parse_args_with(Punctuated::<syn::Path, Token![,]>::parse_terminated)
+            .unwrap();
+        derives.extend(paths.iter().map(|path| {
+            path.segments
+                .iter()
+                .map(|segment| segment.ident.to_string())
+                .collect::<Vec<_>>()
+                .join("::")
+        }));
+    }
+}
+
+fn assert_current_exceptions(table: &[(&str, &str)], seen: &BTreeSet<&str>) {
+    for (name, reason) in table {
+        assert!(seen.contains(name), "stale exception {name}: {reason}");
+    }
 }
 
 #[test]
 fn every_public_value_has_json_schema_and_typescript() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut exceptions = std::collections::BTreeSet::new();
-    let mut serialized = 0;
-    for file in sources(&src) {
-        let text = fs::read_to_string(&file).unwrap();
-        let lines: Vec<_> = text.lines().collect();
-        for (index, line) in lines.iter().enumerate() {
-            let Some(name) = public_type(line) else {
-                continue;
-            };
-            let block = attributes(&lines, index);
-            if NO_JSON.iter().any(|(exception, _)| *exception == name) {
-                assert!(!block.contains(SERDE), "{name} now has JSON");
-                exceptions.insert(name.to_owned());
-                continue;
-            }
-            assert!(block.contains(SERDE), "{name} lacks serde");
-            for description in DESCRIPTIONS {
-                assert!(block.contains(description), "{name} lacks {description}");
-            }
-            serialized += 1;
+    let api = Api::read();
+    let mut exceptions = BTreeSet::new();
+    for item in &api.types {
+        let name = item.name.as_str();
+        if NO_JSON.iter().any(|&(exception, _)| exception == name) {
+            assert!(
+                !item.derives.contains("serde::Serialize"),
+                "{name} now has JSON"
+            );
+            assert!(
+                !item.derives.contains("serde::Deserialize"),
+                "{name} now has JSON"
+            );
+            exceptions.insert(name);
+            continue;
+        }
+        for derive in [
+            "serde::Serialize",
+            "serde::Deserialize",
+            "schemars::JsonSchema",
+            "ts_rs::TS",
+        ] {
+            assert!(item.derives.contains(derive), "{name} lacks {derive}");
         }
     }
-    assert!(serialized > 0, "the scan found no values");
-    for (exception, reason) in NO_JSON {
-        assert!(
-            exceptions.contains(*exception),
-            "stale exception {exception}: {reason}"
-        );
-    }
+    assert_current_exceptions(NO_JSON, &exceptions);
 }
 
 #[test]
 fn public_errors_have_consistent_names_and_are_extensible() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut errors = 0;
-    for file in sources(&src) {
-        let text = fs::read_to_string(&file).unwrap();
-        let lines: Vec<_> = text.lines().collect();
-        for (index, line) in lines.iter().enumerate() {
-            let line = line.trim_start();
-            if let Some(name) = public_type(line) {
-                let block = attributes(&lines, index);
-                if !block.contains("thiserror::Error") {
-                    continue;
-                }
-                assert!(name.ends_with("Error"), "{name}");
-                assert!(block.contains("#[non_exhaustive]"), "{name}");
-                errors += 1;
-            }
-            // DisconnectReason describes a disconnect, including an intentional one.
-            if let Some(item) = line.strip_prefix("impl std::error::Error for ") {
-                let name = item.split_whitespace().next().unwrap();
-                assert!(
-                    name.ends_with("Error") || name == "DisconnectReason",
-                    "{name}"
-                );
-            }
+    let api = Api::read();
+    for item in &api.types {
+        let name = item.name.as_str();
+        if item.derives.contains("thiserror::Error") || api.error_impls.contains(name) {
+            // DisconnectReason also describes intentional disconnects.
+            assert!(
+                name.ends_with("Error") || name == "DisconnectReason",
+                "{name}"
+            );
+            assert!(item.non_exhaustive, "{name} is exhaustive");
         }
     }
-    assert!(errors > 0);
+}
+
+#[test]
+fn public_fields_and_enums_allow_future_extensions() {
+    let api = Api::read();
+    let mut exceptions = BTreeSet::new();
+    for item in api.types.iter().filter(|item| item.needs_non_exhaustive) {
+        let name = item.name.as_str();
+        if CLOSED.iter().any(|&(exception, _)| exception == name) {
+            assert!(!item.non_exhaustive, "{name} is now extensible");
+            exceptions.insert(name);
+        } else {
+            assert!(item.non_exhaustive, "{name} is exhaustive");
+        }
+    }
+    assert_current_exceptions(CLOSED, &exceptions);
 }
 
 #[cfg(feature = "client")]

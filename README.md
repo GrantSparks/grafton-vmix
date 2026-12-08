@@ -40,8 +40,9 @@ With `default-features = false` the crate is a runtime-free core (state model, f
 tally and activator types, switcher semantics, preset parser) that also builds for
 `wasm32-unknown-unknown`, with or without `serde`, `schemars` and `ts-rs`.
 
-The JSON is camelCase throughout, durations are whole milliseconds, and the JSON Schema
-and TypeScript types describe exactly what `serde` writes. The
+JSON uses camelCase field names and whole milliseconds for durations. JSON Schema and
+TypeScript describe what `serde` writes. Handles, errors and values carrying errors or
+caller-defined refusals are outside the JSON API. The
 [crate documentation](https://docs.rs/grafton-vmix/latest/grafton_vmix/#json) has the
 details, including the ts-rs setting for `u64` values.
 
@@ -151,7 +152,8 @@ let xml = r#"<vmix><version>29.0.0.47</version><inputs>
 let state: State = xml.parse()?;
 assert_eq!(state.preview_input().map(|input| input.title.as_str()), Some("Camera 1"));
 let audio = state.inputs[1].audio.as_ref().expect("an NDI input carries audio");
-assert_eq!(audio.level(), Some(50.0)); // vMix reports gain; level() is the fader position
+assert_eq!(audio.level(), Some(50.0)); // level() is the fader position
+assert_eq!(state.inputs[1].playback(), Some(grafton_vmix::state::Playback::Running));
 assert_eq!(audio.solo, None); // a value vMix did not report is None
 assert_eq!(state.tally().as_str(), "12");
 # Ok::<(), grafton_vmix::state::StateError>(())

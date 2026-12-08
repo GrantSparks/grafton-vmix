@@ -440,8 +440,8 @@ mod sim {
             sim.advance(Duration::from_secs(1)).await;
         }
         for action in [
-            OperatorAction::Preview(5),
-            OperatorAction::Cut(6),
+            OperatorAction::Preview { input: 5 },
+            OperatorAction::Cut { input: 6 },
             OperatorAction::Transition {
                 input: 7,
                 duration: Duration::from_millis(250),
@@ -459,13 +459,16 @@ mod sim {
                 muted: true,
             },
             OperatorAction::AddColour,
-            OperatorAction::Remove(9),
+            OperatorAction::Remove { input: 9 },
         ] {
             check(&action);
             sim.operate(action).await;
         }
         let id = sim
-            .schedule(Duration::from_secs(60), OperatorAction::Preview(3))
+            .schedule(
+                Duration::from_secs(60),
+                OperatorAction::Preview { input: 3 },
+            )
             .await;
         check(&id);
         let scheduled = sim.scheduled().await;
@@ -527,7 +530,7 @@ mod sim {
         }
         let json = serde_json::to_value(scheduled[0]).expect("serializes");
         assert_eq!(json["offset"], json!(60_000));
-        assert_eq!(json["action"], json!({ "preview": 3 }));
+        assert_eq!(json["action"], json!({ "preview": { "input": 3 } }));
         // Whole milliseconds, the sub-millisecond part dropped.
         let transition = OperatorAction::Transition {
             input: 2,
@@ -694,5 +697,34 @@ fn bus_input_references_use_their_string_names() {
         assert_eq!(serde_json::to_value(&input).unwrap(), json!(name));
         check(&input);
         check(&OutputSource::Input(input));
+    }
+}
+
+#[cfg(feature = "sim")]
+#[test]
+fn operator_actions_and_their_effects_share_json_shapes() {
+    use grafton_vmix::sim::{EffectKind, OperatorAction};
+
+    for (action, effect, expected) in [
+        (
+            OperatorAction::Preview { input: 2 },
+            EffectKind::Preview { input: 2 },
+            json!({"preview": {"input": 2}}),
+        ),
+        (
+            OperatorAction::Cut { input: 2 },
+            EffectKind::Cut { input: 2 },
+            json!({"cut": {"input": 2}}),
+        ),
+        (
+            OperatorAction::Remove { input: 2 },
+            EffectKind::Remove { input: 2 },
+            json!({"remove": {"input": 2}}),
+        ),
+    ] {
+        check(&action);
+        check(&effect);
+        assert_eq!(serde_json::to_value(action).unwrap(), expected);
+        assert_eq!(serde_json::to_value(effect).unwrap(), expected);
     }
 }

@@ -17,6 +17,7 @@ use super::{
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+#[non_exhaustive]
 pub enum ClockMode {
     /// Time follows the wall clock from
     /// [`SimServer::epoch`](super::SimServer::epoch), and queued effects
@@ -247,7 +248,7 @@ mod tests {
     fn a_queued_effect_applies_before_an_operator_action_due_at_the_same_instant() {
         let mut state = State::new(XML.to_owned());
         state.queue(ms(10), preview(1), EffectOrigin::Console, None);
-        state.schedule(ms(10), OperatorAction::Preview(2));
+        state.schedule(ms(10), OperatorAction::Preview { input: 2 });
         state.step_to(ms(10));
         let previews: Vec<_> = state.applied.iter().map(|effect| effect.preview).collect();
         assert_eq!(previews, [Some(1), Some(2)]);

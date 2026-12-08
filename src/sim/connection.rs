@@ -374,9 +374,9 @@ impl Connection {
             return format!("FUNCTION ER {message}\r\n");
         }
         if let Some(function) = function
-            && faults.ignore_next_function.as_deref() == Some(function.name)
+            && faults.ignore_function_named.as_deref() == Some(function.name)
         {
-            faults.ignore_next_function = None;
+            faults.ignore_function_named = None;
             return functions::COMPLETED.to_owned();
         }
         let origin = EffectOrigin::Tcp {

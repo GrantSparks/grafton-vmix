@@ -42,6 +42,36 @@
 //! and the preset parser. It builds for `wasm32-unknown-unknown` with any of
 //! `serde`, `schemars` and `ts-rs`.
 //!
+//! # Conventions
+//!
+//! - Wire values such as [`Tally`], [`Activator`], [`Endpoint`] and
+//!   [`Function`] have `parse`, `FromStr`, `TryFrom<&str>`,
+//!   `TryFrom<String>`, `Display` and `From<T> for String`. Their JSON is
+//!   their display text, which parses back to the value.
+//! - State and preset documents have `parse`, `FromStr`, structured JSON,
+//!   and `Default` for construction by field assignment.
+//! - Identifiers have a private representation, `get() -> u64`, `Display`,
+//!   `Copy`, `Ord` and `Hash`. JSON represents them as numbers. Public
+//!   fields holding a connection id are named `connection`.
+//! - Public values have JSON, schema and TypeScript forms. Handles, errors,
+//!   and values carrying errors or caller-defined refusals are exceptions.
+//! - Errors use names ending in `Error` and are non-exhaustive.
+//!   [`Client`] uses one error type. A gated send also reports whether a
+//!   command was unsent, acknowledged, rejected or its outcome is unknown.
+//! - Open text fields keep vMix's spelling. Typed views return `Option`,
+//!   using an `of(&str)` classifier when one text determines the view.
+//!   Always-written text defaults to an empty string when absent. Unreported
+//!   numbers, flags and times use `Option`.
+//! - Lookups use the type of the field they match, or a typed view of the
+//!   fields that jointly identify a value.
+//! - Selectors are sent as given. Quantities saturate to their documented
+//!   range. Numbered function families share one set of conversions.
+//! - Public enums and structs with public fields are non-exhaustive unless
+//!   the API defines a closed set.
+//! - The simulator is independent. It connects through protocol text or
+//!   standard-library types such as socket addresses. Its types that share
+//!   a plain name with a client type use the `Sim` prefix.
+//!
 //! # JSON
 //!
 //! With `serde`, each public value type has a JSON form, described by the
@@ -58,7 +88,7 @@
 //!   part is dropped.
 //! - Values vMix writes as a letter or number stay one: bus letters (`"M"`,
 //!   `"A"` to `"G"`), overlay channels, stingers and transition buttons
-//!   (numbers), and tally digits, activators and endpoints (strings).
+//!   (numbers), and tally digits, activators, endpoints and functions (strings).
 //!
 //! TypeScript declares millisecond fields as `number`, or `number | null`
 //! for optional values. Serde and JSON Schema retain the `u64` range, so
@@ -178,12 +208,12 @@ mod xml;
 pub use activator::Activator;
 #[cfg(feature = "client")]
 pub use client::{
-    Backoff, Client, ConnectError, ConnectionId, ConnectionInfo, DisconnectReason, Event,
+    Backoff, Client, ClientBuilder, ConnectionId, ConnectionInfo, DisconnectReason, Event, Events,
     Subscription,
 };
 pub use endpoint::{DEFAULT_PORT, Endpoint};
 #[cfg(feature = "client")]
-pub use error::Error;
+pub use error::{ConnectError, ConnectionError, Error};
 pub use function::{Function, InputRef};
 pub use state::State;
 pub use tally::{Tally, TallyState};

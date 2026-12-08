@@ -34,11 +34,17 @@ use super::{
 pub enum OperatorAction {
     /// Select this input on Preview. For the input already there, subscribers
     /// receive a TALLY push and nothing else, as for `FUNCTION PreviewInput`.
-    Preview(u32),
+    Preview {
+        /// The input number.
+        input: u32,
+    },
     /// Cut this input to Program. A cut supersedes any pending take or
     /// transition. Of the input already on Program it does nothing, as
     /// `FUNCTION CutDirect` does.
-    Cut(u32),
+    Cut {
+        /// The input number.
+        input: u32,
+    },
     /// Transition `input` to Program. It stages `input` on Preview, and when
     /// `duration` has passed on the simulator's clock swaps Program and
     /// Preview. No capture shows a transition to the input on Program, or
@@ -67,7 +73,10 @@ pub enum OperatorAction {
     /// on the simulator's clock, as after `FUNCTION RemoveInput` has taken
     /// its input away. A `FUNCTION RemoveInput` takes effect no sooner than
     /// 200 ms after it, as after a removal of its own.
-    Remove(u32),
+    Remove {
+        /// The input number.
+        input: u32,
+    },
     /// Put `input` on overlay `channel`, or clear the channel with `None`.
     /// Subscribers receive the overlay's ACTS event, then a TALLY push.
     Overlay {
@@ -122,6 +131,7 @@ impl fmt::Display for ScheduleId {
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+#[non_exhaustive]
 pub struct ScheduledOperatorAction {
     /// The identity [`SimServer::schedule`](super::SimServer::schedule)
     /// returned.
@@ -147,6 +157,7 @@ pub struct ScheduledOperatorAction {
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+#[non_exhaustive]
 pub struct Schedule {
     /// The identity [`SimServer::schedule`](super::SimServer::schedule)
     /// returned.
@@ -177,7 +188,7 @@ impl State {
                 return;
             }
             // Only a removal the captures cover is modelled.
-            OperatorAction::Remove(input) => {
+            OperatorAction::Remove { input } => {
                 if let Some(gap) = self.removal_gap(input) {
                     self.uncharacterised(format!("an operator's removal of {gap}"));
                     return;
@@ -196,11 +207,11 @@ impl State {
             // `PreviewInput` of the input on Preview, as `FUNCTION
             // PreviewInput` sends, and nothing for a cut of the input on
             // Program, as `CutDirect` does.
-            OperatorAction::Preview(input) if xml::preview(&self.xml) == Some(input) => {
+            OperatorAction::Preview { input } if xml::preview(&self.xml) == Some(input) => {
                 self.apply(Action::Tally, EffectOrigin::Console, schedule);
                 return;
             }
-            OperatorAction::Cut(input) if xml::program(&self.xml) == Some(input) => return,
+            OperatorAction::Cut { input } if xml::program(&self.xml) == Some(input) => return,
             // No capture shows a transition to the input on Program.
             OperatorAction::Transition { input, .. } if xml::program(&self.xml) == Some(input) => {
                 self.uncharacterised("an operator's transition of the input on Program");
@@ -209,8 +220,8 @@ impl State {
             _ => {}
         }
         let action = match action {
-            OperatorAction::Preview(input) => Action::Preview { input },
-            OperatorAction::Cut(input) => Action::Cut {
+            OperatorAction::Preview { input } => Action::Preview { input },
+            OperatorAction::Cut { input } => Action::Cut {
                 input,
                 generation: self.next_cut_generation(),
             },
@@ -226,7 +237,7 @@ impl State {
                 return;
             }
             OperatorAction::AddColour => Action::AddColour,
-            OperatorAction::Remove(input) => Action::Remove { input },
+            OperatorAction::Remove { input } => Action::Remove { input },
             OperatorAction::Overlay { channel, input } => Action::Overlay {
                 channel,
                 input,
@@ -251,10 +262,10 @@ impl State {
     fn unlisted(&self, action: &OperatorAction) -> Option<String> {
         let (input, channel, what) = match *action {
             OperatorAction::AddColour => return None,
-            OperatorAction::Preview(input) => (Some(input), None, "preview"),
-            OperatorAction::Cut(input) => (Some(input), None, "cut"),
+            OperatorAction::Preview { input } => (Some(input), None, "preview"),
+            OperatorAction::Cut { input } => (Some(input), None, "cut"),
             OperatorAction::Transition { input, .. } => (Some(input), None, "transition"),
-            OperatorAction::Remove(input) => (Some(input), None, "removal"),
+            OperatorAction::Remove { input } => (Some(input), None, "removal"),
             OperatorAction::Overlay { channel, input } => (input, Some(channel), "overlay"),
             OperatorAction::Volume { input, .. } => (Some(input), None, "volume change"),
             OperatorAction::Mute { input, .. } => (Some(input), None, "mute"),

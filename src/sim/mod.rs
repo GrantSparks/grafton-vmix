@@ -630,7 +630,7 @@
 //!   ran the function.
 //! - [`Faults::drop_function_reply_named`] drops the reply and closes the
 //!   connection only for the next FUNCTION matching the configured name.
-//! - [`Faults::ignore_next_function`] acknowledges the next FUNCTION of a
+//! - [`Faults::ignore_function_named`] acknowledges the next FUNCTION of a
 //!   name with `FUNCTION OK Completed` and performs nothing.
 //! - [`Faults::tally_reply`] answers every `TALLY` with a fixed value,
 //!   written verbatim.
@@ -638,7 +638,7 @@
 //! [`SimServer::hold_next_function`] delays the next FUNCTION, its effects
 //! and its reply, and [`SimServer::hold_next_function_reply`] performs it at
 //! once but withholds its reply, each until the returned [`Hold`] is
-//! released or dropped; [`SimServer::hold_next_xml_response`] withholds the
+//! released or dropped; [`SimServer::hold_next_xml_reply`] withholds the
 //! next `XML` reply. [`SimServer::inject_event`] pushes any line to
 //! subscribers. [`SimServer::replace_document`] serves another document from
 //! then on, with no effect recorded and nothing pushed: the switcher's state

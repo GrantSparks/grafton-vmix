@@ -61,7 +61,7 @@ pub struct ConnectFaults {
 /// [`SimServer::set_faults`](super::SimServer::set_faults). It reads them
 /// before each command. The one-shot faults,
 /// [`next_function_error`](Self::next_function_error),
-/// [`ignore_next_function`](Self::ignore_next_function),
+/// [`ignore_function_named`](Self::ignore_function_named),
 /// [`drop_next_function_reply`](Self::drop_next_function_reply),
 /// [`drop_function_reply_named`](Self::drop_function_reply_named) and
 /// [`raw_replies`](Self::raw_replies), are taken from the faults it uses when
@@ -69,7 +69,7 @@ pub struct ConnectFaults {
 ///
 /// A raw reply stands in for its command, so a FUNCTION it replaces uses
 /// none of the FUNCTION faults. Of the others, `next_function_error` is
-/// checked before `ignore_next_function`. Both reply-drop faults apply to
+/// checked before `ignore_function_named`. Both reply-drop faults apply to
 /// whichever reply results, and both are consumed if they match the same
 /// FUNCTION.
 ///
@@ -94,7 +94,7 @@ pub struct Faults {
     /// `FUNCTION`, matched exactly, case included, as the simulator matches
     /// the functions it models. One-shot: FUNCTIONs with other names pass
     /// through and leave it in place.
-    pub ignore_next_function: Option<String>,
+    pub ignore_function_named: Option<String>,
     /// Perform the next FUNCTION as usual, then close the connection
     /// instead of writing its reply. It models a connection lost after vMix
     /// ran the function: the command and its effects are recorded, and the

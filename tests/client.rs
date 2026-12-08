@@ -978,7 +978,7 @@ async fn wait_for_state_keeps_the_last_state_when_a_read_runs_out_of_time() {
     });
     let hold_read = async {
         observed.await.unwrap();
-        sim.hold_next_xml_response().await
+        sim.hold_next_xml_reply().await
     };
     let (result, hold) = tokio::join!(waiting, hold_read);
     assert!(matches!(
@@ -1015,9 +1015,9 @@ async fn wait_for_state_skips_rejected_and_ambiguous_replies() {
 async fn wait_for_state_rejects_replacement_during_a_read() {
     let (original, client, _events) = connected(builder().command_timeout(WAIT)).await;
     let connection = client.connection().unwrap().connection;
-    let _hold = original.hold_next_xml_response().await;
+    let _hold = original.hold_next_xml_reply().await;
     let replacement = sim().await;
-    replacement.operate(OperatorAction::Cut(3)).await;
+    replacement.operate(OperatorAction::Cut { input: 3 }).await;
 
     let waiting = client.wait_for_state(Instant::now() + WAIT, ms(30), |state| {
         state.program == Some(3)
@@ -1708,7 +1708,7 @@ async fn disconnecting_answers_the_pending_and_queued_sends() {
 #[tokio::test]
 async fn reconnecting_by_hand_answers_the_pending_command() {
     let (sim, client, mut events) = connected(builder().command_timeout(ms(2000))).await;
-    let hold = sim.hold_next_xml_response().await;
+    let hold = sim.hold_next_xml_reply().await;
     let pending = tokio::spawn({
         let client = client.clone();
         async move { client.xml().await }
@@ -1741,7 +1741,7 @@ fn a_task_stopped_by_its_runtime_loses_its_command() {
         .build()
         .unwrap();
     let sim = runtime.block_on(sim());
-    let hold = runtime.block_on(sim.hold_next_xml_response());
+    let hold = runtime.block_on(sim.hold_next_xml_reply());
     let client = builder().command_timeout(ms(2000)).build();
     let mut events = client.events();
     let address = sim.local_addr();
@@ -1901,7 +1901,7 @@ async fn preparation_preserves_command_order_and_keeps_pushes_flowing() {
     let (sim, client, mut events) = connected(builder().command_timeout(WAIT)).await;
     client.subscribe(Subscription::Tally).await.unwrap();
     let _ = next_tally(&mut events).await;
-    let hold = sim.hold_next_xml_response().await;
+    let hold = sim.hold_next_xml_reply().await;
     let first_xml = tokio::spawn({
         let client = client.clone();
         async move { client.xml().await }
@@ -2473,7 +2473,7 @@ async fn tally_pushes_arrive_as_events() {
     sim.inject_event("TALLY OK 0120").await;
     assert_eq!(next_tally(&mut events).await, "0120");
     // A push that arrives ahead of a reply is delivered, and the reply read.
-    let hold = sim.hold_next_xml_response().await;
+    let hold = sim.hold_next_xml_reply().await;
     let xml = tokio::spawn({
         let client = client.clone();
         async move { client.xml().await }
@@ -2562,7 +2562,7 @@ async fn a_pending_activator_takes_only_its_own_line() {
 async fn activator_pushes_arrive_as_events() {
     let (sim, client, mut events) = connected(builder()).await;
     client.subscribe(Subscription::Activators).await.unwrap();
-    sim.operate(OperatorAction::Preview(3)).await;
+    sim.operate(OperatorAction::Preview { input: 3 }).await;
     assert_eq!(next_activator(&mut events).await, "InputPreview 4 0");
     assert_eq!(next_activator(&mut events).await, "InputPreview 3 1");
 }
@@ -2826,8 +2826,8 @@ async fn a_tally_query_racing_two_cuts_delivers_every_line_and_answers_the_lates
         async move { client.tally().await }
     });
     sim.wait_for_command(|line| line == "TALLY").await.unwrap();
-    sim.operate(OperatorAction::Cut(3)).await;
-    sim.operate(OperatorAction::Cut(4)).await;
+    sim.operate(OperatorAction::Cut { input: 3 }).await;
+    sim.operate(OperatorAction::Cut { input: 4 }).await;
     let answer = pending.await.unwrap().unwrap().to_string();
     // Input 3 cut to Program, input 4 cut to Program, then the reply: the
     // lines the simulator sent, in order.
@@ -2863,7 +2863,7 @@ async fn an_activator_query_racing_a_cut_delivers_both_edges_and_answers_the_act
     sim.wait_for_command(|line| line == "ACTS Input")
         .await
         .unwrap();
-    sim.operate(OperatorAction::Cut(3)).await;
+    sim.operate(OperatorAction::Cut { input: 3 }).await;
     let program = pending.await.unwrap().unwrap();
     // Input 1 left Program, input 3 on Program, then the reply: the lines
     // the simulator sent, in order.
@@ -3662,7 +3662,7 @@ async fn a_read_dropped_while_a_gate_prepares_in_front_of_it_is_never_written() 
 #[tokio::test]
 async fn a_read_dropped_during_the_previous_commands_reply_is_never_written() {
     let (sim, client, _events) = connected(builder().command_timeout(WAIT)).await;
-    let hold = sim.hold_next_xml_response().await;
+    let hold = sim.hold_next_xml_reply().await;
     let first = tokio::spawn({
         let client = client.clone();
         async move { client.xml().await }
@@ -3681,7 +3681,7 @@ async fn a_read_dropped_during_the_previous_commands_reply_is_never_written() {
 #[tokio::test]
 async fn a_read_abandoned_after_it_was_written_still_completes() {
     let (sim, client, _events) = connected(builder().command_timeout(WAIT)).await;
-    let hold = sim.hold_next_xml_response().await;
+    let hold = sim.hold_next_xml_reply().await;
     let read = tokio::spawn({
         let client = client.clone();
         async move { client.xml().await }
@@ -3929,4 +3929,95 @@ async fn local_addresses_identify_simulator_connections_and_their_exchanges() {
     first.disconnect().await;
     sim.wait_for_connection_closed(first_sim).await.unwrap();
     assert_eq!(sim.connection_from(first_info.local).await, Some(first_sim));
+}
+
+#[tokio::test]
+async fn simulator_wait_predicates_can_mutate_captured_state() {
+    let (sim, client, _) = connected(builder()).await;
+    client.function(Function::preview_input(3)).await.unwrap();
+
+    let mut commands = 0;
+    let command = sim
+        .wait_for_command(|line| {
+            commands += 1;
+            line == "FUNCTION PreviewInput Input=3"
+        })
+        .await
+        .unwrap();
+    assert_eq!(command, Function::preview_input(3).line().trim_end());
+    assert_eq!(commands, 1);
+
+    let mut exchanges = 0;
+    sim.wait_for_exchange(|row| {
+        exchanges += 1;
+        row.direction == Direction::Received
+    })
+    .await
+    .unwrap();
+    assert!(exchanges > 0);
+
+    let mut effects = 0;
+    sim.wait_for_effect(|effect| {
+        effects += 1;
+        effect.kind == sim::EffectKind::Preview { input: 3 }
+    })
+    .await
+    .unwrap();
+    assert_eq!(effects, 1);
+}
+
+#[tokio::test]
+async fn ungated_functions_report_each_delivery_outcome() {
+    let client = builder().build();
+    let function = Function::preview_input(2);
+    assert!(matches!(
+        client.function_gated(function.clone(), ()).await,
+        Delivery::Unsent(Unsent::NotConnected)
+    ));
+    assert!(matches!(
+        client.function(function.clone()).await,
+        Err(Error::NotConnected)
+    ));
+
+    let sim = sim().await;
+    client.connect(sim.local_addr()).await.unwrap();
+    assert_eq!(
+        client
+            .function_gated(function.clone(), ())
+            .await
+            .into_result()
+            .unwrap(),
+        client.function(function.clone()).await.unwrap()
+    );
+
+    for gated in [true, false] {
+        let mut faults = Faults::default();
+        faults.next_function_error = Some("Busy".into());
+        sim.set_faults(faults).await;
+        if gated {
+            assert!(matches!(client.function_gated(function.clone(), ()).await,
+                Delivery::Rejected(text) if text == "Busy"));
+        } else {
+            assert!(matches!(client.function(function.clone()).await,
+                Err(Error::Rejected(text)) if text == "Busy"));
+        }
+    }
+
+    for gated in [true, false] {
+        let mut faults = Faults::default();
+        faults.drop_next_function_reply = true;
+        sim.set_faults(faults).await;
+        if gated {
+            assert!(matches!(
+                client.function_gated(function.clone(), ()).await,
+                Delivery::Unknown(DisconnectReason::Closed)
+            ));
+        } else {
+            assert!(matches!(
+                client.function(function.clone()).await,
+                Err(Error::OutcomeUnknown(DisconnectReason::Closed))
+            ));
+        }
+        client.connect(sim.local_addr()).await.unwrap();
+    }
 }

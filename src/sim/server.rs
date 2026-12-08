@@ -593,14 +593,15 @@ impl SimServer {
 /// [`SimBuilder::wait_timeout`] set another.
 impl SimServer {
     /// Wait for a received command line matching `predicate` and return it.
-    /// Commands received before the call count.
+    /// Commands received before the call count. A later check may visit
+    /// the same command again.
     ///
     /// # Errors
     ///
     /// [`WaitError`] when none arrives in time.
-    pub async fn wait_for_command<F: Fn(&str) -> bool>(
+    pub async fn wait_for_command(
         &self,
-        predicate: F,
+        mut predicate: impl FnMut(&str) -> bool,
     ) -> Result<String, WaitError> {
         self.inner
             .wait_until(|state| {
@@ -614,7 +615,8 @@ impl SimServer {
     }
 
     /// Wait for a transcript row matching `predicate` and return it. Rows
-    /// recorded before the call count.
+    /// recorded before the call count. A later check may visit the same
+    /// row again.
     ///
     /// It reads the kept transcript, so it times out when
     /// [`SimBuilder::record_transcript`] turned recording off.
@@ -622,9 +624,9 @@ impl SimServer {
     /// # Errors
     ///
     /// [`WaitError`] when none is recorded in time.
-    pub async fn wait_for_exchange<F: Fn(&Exchange) -> bool>(
+    pub async fn wait_for_exchange(
         &self,
-        predicate: F,
+        mut predicate: impl FnMut(&Exchange) -> bool,
     ) -> Result<Exchange, WaitError> {
         self.inner
             .wait_until(|state| state.transcript.iter().find(|row| predicate(row)).cloned())
@@ -632,7 +634,8 @@ impl SimServer {
     }
 
     /// Wait for an applied effect matching `predicate` and return it.
-    /// Effects applied before the call count.
+    /// Effects applied before the call count. A later check may visit the
+    /// same effect again.
     ///
     /// A real-time clock applies effects as their time comes, and each check
     /// first applies those whose time has come. A manual clock applies
@@ -641,9 +644,9 @@ impl SimServer {
     /// # Errors
     ///
     /// [`WaitError`] when none applies in time.
-    pub async fn wait_for_effect<F: Fn(&AppliedEffect) -> bool>(
+    pub async fn wait_for_effect(
         &self,
-        predicate: F,
+        mut predicate: impl FnMut(&AppliedEffect) -> bool,
     ) -> Result<AppliedEffect, WaitError> {
         self.inner
             .wait_until(|state| {
@@ -803,7 +806,7 @@ impl SimServer {
 
     /// Withhold the reply to the next `XML` query until the returned [`Hold`]
     /// is released or dropped. Pushes sent meanwhile precede the reply.
-    pub async fn hold_next_xml_response(&self) -> Hold {
+    pub async fn hold_next_xml_reply(&self) -> Hold {
         let (release, hold) = oneshot::channel();
         self.inner.state.lock().await.xml_hold = Some(hold);
         Hold { release }
@@ -881,7 +884,9 @@ mod tests {
     async fn console_clock_advances_and_a_pending_transition_releases_a_dropped_server() {
         let simulator = real_time().await;
         let before = simulator.inner.epoch.elapsed();
-        simulator.operate(OperatorAction::Preview(1)).await;
+        simulator
+            .operate(OperatorAction::Preview { input: 1 })
+            .await;
         assert!(simulator.applied_effects().await[0].elapsed >= before);
 
         let transition = OperatorAction::Transition {
@@ -900,9 +905,11 @@ mod tests {
         simulator
             .set_observation_delay(ObservationDelay::After(Duration::from_secs(3600)))
             .await;
-        simulator.operate(OperatorAction::Preview(1)).await;
         simulator
-            .schedule(Duration::from_secs(3600), OperatorAction::Cut(2))
+            .operate(OperatorAction::Preview { input: 1 })
+            .await;
+        simulator
+            .schedule(Duration::from_secs(3600), OperatorAction::Cut { input: 2 })
             .await;
         assert_eq!(simulator.scheduled().await.len(), 1);
         assert_eq!(simulator.inner.state.lock().await.held.len(), 1);
