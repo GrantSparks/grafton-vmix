@@ -11,6 +11,8 @@
 
 use std::time::Duration;
 
+use super::functions::TransitionEffect;
+
 /// When a `CutDirect`, or a `Cut` with [`BareCutTiming::Standard`], swaps
 /// the buses: the `cut` scenario of `drive-20261123-corrected`, the
 /// `cut-events` scenario of `events-20261123`, and the `cut-swap` scenario
@@ -221,12 +223,12 @@ pub struct StartedTransitionTallies {
 }
 
 impl StartedTransitionTallies {
-    pub(super) fn includes(self, effect: &str) -> bool {
+    pub(super) fn includes(self, effect: TransitionEffect) -> bool {
         match effect {
-            "Fade" => self.fade,
-            "Merge" => self.merge,
-            "Zoom" => self.zoom,
-            _ => false,
+            TransitionEffect::Fade => self.fade,
+            TransitionEffect::Merge => self.merge,
+            TransitionEffect::Zoom => self.zoom,
+            TransitionEffect::Wipe | TransitionEffect::Slide => false,
         }
     }
 }
