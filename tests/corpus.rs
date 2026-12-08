@@ -84,7 +84,7 @@ const MODELLED: &[(&str, &str)] = &[
     ("vmix/inputs/input/@loop", "Input::looping"),
     ("vmix/inputs/input/@selectedIndex", "Input::selected_index"),
     ("vmix/inputs/input/@muted", "InputAudio::muted"),
-    ("vmix/inputs/input/@volume", "InputAudio::volume"),
+    ("vmix/inputs/input/@volume", "InputAudio::amplitude"),
     ("vmix/inputs/input/@balance", "InputAudio::balance"),
     ("vmix/inputs/input/@solo", "InputAudio::solo"),
     ("vmix/inputs/input/@soloPFL", "InputAudio::solo_pfl"),
@@ -125,11 +125,11 @@ const MODELLED: &[(&str, &str)] = &[
     ("vmix/outputs/output/@ndi", "Output::ndi"),
     ("vmix/audio", "State::audio"),
     ("vmix/audio/master", "Audio::master"),
-    ("vmix/audio/master/@volume", "Master::volume"),
+    ("vmix/audio/master/@volume", "Master::amplitude"),
     ("vmix/audio/master/@muted", "Master::muted"),
     (
         "vmix/audio/master/@headphonesVolume",
-        "Master::headphones_volume",
+        "Master::headphones_amplitude",
     ),
     ("vmix/audio/master/@meterF1", "Master::meter_left"),
     ("vmix/audio/master/@meterF2", "Master::meter_right"),
@@ -159,7 +159,7 @@ const IGNORED: &[(&str, &str)] = &[];
 /// model reads them back. `{bus}` stands for each of `busA` to `busG`.
 const UNCAPTURED: &[(&str, &str)] = &[
     ("vmix/audio/{bus}", "Bus and Audio::buses"),
-    ("vmix/audio/{bus}/@volume", "Bus::volume"),
+    ("vmix/audio/{bus}/@volume", "Bus::amplitude"),
     ("vmix/audio/{bus}/@muted", "Bus::muted"),
     ("vmix/audio/{bus}/@meterF1", "Bus::meter_left"),
     ("vmix/audio/{bus}/@meterF2", "Bus::meter_right"),
@@ -698,7 +698,7 @@ fn check_values(document: &Document) -> TestResult {
         assert_eq!(input.audio.is_some(), has_audio, "{at}: audio");
         if let Some(audio) = &input.audio {
             assert_eq!(audio.muted, raw.flag("muted"), "{at}: muted");
-            assert_eq!(audio.volume, raw.real("volume"), "{at}: volume");
+            assert_eq!(audio.amplitude, raw.real("volume"), "{at}: volume");
             assert_eq!(audio.balance, raw.real("balance"), "{at}: balance");
             assert_eq!(audio.solo, raw.flag("solo"), "{at}: solo");
             assert_eq!(audio.solo_pfl, raw.flag("soloPFL"), "{at}: soloPFL");
@@ -824,9 +824,9 @@ fn check_values(document: &Document) -> TestResult {
 
     let master = state.audio.master.map(|master| {
         (
-            master.volume,
+            master.amplitude,
             master.muted,
-            master.headphones_volume,
+            master.headphones_amplitude,
             master.meter_left,
             master.meter_right,
         )
@@ -849,7 +849,7 @@ fn check_values(document: &Document) -> TestResult {
         .map(|bus| {
             (
                 format!("bus{}", bus.bus.letter()),
-                bus.volume,
+                bus.amplitude,
                 bus.muted,
                 bus.meter_left,
                 bus.meter_right,

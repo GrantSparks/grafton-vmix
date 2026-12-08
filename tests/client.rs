@@ -3736,7 +3736,7 @@ async fn a_title_that_names_an_attribute_leaves_the_attribute_to_its_setter() {
         ("Mic volume=", "Mic volume=", "Mic volume=")
     );
     assert_eq!(
-        input.audio.as_ref().and_then(|audio| audio.volume),
+        input.audio.as_ref().and_then(|audio| audio.amplitude),
         Some(6.25)
     );
     assert!(sim.uncharacterised().await.is_empty());

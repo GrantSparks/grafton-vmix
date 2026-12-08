@@ -77,9 +77,16 @@ pub use self::outputs::{OutputSlot, OutputSource, StreamIndex};
 pub use self::overlays::OverlayChannel;
 pub use self::switching::{Stinger, TransitionButton};
 
-/// A volume clamped to vMix's 0–100 range.
-fn volume(level: u8) -> u8 {
-    level.min(100)
+/// A fader level as vMix accepts it: a whole number from 0 to 100. NaN reads
+/// as 0, a level outside the range is clamped to it, and the rest is rounded
+/// to the nearest whole number, halves away from zero.
+fn fader_level(level: f64) -> u8 {
+    if level.is_nan() {
+        0
+    } else {
+        // In range after the clamp, so the cast is exact.
+        level.clamp(0.0, 100.0).round() as u8
+    }
 }
 
 impl Function {
@@ -229,9 +236,22 @@ mod tests {
     }
 
     #[test]
-    fn volumes_clamp_to_one_hundred() {
-        assert_eq!(volume(0), 0);
-        assert_eq!(volume(100), 100);
-        assert_eq!(volume(255), 100);
+    fn fader_levels_round_to_a_whole_number_from_zero_to_one_hundred() {
+        for (level, sent) in [
+            (0.0, 0),
+            (50.0, 50),
+            (100.0, 100),
+            (49.5, 50),
+            (49.4, 49),
+            (0.5, 1),
+            (99.6, 100),
+            (-3.0, 0),
+            (140.0, 100),
+            (f64::NAN, 0),
+            (f64::INFINITY, 100),
+            (f64::NEG_INFINITY, 0),
+        ] {
+            assert_eq!(fader_level(level), sent, "{level}");
+        }
     }
 }

@@ -334,12 +334,12 @@ fn absent_values_are_null_and_match_the_schema() {
     assert_eq!(json["inputs"][0].get("position"), Some(&Value::Null));
     assert_eq!(json["inputs"][0].get("duration"), Some(&Value::Null));
     assert_eq!(json["inputs"][0]["looping"], Value::Null);
-    assert_eq!(json["inputs"][0]["audio"]["volume"], Value::Null);
+    assert_eq!(json["inputs"][0]["audio"]["amplitude"], Value::Null);
     assert_eq!(json["transitions"][0].get("duration"), Some(&Value::Null));
     for key in ["input", "mix", "ndi"] {
         assert_eq!(json["outputs"][0].get(key), Some(&Value::Null), "{key}");
     }
-    assert_eq!(json["audio"]["master"]["volume"], Value::Null);
+    assert_eq!(json["audio"]["master"]["amplitude"], Value::Null);
     assert_eq!(json["audio"]["buses"][0]["muted"], Value::Null);
 
     // The schema does not require an optional key, and deserialization

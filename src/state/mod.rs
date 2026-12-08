@@ -3,8 +3,8 @@
 //! [`State::parse`] turns the document into plain Rust types. Parsing is
 //! lenient value by value, so one odd value never costs the whole document.
 //! A value vMix did not report, or reported unreadably, is `None`: a flag
-//! such as [`State::recording`], a gain such as [`Master::volume`], a time
-//! such as [`Input::position`]. The model never invents `false` or `0` for
+//! such as [`State::recording`], an amplitude such as [`Master::amplitude`],
+//! a time such as [`Input::position`]. The model never invents `false` or `0` for
 //! one. Identity and naming fields, such as an input's number, key and
 //! title, fall back to the documented defaults instead. Elements the model
 //! does not know are skipped. Only XML that is not well formed, or a
@@ -18,13 +18,16 @@
 //! `<busA>` to `<busG>` ([`Audio::buses`]) and image title fields
 //! ([`TitleFieldKind::Image`]).
 //!
-//! # Volumes
+//! # Audio levels
 //!
-//! vMix reports an audio `volume` as a gain from 0 to 100, which is 100 times
-//! the fourth power of the fader position. `SetVolume` and the vMix user
-//! interface use the fader position. [`InputAudio::level`],
-//! [`Master::level`] and [`Bus::level`] convert: a gain of 6.25 is a fader
-//! position of 50. Each is `None` when the gain is.
+//! vMix writes an audio `volume` attribute as a linear amplitude, a
+//! percentage of unity from 0 to 100, which is 100 times the fourth power of
+//! the fader position. The model keeps it as `amplitude`. `SetVolume`, the
+//! other volume functions and the vMix user interface use the fader
+//! position, which [`InputAudio::level`], [`Master::level`] and
+//! [`Bus::level`] give: an amplitude of 6.25 is a fader position of 50. Each
+//! is `None` when the amplitude is, and passes straight to
+//! [`Function::set_volume`](crate::Function::set_volume) and its siblings.
 //!
 //! # Building a state
 //!
@@ -42,7 +45,7 @@
 //!
 //! let mut audio = InputAudio::default();
 //! audio.muted = Some(false);
-//! audio.volume = Some(6.25);
+//! audio.amplitude = Some(6.25);
 //!
 //! let mut input = Input::default();
 //! input.number = 1;
@@ -53,11 +56,11 @@
 //! input.audio = Some(audio);
 //!
 //! let mut master = Master::default();
-//! master.volume = Some(100.0);
+//! master.amplitude = Some(100.0);
 //! master.muted = Some(false);
 //!
 //! let mut bus = Bus::new(AudioBus::A);
-//! bus.volume = Some(31.64063);
+//! bus.amplitude = Some(31.64063);
 //! bus.send_to_master = Some(true);
 //!
 //! let mut state = State::default();
@@ -638,9 +641,9 @@ impl From<xml::RawState> for State {
                 .collect(),
             audio: Audio {
                 master: audio.master.map(|master| Master {
-                    volume: real(master.volume.as_deref()),
+                    amplitude: real(master.volume.as_deref()),
                     muted: boolean(master.muted.as_deref()),
-                    headphones_volume: real(master.headphones_volume.as_deref()),
+                    headphones_amplitude: real(master.headphones_volume.as_deref()),
                     meter_left: real(master.meter_left.as_deref()),
                     meter_right: real(master.meter_right.as_deref()),
                 }),
@@ -649,7 +652,7 @@ impl From<xml::RawState> for State {
                     .into_iter()
                     .map(|(bus, raw)| Bus {
                         bus,
-                        volume: real(raw.volume.as_deref()),
+                        amplitude: real(raw.volume.as_deref()),
                         muted: boolean(raw.muted.as_deref()),
                         meter_left: real(raw.meter_left.as_deref()),
                         meter_right: real(raw.meter_right.as_deref()),
@@ -760,7 +763,7 @@ impl From<xml::RawInput> for Input {
     fn from(raw: xml::RawInput) -> Self {
         let audio = raw.has_audio().then(|| InputAudio {
             muted: boolean(raw.muted.as_deref()),
-            volume: real(raw.volume.as_deref()),
+            amplitude: real(raw.volume.as_deref()),
             balance: real(raw.balance.as_deref()),
             solo: boolean(raw.solo.as_deref()),
             solo_pfl: boolean(raw.solo_pfl.as_deref()),
@@ -928,9 +931,10 @@ pub struct InputAudio {
     /// Whether the input is muted, `None` when the `muted` attribute is
     /// absent or unreadable.
     pub muted: Option<bool>,
-    /// Gain from 0 to 100, `None` when the `volume` attribute is absent or
-    /// unreadable; see [`InputAudio::level`].
-    pub volume: Option<f64>,
+    /// Linear amplitude as a percentage of unity, 0 to 100, as the `volume`
+    /// attribute writes it; `None` when absent or unreadable. The fader
+    /// position is [`InputAudio::level`].
+    pub amplitude: Option<f64>,
     /// Balance from -1 (left) to 1 (right), `None` when the `balance`
     /// attribute is absent or unreadable.
     pub balance: Option<f64>,
@@ -956,10 +960,10 @@ pub struct InputAudio {
 
 impl InputAudio {
     /// The fader position from 0 to 100 that `SetVolume` uses, `None` when
-    /// [`InputAudio::volume`] is `None`.
+    /// [`InputAudio::amplitude`] is `None`.
     #[must_use]
     pub fn level(&self) -> Option<f64> {
-        self.volume.map(gain_to_level)
+        self.amplitude.map(amplitude_to_level)
     }
 
     /// Whether the input is routed to `bus`, the master bus or an
@@ -1184,15 +1188,17 @@ impl Audio {
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 #[non_exhaustive]
 pub struct Master {
-    /// Gain from 0 to 100, `None` when the `volume` attribute is absent or
-    /// unreadable; see [`Master::level`].
-    pub volume: Option<f64>,
+    /// Linear amplitude as a percentage of unity, 0 to 100, as the `volume`
+    /// attribute writes it; `None` when absent or unreadable. The fader
+    /// position is [`Master::level`].
+    pub amplitude: Option<f64>,
     /// Whether the master is muted, `None` when the `muted` attribute is
     /// absent or unreadable.
     pub muted: Option<bool>,
-    /// Headphones gain from 0 to 100, `None` when the `headphonesVolume`
-    /// attribute is absent or unreadable; see [`Master::headphones_level`].
-    pub headphones_volume: Option<f64>,
+    /// Headphones linear amplitude as a percentage of unity, 0 to 100, as
+    /// the `headphonesVolume` attribute writes it; `None` when absent or
+    /// unreadable. The fader position is [`Master::headphones_level`].
+    pub headphones_amplitude: Option<f64>,
     /// Left meter level, vMix's `meterF1`; `None` when it is absent or
     /// unreadable.
     pub meter_left: Option<f64>,
@@ -1203,17 +1209,17 @@ pub struct Master {
 
 impl Master {
     /// The master fader position from 0 to 100, `None` when
-    /// [`Master::volume`] is `None`.
+    /// [`Master::amplitude`] is `None`.
     #[must_use]
     pub fn level(&self) -> Option<f64> {
-        self.volume.map(gain_to_level)
+        self.amplitude.map(amplitude_to_level)
     }
 
     /// The headphones fader position from 0 to 100, `None` when
-    /// [`Master::headphones_volume`] is `None`.
+    /// [`Master::headphones_amplitude`] is `None`.
     #[must_use]
     pub fn headphones_level(&self) -> Option<f64> {
-        self.headphones_volume.map(gain_to_level)
+        self.headphones_amplitude.map(amplitude_to_level)
     }
 }
 
@@ -1221,7 +1227,7 @@ impl Master {
 ///
 /// The bus functions set what this reads back: `SetBusAVolume`
 /// ([`Function::set_bus_volume`](crate::Function::set_bus_volume)) the
-/// volume, `BusXAudioOn` and `BusXAudioOff`
+/// level, `BusXAudioOn` and `BusXAudioOff`
 /// ([`Function::bus_audio_on`](crate::Function::bus_audio_on)) the mute.
 ///
 /// Which bus it is has no natural default, so it has no `Default`: build
@@ -1235,9 +1241,10 @@ impl Master {
 pub struct Bus {
     /// Which bus this is.
     pub bus: AudioBus,
-    /// Gain from 0 to 100, as for the master bus, `None` when the `volume`
-    /// attribute is absent or unreadable; see [`Bus::level`].
-    pub volume: Option<f64>,
+    /// Linear amplitude as a percentage of unity, 0 to 100, as the `volume`
+    /// attribute writes it; `None` when absent or unreadable. The fader
+    /// position is [`Bus::level`].
+    pub amplitude: Option<f64>,
     /// Whether the bus is muted, `None` when the `muted` attribute is
     /// absent or unreadable.
     pub muted: Option<bool>,
@@ -1261,7 +1268,7 @@ impl Bus {
     pub fn new(bus: AudioBus) -> Self {
         Self {
             bus,
-            volume: None,
+            amplitude: None,
             muted: None,
             meter_left: None,
             meter_right: None,
@@ -1270,11 +1277,11 @@ impl Bus {
         }
     }
 
-    /// The bus fader position from 0 to 100, `None` when [`Bus::volume`] is
-    /// `None`.
+    /// The bus fader position from 0 to 100, `None` when [`Bus::amplitude`]
+    /// is `None`.
     #[must_use]
     pub fn level(&self) -> Option<f64> {
-        self.volume.map(gain_to_level)
+        self.amplitude.map(amplitude_to_level)
     }
 }
 
@@ -1318,17 +1325,18 @@ pub struct Mix {
     pub preview: Option<u32>,
 }
 
-/// Convert a gain from 0 to 100 to a fader position from 0 to 100, rounded
-/// to two decimal places. A gain outside 0 to 100 is clamped to that range
-/// first, and NaN reads as 0, so the result is always from 0 to 100.
+/// Convert a linear amplitude, a percentage of unity from 0 to 100, to a
+/// fader position from 0 to 100, rounded to two decimal places. An
+/// amplitude outside 0 to 100 is clamped to that range first, and NaN reads
+/// as 0, so the result is always from 0 to 100.
 #[must_use]
-pub fn gain_to_level(gain: f64) -> f64 {
-    let gain = if gain.is_nan() {
+pub fn amplitude_to_level(amplitude: f64) -> f64 {
+    let amplitude = if amplitude.is_nan() {
         0.0
     } else {
-        gain.clamp(0.0, 100.0)
+        amplitude.clamp(0.0, 100.0)
     };
-    (10_000.0 * (gain / 100.0).sqrt().sqrt()).round() / 100.0
+    (10_000.0 * (amplitude / 100.0).sqrt().sqrt()).round() / 100.0
 }
 
 /// The vMix state document failed [`State::parse`] or

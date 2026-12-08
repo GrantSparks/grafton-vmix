@@ -148,7 +148,8 @@ impl Function {
     ///
     /// Wire: `FUNCTION SetRate Input=3&Value=0%2E5`
     #[must_use]
-    pub fn set_rate(input: impl Into<InputRef>, rate: f64) -> Self {
+    pub fn set_rate(input: impl Into<InputRef>, rate: impl Into<f64>) -> Self {
+        let rate = rate.into();
         let rate = if rate.is_nan() {
             1.0
         } else {
@@ -260,6 +261,14 @@ mod tests {
         assert_wire(
             Function::set_rate(3, f64::NAN),
             "FUNCTION SetRate Input=3&Value=1\r\n",
+        );
+        assert_wire(
+            Function::set_rate(3, 2),
+            "FUNCTION SetRate Input=3&Value=2\r\n",
+        );
+        assert_wire(
+            Function::set_rate(3, 1.5_f32),
+            "FUNCTION SetRate Input=3&Value=1%2E5\r\n",
         );
     }
 }

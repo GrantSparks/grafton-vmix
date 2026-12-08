@@ -34,7 +34,7 @@ fn parses_inputs_with_audio_and_playback() {
     assert_eq!(camera.text, "Cam 1");
     let audio = camera.audio.as_ref().unwrap();
     assert_eq!(audio.muted, Some(false));
-    assert_eq!(audio.volume, Some(6.25));
+    assert_eq!(audio.amplitude, Some(6.25));
     assert_eq!(audio.level(), Some(50.0));
     assert_eq!(audio.gain_db, Some(3.0));
     assert!(
@@ -180,7 +180,7 @@ fn an_unreadable_value_never_fails_the_document() {
     assert_eq!(state.program, None);
     let audio = state.inputs[0].audio.as_ref().unwrap();
     assert_eq!(
-        (audio.muted, audio.volume, audio.level()),
+        (audio.muted, audio.amplitude, audio.level()),
         (None, None, None)
     );
     // The input's other values still read.
@@ -822,7 +822,7 @@ fn tally_reports_program_overlays_and_preview() {
 
 #[test]
 fn level_conversion_matches_the_vmix_fader() {
-    for (gain, level) in [
+    for (amplitude, level) in [
         (100.0, 100.0),
         (31.64063, 75.0),
         (6.25, 50.0),
@@ -830,13 +830,17 @@ fn level_conversion_matches_the_vmix_fader() {
         (0.01, 10.0),
         (0.0, 0.0),
     ] {
-        assert_eq!(gain_to_level(gain), level, "gain {gain}");
+        assert_eq!(
+            amplitude_to_level(amplitude),
+            level,
+            "amplitude {amplitude}"
+        );
     }
 }
 
 #[test]
-fn level_conversion_clamps_the_gain() {
-    for (gain, level) in [
+fn level_conversion_clamps_the_amplitude() {
+    for (amplitude, level) in [
         (150.0, 100.0),
         (100.01, 100.0),
         (f64::INFINITY, 100.0),
@@ -844,7 +848,11 @@ fn level_conversion_clamps_the_gain() {
         (f64::NEG_INFINITY, 0.0),
         (f64::NAN, 0.0),
     ] {
-        assert_eq!(gain_to_level(gain), level, "gain {gain}");
+        assert_eq!(
+            amplitude_to_level(amplitude),
+            level,
+            "amplitude {amplitude}"
+        );
     }
 }
 
@@ -926,7 +934,7 @@ fn out_of_range_and_non_finite_numbers_read_as_absent_or_default() {
     let audio = input.audio.as_ref().unwrap();
     assert_eq!(
         [
-            audio.volume,
+            audio.amplitude,
             audio.balance,
             audio.meter_left,
             audio.meter_right,
@@ -940,8 +948,8 @@ fn out_of_range_and_non_finite_numbers_read_as_absent_or_default() {
     let master = state.audio.master.unwrap();
     assert_eq!(
         [
-            master.volume,
-            master.headphones_volume,
+            master.amplitude,
+            master.headphones_amplitude,
             master.meter_left,
             master.meter_right
         ],
@@ -972,7 +980,7 @@ fn values_are_read_through_surrounding_whitespace() {
     assert_eq!(input.text, " Camera 1 ");
     let audio = input.audio.as_ref().unwrap();
     assert_eq!(audio.muted, Some(true));
-    assert_eq!(audio.volume, Some(6.25));
+    assert_eq!(audio.amplitude, Some(6.25));
     assert_eq!(audio.buses, [MixBus::Master, MixBus::Aux(AudioBus::A)]);
     assert_eq!(state.overlay(1).unwrap().input, Some(3));
 }
@@ -987,7 +995,7 @@ fn the_first_of_repeated_elements_wins() {
     assert_eq!(state.version, "29");
     assert_eq!(state.inputs.len(), 1);
     assert_eq!(state.inputs[0].key, "a");
-    assert_eq!(state.audio.master.unwrap().volume, Some(100.0));
+    assert_eq!(state.audio.master.unwrap().amplitude, Some(100.0));
     assert_eq!(state.dynamic.inputs[0], "first");
     assert_eq!(state.dynamic.values[0], "");
     assert_eq!(state.fade_to_black, Some(true));
@@ -1419,7 +1427,7 @@ fn parses_auxiliary_buses_in_document_order() {
         [AudioBus::B, AudioBus::A]
     );
     let b = audio.bus(AudioBus::B).unwrap();
-    assert_eq!(b.volume, Some(6.25));
+    assert_eq!(b.amplitude, Some(6.25));
     assert_eq!(b.level(), Some(50.0));
     assert_eq!(
         (b.muted, b.solo, b.send_to_master),
@@ -1449,7 +1457,7 @@ fn unreadable_bus_values_read_as_none() {
     )
     .unwrap();
     let g = state.audio.bus(AudioBus::G).unwrap();
-    assert_eq!([g.volume, g.meter_left, g.meter_right], [None; 3]);
+    assert_eq!([g.amplitude, g.meter_left, g.meter_right], [None; 3]);
     assert_eq!(g.level(), None);
     assert_eq!(
         (g.muted, g.solo, g.send_to_master),
@@ -1683,25 +1691,25 @@ fn flags_of(state: &State) -> Vec<Option<bool>> {
     ]
 }
 
-/// The gains, meters and other reals of `state`, then each level helper.
+/// The amplitudes, meters and other reals of `state`, then each level helper.
 fn reals_of(state: &State) -> Vec<Option<f64>> {
     let audio = state.inputs[0].audio.as_ref().unwrap();
     let master = state.audio.master.unwrap();
     let bus = state.audio.bus(AudioBus::A).unwrap();
     vec![
-        audio.volume,
+        audio.amplitude,
         audio.balance,
         audio.meter_left,
         audio.meter_right,
         audio.gain_db,
         audio.level(),
-        master.volume,
-        master.headphones_volume,
+        master.amplitude,
+        master.headphones_amplitude,
         master.meter_left,
         master.meter_right,
         master.level(),
         master.headphones_level(),
-        bus.volume,
+        bus.amplitude,
         bus.meter_left,
         bus.meter_right,
         bus.level(),
@@ -1759,8 +1767,8 @@ fn present_values_read_as_some() {
 
     let state = every_reported_value("6.25");
     let reals = reals_of(&state);
-    // The gains, meters and balance read as written; each level helper is
-    // the fader position of a 6.25 gain.
+    // The amplitudes, meters and balance read as written; each level helper is
+    // the fader position of a 6.25 amplitude.
     for (index, expected) in [
         6.25, 6.25, 6.25, 6.25, 6.25, 50.0, 6.25, 6.25, 6.25, 6.25, 50.0, 50.0, 6.25, 6.25, 6.25,
         50.0,
@@ -1779,19 +1787,19 @@ fn present_values_read_as_some() {
 }
 
 #[test]
-fn level_is_none_without_a_gain() {
+fn level_is_none_without_an_amplitude() {
     assert_eq!(InputAudio::default().level(), None);
     let master = Master::default();
     assert_eq!((master.level(), master.headphones_level()), (None, None));
     assert_eq!(Bus::new(AudioBus::A).level(), None);
 
     let audio = InputAudio {
-        volume: Some(6.25),
+        amplitude: Some(6.25),
         ..InputAudio::default()
     };
     assert_eq!(audio.level(), Some(50.0));
     let master = Master {
-        headphones_volume: Some(31.64063),
+        headphones_amplitude: Some(31.64063),
         ..Master::default()
     };
     assert_eq!(
@@ -1799,8 +1807,8 @@ fn level_is_none_without_a_gain() {
         (None, Some(75.0))
     );
     let mut bus = Bus::new(AudioBus::A);
-    // The helpers keep the clamping of `gain_to_level`.
-    bus.volume = Some(150.0);
+    // The helpers keep the clamping of `amplitude_to_level`.
+    bus.amplitude = Some(150.0);
     assert_eq!(bus.level(), Some(100.0));
 }
 
@@ -1809,7 +1817,7 @@ fn constructors_start_with_every_value_absent() {
     let bus = Bus::new(AudioBus::C);
     assert_eq!(bus.bus, AudioBus::C);
     assert_eq!([bus.muted, bus.solo, bus.send_to_master], [None; 3]);
-    assert_eq!([bus.volume, bus.meter_left, bus.meter_right], [None; 3]);
+    assert_eq!([bus.amplitude, bus.meter_left, bus.meter_right], [None; 3]);
     let field = TitleField::new(TitleFieldKind::Image);
     assert_eq!(
         (
@@ -1858,7 +1866,7 @@ fn absent_values_serialize_as_null() {
     }
     for key in [
         "muted",
-        "volume",
+        "amplitude",
         "balance",
         "solo",
         "soloPfl",
@@ -1873,16 +1881,16 @@ fn absent_values_serialize_as_null() {
         assert_eq!(json["outputs"][0].get(key), Some(&null), "{key}");
     }
     for key in [
-        "volume",
+        "amplitude",
         "muted",
-        "headphonesVolume",
+        "headphonesAmplitude",
         "meterLeft",
         "meterRight",
     ] {
         assert_eq!(json["audio"]["master"].get(key), Some(&null), "{key}");
     }
     for key in [
-        "volume",
+        "amplitude",
         "muted",
         "meterLeft",
         "meterRight",
@@ -1971,6 +1979,7 @@ fn serde_field_names_are_camel_case() {
     assert_eq!(
         keys(&json["inputs"][0]["audio"]),
         [
+            "amplitude",
             "balance",
             "buses",
             "gainDb",
@@ -1978,30 +1987,29 @@ fn serde_field_names_are_camel_case() {
             "meterRight",
             "muted",
             "solo",
-            "soloPfl",
-            "volume"
+            "soloPfl"
         ]
     );
     assert_eq!(
         keys(&json["audio"]["master"]),
         [
-            "headphonesVolume",
+            "amplitude",
+            "headphonesAmplitude",
             "meterLeft",
             "meterRight",
-            "muted",
-            "volume"
+            "muted"
         ]
     );
     assert_eq!(
         keys(&json["audio"]["buses"][0]),
         [
+            "amplitude",
             "bus",
             "meterLeft",
             "meterRight",
             "muted",
             "sendToMaster",
-            "solo",
-            "volume"
+            "solo"
         ]
     );
     assert_eq!(json["audio"]["buses"][0]["bus"], "B");
