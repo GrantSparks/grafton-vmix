@@ -7,12 +7,13 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use grafton_vmix::client::ArgumentError;
 use grafton_vmix::client::{
     Backoff, Client, ClientBuilder, ConnectionError, Event, Events, MAX_BODY, MAX_LINE,
     Subscription,
 };
 use grafton_vmix::endpoint::EndpointError;
-use grafton_vmix::function::{CommandError, EffectTake, MixNumber, Stinger, TransitionButton};
+use grafton_vmix::function::{EffectTake, MixNumber, Stinger, TransitionButton};
 use grafton_vmix::gate::{Delivery, Disposition, SendGate, Unsent};
 use grafton_vmix::sim::{
     self, ClockMode, ConnectFaults, Direction, Faults, OperatorAction, SimServer,
@@ -1123,22 +1124,51 @@ async fn a_length_prefixed_xmltext_reply_is_read_as_a_body() {
 #[tokio::test]
 async fn arguments_are_checked_before_anything_is_sent() {
     let disconnected = builder().build();
-    assert!(matches!(
-        disconnected.xml_text("vmix/version\r\nFUNCTION Cut").await,
-        Err(Error::Command(CommandError::LineBreak("XMLTEXT path")))
-    ));
-    assert!(matches!(
-        disconnected.activator("Input Preview").await,
-        Err(Error::Command(CommandError::NotSingleToken(
-            "activator name"
-        )))
-    ));
+    let refused = disconnected
+        .xml_text("vmix/version\r\nFUNCTION Cut")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            Error::Argument(ArgumentError::LineBreak {
+                argument: "XMLTEXT path"
+            })
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(refused.disposition(), Some(Disposition::Unsent));
+    assert_eq!(
+        refused.to_string(),
+        "XMLTEXT path must not contain CR or LF"
+    );
+    let refused = disconnected.activator("Input Preview").await.unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            Error::Argument(ArgumentError::NotSingleToken {
+                argument: "activator name"
+            })
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(
+        refused.to_string(),
+        "activator name must be one non-empty token without white space"
+    );
     let (sim, client, _events) = connected(builder()).await;
     assert!(matches!(
         client.xml_text("vmix\npreset").await,
-        Err(Error::Command(_))
+        Err(Error::Argument(ArgumentError::LineBreak { .. }))
     ));
-    assert!(matches!(client.activator("").await, Err(Error::Command(_))));
+    assert!(matches!(
+        client.activator("").await,
+        Err(Error::Argument(ArgumentError::NotSingleToken { .. }))
+    ));
+    assert!(matches!(
+        client.activator("Input\r\n").await,
+        Err(Error::Argument(ArgumentError::LineBreak { .. }))
+    ));
     assert_eq!(client.version().await.unwrap(), "29.0.0.47");
     assert_eq!(sim.commands().await, ["VERSION"]);
 }

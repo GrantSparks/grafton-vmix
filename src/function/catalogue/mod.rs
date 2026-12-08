@@ -81,7 +81,7 @@ mod titles;
 
 pub use self::audio::{AudioBus, MixBus};
 pub use self::inputs::AddInputKind;
-pub use self::outputs::{OutputSlot, OutputSource, StreamIndex};
+pub use self::outputs::{OutputSlot, OutputSource, StreamNumber};
 pub use self::overlays::OverlayChannel;
 pub use self::switching::{EffectTake, Stinger, Take, TransitionButton};
 
@@ -249,7 +249,7 @@ mod tests {
     #[test]
     fn cut_direct_line() {
         assert_wire(
-            Function::cut_direct(InputRef::Number(3)),
+            Function::cut_direct(InputRef::from(3)),
             "FUNCTION CutDirect Input=3\r\n",
         );
     }

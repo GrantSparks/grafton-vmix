@@ -4,31 +4,36 @@
 use crate::function::{Function, InputRef, MixNumber};
 use crate::vocabulary::{self, Unrecognised, Vocabulary};
 
-/// The zero-based index of one of vMix's three independently controllable streams.
+/// One of vMix's three independently controllable streams, numbered from 1
+/// like every other numbered family. The streaming functions count streams
+/// from 0, so they send one less: stream 1 is `Value=0`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(
     feature = "schemars",
     derive(schemars::JsonSchema),
-    schemars(extend("enum" = [0, 1, 2]))
+    schemars(extend("enum" = [1, 2, 3]))
 )]
-#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS), ts(type = "0 | 1 | 2"))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS), ts(type = "1 | 2 | 3"))]
 #[cfg_attr(feature = "serde", serde(try_from = "u32", into = "u32"))]
-pub enum StreamIndex {
+pub enum StreamNumber {
     /// The primary stream (`Value=0`).
-    First = 0,
+    One = 1,
     /// The second stream (`Value=1`).
-    Second = 1,
+    Two = 2,
     /// The third stream (`Value=2`).
-    Third = 2,
+    Three = 3,
 }
 
-numbered_family!(
-    StreamIndex,
-    "stream index",
-    "0 to 2",
-    [First, Second, Third]
-);
+numbered_family!(StreamNumber, "stream", "1 to 3", [One, Two, Three]);
+
+impl StreamNumber {
+    /// The `Value` the streaming functions take for this stream, which
+    /// counts from 0.
+    const fn parameter(self) -> u32 {
+        self.number() - 1
+    }
+}
 
 /// An output whose source `SetOutput…` functions change.
 /// External 1 follows the main Program output (Output 1).
@@ -272,26 +277,26 @@ impl Function {
 
     /// `StartStreaming` with `Value`: start a single stream.
     ///
-    /// Wire: `FUNCTION StartStreaming Value=0`
+    /// Wire: `FUNCTION StartStreaming Value=0` for [`StreamNumber::One`]
     #[must_use]
-    pub fn start_streaming_at(stream: StreamIndex) -> Self {
-        Self::start_streaming().param("Value", stream.number())
+    pub fn start_streaming_at(stream: StreamNumber) -> Self {
+        Self::start_streaming().param("Value", stream.parameter())
     }
 
     /// `StopStreaming` with `Value`: stop a single stream.
     ///
-    /// Wire: `FUNCTION StopStreaming Value=1`
+    /// Wire: `FUNCTION StopStreaming Value=1` for [`StreamNumber::Two`]
     #[must_use]
-    pub fn stop_streaming_at(stream: StreamIndex) -> Self {
-        Self::stop_streaming().param("Value", stream.number())
+    pub fn stop_streaming_at(stream: StreamNumber) -> Self {
+        Self::stop_streaming().param("Value", stream.parameter())
     }
 
     /// `StartStopStreaming` with `Value`: toggle a single stream.
     ///
-    /// Wire: `FUNCTION StartStopStreaming Value=2`
+    /// Wire: `FUNCTION StartStopStreaming Value=2` for [`StreamNumber::Three`]
     #[must_use]
-    pub fn start_stop_streaming_at(stream: StreamIndex) -> Self {
-        Self::start_stop_streaming().param("Value", stream.number())
+    pub fn start_stop_streaming_at(stream: StreamNumber) -> Self {
+        Self::start_stop_streaming().param("Value", stream.parameter())
     }
 
     /// `StartExternal`: start the external output.
@@ -446,7 +451,7 @@ mod tests {
 
     #[test]
     fn indexed_streaming_sends_the_explicit_stream_value() {
-        for (stream, index) in StreamIndex::ALL.into_iter().zip(0..) {
+        for (stream, index) in StreamNumber::ALL.into_iter().zip(0..) {
             assert_wire(
                 Function::start_streaming_at(stream),
                 format!("FUNCTION StartStreaming Value={index}\r\n"),
@@ -463,16 +468,20 @@ mod tests {
     }
 
     #[test]
-    fn stream_indices_are_zero_based_and_reject_out_of_range_values() {
-        super::super::family_tests::numbered(&StreamIndex::ALL, "stream index", 0);
+    fn stream_numbers_count_from_one_and_reject_out_of_range_values() {
+        super::super::family_tests::numbered(&StreamNumber::ALL, "stream", 1);
+        assert_eq!(
+            StreamNumber::try_from(0).unwrap_err().to_string(),
+            "0 is not a stream (expected 1 to 3)"
+        );
     }
 
     #[cfg(feature = "serde")]
     #[test]
-    fn stream_indices_serialize_as_numbers() {
-        super::super::family_tests::serde_round_trip(StreamIndex::First, "0", "-1");
-        super::super::family_tests::serde_round_trip(StreamIndex::Second, "1", "\"1\"");
-        super::super::family_tests::serde_round_trip(StreamIndex::Third, "2", "3");
+    fn stream_numbers_serialize_as_numbers() {
+        super::super::family_tests::serde_round_trip(StreamNumber::One, "1", "0");
+        super::super::family_tests::serde_round_trip(StreamNumber::Two, "2", "\"2\"");
+        super::super::family_tests::serde_round_trip(StreamNumber::Three, "3", "4");
     }
 
     #[test]

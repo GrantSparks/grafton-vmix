@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use crate::activator::ActivatorError;
 use crate::client::DisconnectReason;
+use crate::command_text::TextFault;
 use crate::endpoint::{Endpoint, EndpointError};
-use crate::function::CommandError;
 use crate::gate::Disposition;
 use crate::state::{State, StateError};
 use crate::tally::TallyError;
@@ -47,9 +47,9 @@ pub enum Error {
     #[error("the connection ended before the command was sent")]
     ConnectionEnded,
 
-    /// A command argument cannot be sent.
+    /// A command argument cannot be sent, so nothing was sent.
     #[error(transparent)]
-    Command(#[from] CommandError),
+    Argument(#[from] ArgumentError),
 
     /// An endpoint is invalid.
     #[error(transparent)]
@@ -85,7 +85,7 @@ impl Error {
     #[must_use]
     pub fn disposition(&self) -> Option<Disposition> {
         match self {
-            Self::NotConnected | Self::ConnectionEnded | Self::Command(_) => {
+            Self::NotConnected | Self::ConnectionEnded | Self::Argument(_) => {
                 Some(Disposition::Unsent)
             }
             Self::Rejected(_) => Some(Disposition::Rejected),
@@ -97,6 +97,36 @@ impl Error {
             | Self::WaitTimedOut { .. }
             | Self::Tally(_)
             | Self::Activator(_) => None,
+        }
+    }
+}
+
+/// Why a client command refused one of its arguments before sending
+/// anything, such as an `XMLTEXT` path or an activator name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ArgumentError {
+    /// The argument contains CR or LF, which would end the command line
+    /// early.
+    #[error("{argument} must not contain CR or LF")]
+    LineBreak {
+        /// The argument at fault, such as `"XMLTEXT path"`.
+        argument: &'static str,
+    },
+    /// The argument must be one non-empty token without white space.
+    #[error("{argument} must be one non-empty token without white space")]
+    NotSingleToken {
+        /// The argument at fault, such as `"activator name"`.
+        argument: &'static str,
+    },
+}
+
+impl ArgumentError {
+    /// The error for `argument` with this fault.
+    pub(crate) fn new(argument: &'static str, fault: TextFault) -> Self {
+        match fault {
+            TextFault::LineBreak => Self::LineBreak { argument },
+            TextFault::NotSingleToken => Self::NotSingleToken { argument },
         }
     }
 }

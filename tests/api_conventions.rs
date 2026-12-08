@@ -29,7 +29,8 @@ const NO_JSON: &[(&str, &str)] = &[
     ("Take", "builds a Function, which has a JSON form"),
     ("EffectTake", "builds a Function, which has a JSON form"),
     ("ActivatorError", "an activator parse failure"),
-    ("CommandError", "a command validation failure"),
+    ("FunctionError", "a function text validation failure"),
+    ("ArgumentError", "a client argument validation failure"),
     ("ConnectError", "a connection attempt failure"),
     ("ConnectionError", "an I/O task failure"),
     ("DocumentError", "a simulator document refusal"),
@@ -66,7 +67,7 @@ const CLOSED: &[(&str, &str)] = &[
     ("Stinger", "the eight stinger positions"),
     ("TransitionButton", "the four function-addressable buttons"),
     (
-        "StreamIndex",
+        "StreamNumber",
         "the three independently controllable streams",
     ),
     ("InputRef", "number, key, title or main bus selector"),
@@ -319,7 +320,7 @@ fn wire_text_types_share_conversions_and_round_trip() {
 #[test]
 fn function_parameters_preserve_order_and_compare_decoded_text() {
     use grafton_vmix::Function;
-    use grafton_vmix::function::CommandError;
+    use grafton_vmix::function::FunctionError;
 
     let typed = Function::set_text_field(1, "Headline.Text", "Hi");
     assert_eq!(
@@ -335,10 +336,10 @@ fn function_parameters_preserve_order_and_compare_decoded_text() {
     for parameter in ["V=%", "V=%0", "V=%qq", "V=%C3", "%FF=v"] {
         assert_eq!(
             Function::parse(&format!("Test {parameter}")),
-            Err(CommandError::InvalidEscape)
+            Err(FunctionError::InvalidEscape)
         );
     }
-    assert_eq!(Function::parse("Test V"), Err(CommandError::MissingEquals));
+    assert_eq!(Function::parse("Test V"), Err(FunctionError::MissingEquals));
 }
 
 #[cfg(any(feature = "client", feature = "sim"))]

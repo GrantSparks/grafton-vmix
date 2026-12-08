@@ -15,7 +15,7 @@ use grafton_vmix::{
     Activator, Endpoint, Function, InputRef, State, Tally,
     function::{
         AddInputKind, AudioBus, MixBus, MixNumber, OutputSlot, OutputSource, OverlayChannel,
-        Stinger, StreamIndex, TitleFieldRef, TransitionButton,
+        Stinger, StreamNumber, TitleFieldRef, TransitionButton,
     },
     preset::{Preset, SourceReference},
     state::{
@@ -44,7 +44,7 @@ fn types_serialized_through_a_conversion_state_their_json() {
     assert_eq!(MixBus::inline(&cfg), union_of(&MixBus::ALL));
     assert_eq!(OverlayChannel::inline(&cfg), union_of(&OverlayChannel::ALL));
     assert_eq!(Stinger::inline(&cfg), union_of(&Stinger::ALL));
-    assert_eq!(StreamIndex::inline(&cfg), "0 | 1 | 2");
+    assert_eq!(StreamNumber::inline(&cfg), "1 | 2 | 3");
     assert_eq!(MixNumber::inline(&cfg), "number");
     assert_eq!(
         TransitionButton::inline(&cfg),
@@ -189,7 +189,7 @@ fn export_all(cfg: &Config) -> BTreeSet<String> {
     MixBus::export_all(cfg).expect("MixBus");
     OverlayChannel::export_all(cfg).expect("OverlayChannel");
     Stinger::export_all(cfg).expect("Stinger");
-    StreamIndex::export_all(cfg).expect("StreamIndex");
+    StreamNumber::export_all(cfg).expect("StreamNumber");
     MixNumber::export_all(cfg).expect("MixNumber");
     TransitionButton::export_all(cfg).expect("TransitionButton");
     TitleFieldRef::export_all(cfg).expect("TitleFieldRef");
@@ -252,7 +252,7 @@ fn every_type_exports_and_no_u64_escapes_the_setting() {
         "ReferenceField.ts",
         "TallyState.ts",
         "MixBus.ts",
-        "StreamIndex.ts",
+        "StreamNumber.ts",
         "MixNumber.ts",
         "TitleFieldRef.ts",
     ] {

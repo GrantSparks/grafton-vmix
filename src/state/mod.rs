@@ -104,6 +104,7 @@
 //! assert_eq!(state.tally().as_str(), "1");
 //! ```
 
+use std::num::NonZeroU32;
 use std::str::FromStr;
 use std::time::Duration;
 
@@ -816,19 +817,20 @@ impl From<&Input> for InputRef {
     ///
     /// The key is preferred because it is the input's identity: vMix keeps
     /// it for as long as the input exists. A number is a position in the
-    /// input list, and a title need not be unique (the `edges-20261123`
-    /// documents give up to four inputs one title), so either can select a
-    /// different input than the one this came from. In `catalog-20261123`,
-    /// `SetInputName` changed an input's title and kept its key.
+    /// input list, and a title need not be unique, so either can select a
+    /// different input than the one this came from. An input the document
+    /// gave no number has the number 0, which names no input of its own.
     ///
-    /// An input the document gave no number has the number 0, which vMix
-    /// reads as the input on Preview, so the number is used only when it is
-    /// one an input can have.
+    /// # Evidence
+    ///
+    /// In `catalog-20261123`, `SetInputName` changed an input's title and
+    /// kept its key. The `edges-20261123` documents give up to four inputs
+    /// one title.
     fn from(input: &Input) -> Self {
         if !input.key.is_empty() {
             Self::Key(input.key.clone())
-        } else if input.number != 0 {
-            Self::Number(input.number)
+        } else if let Some(number) = NonZeroU32::new(input.number) {
+            Self::Number(number)
         } else {
             Self::Title(input.title.clone())
         }

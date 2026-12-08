@@ -73,9 +73,10 @@ use tokio::task::JoinHandle;
 use tokio::time::{self, Instant};
 
 use crate::activator::Activator;
+use crate::command_text;
 use crate::endpoint::Endpoint;
 use crate::error::Error;
-use crate::function::{Function, validate_atom, validate_payload};
+use crate::function::Function;
 use crate::gate::{Delivery, SendGate, Unsent};
 use crate::state::State;
 use crate::tally::Tally;
@@ -83,7 +84,7 @@ use crate::tally::Tally;
 use self::connection::{Gated, Job, Opened, Task, queue};
 use self::protocol::{Command, Pushed};
 
-pub use crate::error::{ConnectError, ConnectionError};
+pub use crate::error::{ArgumentError, ConnectError, ConnectionError};
 
 mod connection;
 mod protocol;
@@ -1297,7 +1298,7 @@ impl Client {
     /// Fails when the path contains CR or LF, on a connection error, or on
     /// an `ER` reply.
     pub async fn xml_text(&self, path: &str) -> Result<String, Error> {
-        validate_payload("XMLTEXT path", path)?;
+        command_text::payload(path).map_err(|fault| ArgumentError::new("XMLTEXT path", fault))?;
         self.shared().query(Command::XmlText(path.to_owned())).await
     }
 
@@ -1349,7 +1350,7 @@ impl Client {
     /// on an `ER` reply (vMix answers `ER No Input` when the activator has
     /// no value).
     pub async fn activator(&self, name: &str) -> Result<Activator, Error> {
-        validate_atom("activator name", name)?;
+        command_text::token(name).map_err(|fault| ArgumentError::new("activator name", fault))?;
         let fields = self
             .shared()
             .query(Command::Activator(name.to_owned()))

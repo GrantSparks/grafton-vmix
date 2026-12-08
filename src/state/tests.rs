@@ -432,7 +432,7 @@ fn finds_inputs_the_way_an_input_parameter_selects_them() {
     let state = State::parse(SAMPLE).unwrap();
     assert_eq!(
         state
-            .input(InputRef::Number(2))
+            .input(InputRef::from(2))
             .map(|input| input.key.as_str()),
         Some("k2")
     );
@@ -844,7 +844,7 @@ fn an_input_converts_to_its_key_or_else_its_number_or_else_its_title() {
     )
     .unwrap();
     assert_eq!(InputRef::from(&state.inputs[0]), InputRef::Key("k1".into()));
-    assert_eq!(InputRef::from(&state.inputs[1]), InputRef::Number(2));
+    assert_eq!(InputRef::from(&state.inputs[1]), InputRef::from(2));
     // Without a number an input reads as number 0, the token of Preview: it
     // is named by its title, and selects itself and not the input on Preview.
     assert_eq!(
@@ -2270,7 +2270,7 @@ fn outputs_expose_routable_slots_and_typed_sources() {
         (
             1,
             OutputSlot::Output2,
-            OutputSource::Input(InputRef::Number(1)),
+            OutputSource::Input(InputRef::from(1)),
         ),
         (2, OutputSlot::Output3, OutputSource::Mix(MixNumber::MAIN)),
         (3, OutputSlot::Output4, OutputSource::Preview),

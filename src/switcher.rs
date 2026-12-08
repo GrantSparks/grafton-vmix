@@ -232,11 +232,11 @@ mod tests {
     #[test]
     fn functions_report_their_effect() {
         assert_eq!(
-            Function::from(Function::preview_input(InputRef::Number(1))).bus_effect(),
+            Function::from(Function::preview_input(InputRef::from(1))).bus_effect(),
             Some(BusEffect::Preview)
         );
         assert_eq!(
-            Function::cut_direct(InputRef::Number(1)).bus_effect(),
+            Function::cut_direct(InputRef::from(1)).bus_effect(),
             Some(BusEffect::Program)
         );
         assert_eq!(

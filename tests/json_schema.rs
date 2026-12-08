@@ -16,7 +16,7 @@ use grafton_vmix::{
     Activator, Endpoint, Function, InputRef, State, Tally,
     function::{
         AddInputKind, AudioBus, MixBus, MixNumber, OutputSlot, OutputSource, OverlayChannel,
-        Stinger, StreamIndex, TitleFieldRef, TransitionButton,
+        Stinger, StreamNumber, TitleFieldRef, TransitionButton,
     },
     preset::{Preset, ReferenceField},
     state::{InputKind, OutputId, OutputKind, Playback, TitleFieldKind, TransitionEffect},
@@ -260,7 +260,7 @@ fn every_enumeration_matches_its_schema() {
         check(&slot);
     }
     for input in [
-        InputRef::Number(3),
+        InputRef::from(3),
         InputRef::Key("6f3d2a10-1c4b-4d62-9a8e-0b1c2d3e4f50".to_owned()),
         InputRef::Title("Camera 1".to_owned()),
     ] {
@@ -302,7 +302,7 @@ fn closed_sets_list_exactly_their_members() {
     lists_exactly(&MixBus::ALL);
     lists_exactly(&OverlayChannel::ALL);
     lists_exactly(&Stinger::ALL);
-    lists_exactly(&StreamIndex::ALL);
+    lists_exactly(&StreamNumber::ALL);
     lists_exactly(&TransitionButton::ALL);
 }
 
@@ -315,14 +315,15 @@ fn schemas_reject_what_deserialization_rejects() {
     rejects::<OverlayChannel>(&json!(9));
     rejects::<Stinger>(&json!(9));
     rejects::<MixNumber>(&json!(0));
+    rejects::<InputRef>(&json!({ "number": 0 }));
     rejects::<InputKind>(&json!(1));
     rejects::<OutputSource>(&json!({ "other": 39 }));
     rejects::<OutputSource>(&json!("input"));
     rejects::<MixNumber>(&json!(-1));
     rejects::<MixNumber>(&json!("2"));
-    rejects::<StreamIndex>(&json!(-1));
-    rejects::<StreamIndex>(&json!(3));
-    rejects::<StreamIndex>(&json!("0"));
+    rejects::<StreamNumber>(&json!(0));
+    rejects::<StreamNumber>(&json!(4));
+    rejects::<StreamNumber>(&json!("1"));
     rejects::<TransitionButton>(&json!(5));
     rejects::<Tally>(&json!("0123"));
     rejects::<Tally>(&json!(12));
@@ -349,7 +350,7 @@ fn json_names_are_camel_case_and_durations_are_milliseconds() {
     assert_eq!(json["inputs"][0]["duration"], json!(duration_ms));
     assert_eq!(json["transitions"][0]["duration"], json!(500));
     assert_eq!(
-        serde_json::to_value(OutputSource::Input(InputRef::Number(3))).expect("serializes"),
+        serde_json::to_value(OutputSource::Input(InputRef::from(3))).expect("serializes"),
         json!({ "input": { "number": 3 } })
     );
     assert_eq!(
