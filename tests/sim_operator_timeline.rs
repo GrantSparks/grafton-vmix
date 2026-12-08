@@ -33,6 +33,49 @@ async fn client(sim: &SimServer) -> support::Client {
     connect(sim.local_addr()).await.expect("connection")
 }
 
+#[cfg(feature = "client")]
+#[tokio::test]
+async fn overlay_out_delivers_the_original_inputs_off_edge() {
+    use grafton_vmix::{
+        Client, Function,
+        client::{Event, Subscription},
+        function::OverlayChannel,
+    };
+
+    let sim = start(ClockMode::Manual).await;
+    let client = Client::builder().build();
+    let mut events = client.events();
+    client.connect(sim.local_addr()).await.unwrap();
+    client.subscribe(Subscription::Activators).await.unwrap();
+    let channel = OverlayChannel::One;
+    for command in [
+        Function::overlay_input_in(channel, 3),
+        Function::overlay_input_out(channel),
+        Function::overlay_input_in(channel, 2),
+    ] {
+        assert_eq!(client.function(command).await.unwrap(), "Completed");
+    }
+    sim.advance(ms(600)).await;
+
+    let mut edges = Vec::new();
+    within(async {
+        while edges.len() < 2 {
+            if let Event::Activator { activator, .. } = events.recv().await.unwrap() {
+                edges.push(activator.to_string());
+            }
+        }
+    })
+    .await;
+    assert_eq!(edges, ["Overlay1 3 1", "Overlay1 3 0"]);
+    let state = client.state().await.unwrap();
+    assert_eq!(state.overlay(channel).unwrap().input, None);
+    assert_eq!(client.pushes(Subscription::Activators), 2);
+    assert_eq!(
+        sim.uncharacterised().await,
+        ["OverlayInput1In while a change of an overlay channel is queued"]
+    );
+}
+
 /// Program and Preview.
 type Buses = (Option<u32>, Option<u32>);
 

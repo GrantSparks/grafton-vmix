@@ -5,7 +5,7 @@ use std::{fmt, time::Duration};
 
 use super::{
     records::EffectOrigin,
-    switcher::{Action, AudioEvent, State},
+    switcher::{Action, AudioEvent, State, Target},
 };
 
 /// An action a person at the vMix console takes. It changes the switcher and
@@ -238,11 +238,19 @@ impl State {
             }
             OperatorAction::AddColour => Action::AddColour,
             OperatorAction::Remove { input } => Action::Remove { input },
-            OperatorAction::Overlay { channel, input } => Action::Overlay {
-                channel,
-                input,
-                tally_pushes: 0,
-            },
+            OperatorAction::Overlay { channel, input } => {
+                if let Some(gap) =
+                    self.queued_change(Target::Overlay(channel), "an operator's overlay")
+                {
+                    self.uncharacterised(gap);
+                    return;
+                }
+                Action::Overlay {
+                    channel,
+                    input,
+                    tally_pushes: 0,
+                }
+            }
             OperatorAction::Volume { input, level } => Action::Volume {
                 input,
                 level,

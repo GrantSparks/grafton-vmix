@@ -338,6 +338,12 @@
 //! - `OverlayInput` requests on a channel the document lacks, with a suffix
 //!   other than `In`, `Out` or `Off`, on an empty channel (`Out`, `Off`), on
 //!   a busy channel (`In`), or toggling a channel showing another input;
+//! - `OverlayInput<n>` (including `In`, `Out` and `Off`), `OverlayInputAllOff`,
+//!   an immediate or scheduled operator overlay, `Solo`, `SoloOn`, `SoloOff`,
+//!   `SoloAllOff`, `FadeToBlack`, `StartStreaming` and `StopStreaming` while
+//!   a change to the same target is queued. An all-off request checks every
+//!   channel or solo respectively. A queued overlay show that would replace
+//!   another input also changes nothing;
 //! - levels other than a plain number from 0 to 100;
 //! - `SetVolume`, `SetVolumeFade` or an operator's volume change for an
 //!   input a `SetVolumeFade` is moving, a removal that would remove that
