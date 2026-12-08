@@ -514,7 +514,11 @@ impl State {
         self.mixes.iter().find(|mix| mix.number == number)
     }
 
-    /// The tally this document shows, covering every listed input.
+    /// The tally this document shows, with one digit for each listed input,
+    /// numbered from 1 as vMix's are: input numbers `1..=inputs.len()`.
+    /// A number that a bus or an overlay names beyond them is not covered,
+    /// so [`Tally::get`] returns `None` for it and the length of the tally
+    /// never depends on a number in the document.
     ///
     /// An input is Program (`1`) when it is on [`State::program`] or shown
     /// on any overlay channel, otherwise Preview (`2`) when it is on
@@ -547,15 +551,7 @@ impl State {
                 .iter()
                 .any(|overlay| overlay.input == Some(number))
         };
-        let covered = self
-            .inputs
-            .iter()
-            .map(|input| input.number)
-            .chain(self.program)
-            .chain(self.preview)
-            .chain(self.overlays.iter().filter_map(|overlay| overlay.input))
-            .max()
-            .unwrap_or(0);
+        let covered = u32::try_from(self.inputs.len()).unwrap_or(u32::MAX);
         Tally::from_states((1..=covered).map(|number| {
             if self.program == Some(number) || overlaid(number) {
                 TallyState::Program
