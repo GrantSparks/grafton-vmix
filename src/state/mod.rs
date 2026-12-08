@@ -108,7 +108,10 @@ use std::num::NonZeroU32;
 use std::str::FromStr;
 use std::time::Duration;
 
-use crate::function::{AudioBus, InputRef, MixBus, MixNumber, OutputSlot, OutputSource};
+use crate::function::{
+    AudioBus, InputRef, MixBus, MixNumber, OutputSlot, OutputSource, OverlayChannel,
+    TransitionButton,
+};
 use crate::input_key::InputKey;
 use crate::tally::{Tally, TallyState};
 use crate::vocabulary::{Unrecognised, vocabulary};
@@ -471,12 +474,11 @@ impl State {
         self.preview.and_then(|number| self.numbered(number))
     }
 
-    /// Transition button `number`, 1 to 4. A
-    /// [`TransitionButton`](crate::function::TransitionButton) converts with
-    /// `.into()`.
+    /// Transition button `number`, 1 to 4: a `u32` or a
+    /// [`TransitionButton`].
     #[must_use]
-    pub fn transition(&self, number: impl Into<u32>) -> Option<&Transition> {
-        let number = number.into();
+    pub fn transition(&self, number: impl Number<Transition>) -> Option<&Transition> {
+        let number = number.get();
         self.transitions
             .iter()
             .find(|transition| transition.number == number)
@@ -493,24 +495,22 @@ impl State {
             .find(|output| output.id().as_ref() == Some(&id))
     }
 
-    /// Overlay channel `number`. An
-    /// [`OverlayChannel`](crate::function::OverlayChannel) converts with
-    /// `.into()`; the documents also list channels past 8 (see
-    /// [`Overlay::number`]).
+    /// Overlay channel `number`: a `u32`, since the documents also list
+    /// channels past 8 (see [`Overlay::number`]), or an [`OverlayChannel`].
     #[must_use]
-    pub fn overlay(&self, number: impl Into<u32>) -> Option<&Overlay> {
-        let number = number.into();
+    pub fn overlay(&self, number: impl Number<Overlay>) -> Option<&Overlay> {
+        let number = number.get();
         self.overlays
             .iter()
             .find(|overlay| overlay.number == number)
     }
 
-    /// The mix the document numbers `number`, one of [`State::mixes`]. A
-    /// [`MixNumber`] converts with `.into()`. The main mix, number 1, is
+    /// The mix the document numbers `number`, one of [`State::mixes`]: a
+    /// `u32` or a [`MixNumber`]. The main mix, number 1, is
     /// [`State::program`] and [`State::preview`], and is not listed.
     #[must_use]
-    pub fn mix(&self, number: impl Into<u32>) -> Option<&Mix> {
-        let number = number.into();
+    pub fn mix(&self, number: impl Number<Mix>) -> Option<&Mix> {
+        let number = number.get();
         self.mixes.iter().find(|mix| mix.number == number)
     }
 
@@ -712,6 +712,54 @@ impl From<xml::RawState> for State {
                 .collect(),
         }
     }
+}
+
+/// The number of a numbered row, which [`State::overlay`],
+/// [`State::transition`] and [`State::mix`] take: the `u32` the document
+/// writes, or the typed number the functions take for that row, an
+/// [`OverlayChannel`] for an [`Overlay`], a [`TransitionButton`] for a
+/// [`Transition`] and a [`MixNumber`] for a [`Mix`].
+///
+/// ```
+/// use grafton_vmix::State;
+/// use grafton_vmix::function::OverlayChannel;
+///
+/// let state = State::parse(
+///     r#"<vmix><overlays><overlay number="1">2</overlay></overlays></vmix>"#,
+/// )?;
+/// assert_eq!(state.overlay(1), state.overlay(OverlayChannel::One));
+/// # Ok::<(), grafton_vmix::state::StateError>(())
+/// ```
+///
+/// This crate implements it for those types alone.
+pub trait Number<Row>: sealed::Number<Row> {}
+
+mod sealed {
+    /// The conversion behind [`Number`](super::Number), which only this
+    /// crate can implement.
+    pub trait Number<Row> {
+        /// The row's number as the document writes it.
+        fn get(self) -> u32;
+    }
+}
+
+/// Implement [`Number`] for each row and the types that number it.
+macro_rules! row_numbers {
+    ($($row:ty: $($number:ty),+;)+) => {$($(
+        impl sealed::Number<$row> for $number {
+            fn get(self) -> u32 {
+                u32::from(self)
+            }
+        }
+
+        impl Number<$row> for $number {}
+    )+)+};
+}
+
+row_numbers! {
+    Overlay: u32, OverlayChannel;
+    Transition: u32, TransitionButton;
+    Mix: u32, MixNumber;
 }
 
 /// One input.
@@ -1136,7 +1184,7 @@ pub enum TitleFieldKind {
 #[non_exhaustive]
 pub struct Overlay {
     /// Channel number, from 1. Channels 1 to 8 are the
-    /// [`OverlayChannel`](crate::function::OverlayChannel)s that the
+    /// [`OverlayChannel`]s that the
     /// `OverlayInput` functions address. The captured vMix 29.0.0.47
     /// documents list sixteen channels, and its GT stinger played on
     /// channel 9. 0 if it was missing.

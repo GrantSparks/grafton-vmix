@@ -85,12 +85,9 @@ fn keeps_title_fields_in_document_order_and_the_element_text() {
 #[test]
 fn parses_overlays_transitions_outputs_audio_and_dynamic_slots() {
     let state = State::parse(SAMPLE).unwrap();
-    assert_eq!(state.overlay(1u32).map(|overlay| overlay.input), Some(None));
-    assert_eq!(
-        state.overlay(2u32).map(|overlay| overlay.input),
-        Some(Some(3))
-    );
-    let cube = state.transition(2u32).unwrap();
+    assert_eq!(state.overlay(1).map(|overlay| overlay.input), Some(None));
+    assert_eq!(state.overlay(2).map(|overlay| overlay.input), Some(Some(3)));
+    let cube = state.transition(2).unwrap();
     assert_eq!(cube.effect, Some(TransitionEffect::CubeZoom));
     assert_eq!(cube.duration, Some(Duration::from_secs(1)));
     assert_eq!(state.outputs.len(), 2);
@@ -216,9 +213,9 @@ fn an_unreadable_value_never_fails_the_document() {
     // The input's other values still read.
     assert_eq!(audio.balance, Some(0.0));
     assert_eq!(audio.gain_db, Some(3.0));
-    assert_eq!(state.transition(1u32).unwrap().duration, None);
+    assert_eq!(state.transition(1).unwrap().duration, None);
     assert_eq!(
-        state.transition(2u32).unwrap().duration,
+        state.transition(2).unwrap().duration,
         Some(Duration::from_secs(1))
     );
 }
@@ -415,6 +412,10 @@ fn lookups_take_the_selectors_functions_take() {
     let second = MixNumber::try_from(2).unwrap();
     assert_eq!(state.mix(second).and_then(|mix| mix.preview), Some(3));
     assert_eq!(state.mix(MixNumber::MAIN), None);
+    // A bare number literal selects the same row as the typed number.
+    assert_eq!(state.overlay(2), state.overlay(OverlayChannel::Two));
+    assert_eq!(state.transition(2), state.transition(TransitionButton::Two));
+    assert_eq!(state.mix(2), state.mix(second));
     // Output 1 has no slot, and its id finds it.
     let output1 = OutputId {
         kind: OutputKind::Output,
@@ -956,10 +957,7 @@ fn the_captured_shape_parses_in_full() {
     assert_eq!(state.inputs.len(), 5);
     assert_eq!((state.program, state.preview), (Some(1), Some(2)));
     assert_eq!(state.tally().as_str(), "12001");
-    assert_eq!(
-        state.overlay(2u32).and_then(|overlay| overlay.input),
-        Some(5)
-    );
+    assert_eq!(state.overlay(2).and_then(|overlay| overlay.input), Some(5));
     assert_eq!(state.inputs[4].fields.len(), 2);
     assert_eq!(state.dynamic, Dynamic::default());
 }
@@ -1021,8 +1019,8 @@ fn out_of_range_and_non_finite_numbers_read_as_absent_or_default() {
         [None; 5]
     );
     assert_eq!(audio.muted, Some(false));
-    assert_eq!(state.overlay(1u32).unwrap().input, None);
-    assert_eq!(state.transition(1u32).unwrap().duration, None);
+    assert_eq!(state.overlay(1).unwrap().input, None);
+    assert_eq!(state.transition(1).unwrap().duration, None);
     let master = state.audio.master.unwrap();
     assert_eq!(
         [
@@ -1060,7 +1058,7 @@ fn values_are_read_through_surrounding_whitespace() {
     assert_eq!(audio.muted, Some(true));
     assert_eq!(audio.amplitude, Some(6.25));
     assert_eq!(audio.buses, [MixBus::Master, MixBus::Aux(AudioBus::A)]);
-    assert_eq!(state.overlay(1u32).unwrap().input, Some(3));
+    assert_eq!(state.overlay(1).unwrap().input, Some(3));
 }
 
 #[test]
@@ -1617,8 +1615,8 @@ fn parses_the_other_mixes() {
             },
         ]
     );
-    assert_eq!(state.mix(3u32).and_then(|mix| mix.program), Some(4));
-    assert_eq!(state.mix(4u32), None);
+    assert_eq!(state.mix(3).and_then(|mix| mix.program), Some(4));
+    assert_eq!(state.mix(4), None);
 }
 
 #[test]
@@ -1798,7 +1796,7 @@ Max
     assert_eq!(input.text, "  text  ");
     assert_eq!(input.fields[0].name, "Headline.Text");
     assert_eq!(input.fields[0].value, " Hello ");
-    let transition = state.transition(1u32).unwrap();
+    let transition = state.transition(1).unwrap();
     assert_eq!(transition.effect, Some(TransitionEffect::Fade));
     assert_eq!(transition.duration, Some(Duration::from_millis(500)));
     let output = &state.outputs[0];
@@ -1827,7 +1825,7 @@ fn markup_inside_a_value_reads_as_the_direct_text() {
         (fields[0].value.as_str(), fields[1].value.as_str()),
         ("xy", "")
     );
-    assert_eq!(state.overlay(1u32).unwrap().input, Some(1));
+    assert_eq!(state.overlay(1).unwrap().input, Some(1));
     assert_eq!(state.dynamic.values[0], "ac");
     assert_eq!(state.dynamic.inputs[0], "");
     assert_eq!(state.version, "29");
@@ -1910,7 +1908,7 @@ fn durations_of(state: &State) -> Vec<Option<Duration>> {
     vec![
         input.position,
         input.duration,
-        state.transition(1u32).unwrap().duration,
+        state.transition(1).unwrap().duration,
     ]
 }
 
