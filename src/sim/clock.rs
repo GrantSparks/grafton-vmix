@@ -8,6 +8,7 @@ use super::{
     records::EffectOrigin,
     server::Inner,
     switcher::{Action, State},
+    timing::{REMOVE_INPUT_DELAY, REMOVE_INPUT_SPACING},
 };
 
 /// How the simulator's clock advances.
@@ -74,6 +75,28 @@ impl State {
             let at = self.time.saturating_add(delay);
             self.queue(at, action, origin.clone(), schedule);
         }
+    }
+
+    /// How long after its reply a `RemoveInput` asked for now takes effect:
+    /// [`REMOVE_INPUT_DELAY`], and no sooner than [`REMOVE_INPUT_SPACING`]
+    /// after the last removal, one still to come or one that has taken
+    /// effect, since vMix performs removals one at a time.
+    pub(super) fn removal_delay(&self) -> Duration {
+        // A removal still to come is later than any that has taken effect.
+        let queued = self
+            .pending
+            .iter()
+            .filter(|effect| matches!(effect.action, Action::Remove { .. }))
+            .map(|effect| effect.at)
+            .max();
+        queued
+            .or(self.removed_at)
+            .map_or(REMOVE_INPUT_DELAY, |previous| {
+                previous
+                    .saturating_add(REMOVE_INPUT_SPACING)
+                    .saturating_sub(self.time)
+                    .max(REMOVE_INPUT_DELAY)
+            })
     }
 
     /// Apply everything due by the current time, in order of due time, then

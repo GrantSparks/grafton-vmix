@@ -129,6 +129,22 @@ fn an_output_reads_the_input_or_the_mix_it_shows() {
     assert_eq!(main.mix, Some(0));
     let none = output(r#"<output type="output" number="2" source="Input" inputNumber="0" />"#);
     assert_eq!(none.input, None);
+    // The rows `output-parameters-20261208` shows after `SetOutput2` with
+    // `Value=Mix&Mix=-1` and `Value=Mix&Mix=1000`
+    // (`output2-mix-negative-sweep`, `output2-mix-sweep`): a source that is
+    // a number, read as written, and an input the document of 22 inputs
+    // does not list.
+    let numbered = output(r#"<output type="output" number="2" source="39" />"#);
+    assert_eq!(
+        (numbered.source.as_str(), numbered.input, numbered.mix),
+        ("39", None, None)
+    );
+    let unlisted =
+        output(r#"<output type="output" number="2" source="Input" inputNumber="941" />"#);
+    assert_eq!(
+        (unlisted.source.as_str(), unlisted.input, unlisted.mix),
+        ("Input", Some(941), None)
+    );
 
     // Each number is read through surrounding whitespace, and one that does
     // not read costs only itself.
@@ -260,6 +276,87 @@ fn selected(state: &State, input: impl Into<InputRef>) -> Option<u32> {
     state.find_input(&input.into()).map(|input| input.number)
 }
 
+/// The number of the input `find_input` selects for `token`, which is the
+/// same whichever variant renders the token.
+fn named(state: &State, token: &str) -> Option<u32> {
+    let as_title = selected(state, InputRef::Title(token.to_owned()));
+    let as_key = selected(state, InputRef::Key(token.to_owned()));
+    assert_eq!(as_key, as_title, "{token:?}");
+    as_title
+}
+
+/// One input of a [`listing`]: its number, key, title and short title.
+type Listed<'a> = (u32, &'a str, &'a str, &'a str);
+
+/// Inputs 1 to 3 of the capture fixture, which are NDI cameras, and input 6,
+/// the first of its virtual inputs, which shows camera 1.
+const FIXTURE: [Listed<'static>; 4] = [
+    (
+        1,
+        "4d08c3c4-dfd4-49db-9cf0-6712760c87f8",
+        "NDI Camera1 (Chan 1)",
+        "NDI Camera1 (Chan 1)",
+    ),
+    (
+        2,
+        "7c40a4d9-d8c2-4bdc-b349-b62c8b4edce3",
+        "NDI Camera2 (Chan 1)",
+        "NDI Camera2 (Chan 1)",
+    ),
+    (
+        3,
+        "83d95c97-c3d4-483b-8faa-994ab520024e",
+        "NDI Camera3 (Chan 1)",
+        "NDI Camera3 (Chan 1)",
+    ),
+    (
+        6,
+        "226608ac-4e0b-4b18-8b1c-4a91e8004104",
+        "PTZ - NDI Camera1 (Chan 1)",
+        "NDI Camera1 (Chan 1)",
+    ),
+];
+
+/// The keys of the inputs `added-inputs-20261208` created: the Colour inputs
+/// 23 and 24, the virtual input 25 and the Colour input 26.
+const ADDED: [&str; 4] = [
+    "1a58b4f4-b0c0-4818-ac1c-b358679833bb",
+    "085f3d16-4df1-4e31-bed5-34c05dceedda",
+    "40ebc813-17b2-4bde-971e-95b38b4172bd",
+    "9df4cc9e-ac63-42e5-8fdb-4af370b9704b",
+];
+
+/// A state of [`FIXTURE`] and then `added`, with input 3 on Program and
+/// input 2 on Preview as in the captures.
+fn listing(added: &[Listed<'_>]) -> State {
+    State {
+        program: Some(3),
+        preview: Some(2),
+        inputs: FIXTURE
+            .iter()
+            .chain(added)
+            .map(|&(number, key, title, short_title)| Input {
+                number,
+                key: key.to_owned(),
+                title: title.to_owned(),
+                short_title: short_title.to_owned(),
+                ..Input::default()
+            })
+            .collect(),
+        ..State::default()
+    }
+}
+
+/// A [`listing`] with the two Colour inputs `added-inputs-20261208` started
+/// from: input 23 titled `title`, and input 24 titled `Colour` as vMix
+/// titled it.
+fn titled(title: &str) -> State {
+    listing(&[
+        (23, ADDED[0], title, title),
+        (24, ADDED[1], "Colour", "Colour"),
+    ])
+}
+
 #[test]
 fn finds_inputs_the_way_an_input_parameter_selects_them() {
     let state = State::parse(SAMPLE).unwrap();
@@ -279,87 +376,420 @@ fn finds_inputs_the_way_an_input_parameter_selects_them() {
 }
 
 #[test]
-fn find_input_matches_a_key_in_either_case_and_a_title_as_written() {
-    // Inputs 1 and 2 of the `output-sources-20261207` capture, and a third
-    // whose title is the first's in lower case.
-    let state = State::parse(
-        r#"<vmix><inputs><input key="4d08c3c4-dfd4-49db-9cf0-6712760c87f8" number="1" title="NDI Camera1 (Chan 1)"/><input key="7c40a4d9-d8c2-4bdc-b349-b62c8b4edce3" number="2" title="NDI Camera2 (Chan 1)"/><input key="É" number="3" title="ndi camera1 (chan 1)"/></inputs></vmix>"#,
-    )
-    .unwrap();
-    let key = |key: &str| InputRef::Key(key.into());
-    let title = |title: &str| InputRef::Title(title.into());
-    // `output2-input-key` and `output2-input-key-other-case`.
-    let lower = "4d08c3c4-dfd4-49db-9cf0-6712760c87f8";
-    assert_eq!(selected(&state, key(lower)), Some(1));
-    assert_eq!(selected(&state, key(&lower.to_ascii_uppercase())), Some(1));
+fn find_input_selects_none_for_an_empty_token() {
+    // `output2-input-empty` in `output-parameters-20261208`, and in
+    // `bus-inputs-20261208` `volume-input-empty`, `preview-input-empty`,
+    // `cut-direct-input-empty`, `active-input-empty`, `audio-input-empty`
+    // and `overlay-input-empty`.
+    assert_eq!(named(&listing(&[]), ""), None);
+    // Not even an input that has no key, title or short title.
+    assert_eq!(named(&listing(&[(23, "", "", "")]), ""), None);
+}
+
+#[test]
+fn find_input_reads_a_number_as_vmix_reads_one() {
+    let state = listing(&[]);
+    // In `output-parameters-20261208`: `output2-input`, `output2-input-plus`
+    // and `output2-input-leading-zero`; `1` behind a space, a tab, a line
+    // feed, a vertical tab, a form feed and a carriage return
+    // (`output2-input-leading-space`, `output2-input-leading-tab`,
+    // `output2-input-leading-line-feed`,
+    // `output2-input-leading-vertical-tab`,
+    // `output2-input-leading-form-feed`,
+    // `output2-input-leading-carriage-return`); and `1` before a space and
+    // a tab (`output2-input-trailing-space`, `output2-input-trailing-tab`).
+    for token in [
+        "1", "+1", "01", " 1", "\t1", "\n1", "\u{b}1", "\u{c}1", "\r1", "1 ", "1\t",
+    ] {
+        assert_eq!(named(&state, token), Some(1), "{token:?}");
+    }
+    // `volume-input-plus` and `preview-input-leading-zero` in
+    // `bus-inputs-20261208`.
+    assert_eq!(named(&state, "+2"), Some(2));
+    assert_eq!(named(&state, "03"), Some(3));
+    // `output2-input-unlisted` and `output2-input-negative`: a number no
+    // input has.
+    for token in ["23", "-3"] {
+        assert_eq!(named(&state, token), None, "{token:?}");
+    }
+    // No capture sends these. They read by the same rule: the spellings
+    // combined, and each white space character after the digits.
+    for token in [
+        " +01 ",
+        "\r\n\t1\u{b}\u{c}",
+        "1\n",
+        "1\u{b}",
+        "1\u{c}",
+        "1\r",
+    ] {
+        assert_eq!(named(&state, token), Some(1), "{token:?}");
+    }
+}
+
+#[test]
+fn find_input_selects_the_buses_by_zero_and_minus_one() {
+    // `volume-input-zero` and `volume-input-minus-one` in
+    // `bus-inputs-20261208`, with input 3 on Program and input 2 on Preview:
+    // 0 is the input on Preview and -1 the input on Program.
+    let state = listing(&[]);
+    assert_eq!(selected(&state, 0), Some(2));
+    assert_eq!(named(&state, "-1"), Some(3));
+    // `preview-input-zero-mix` and `preview-input-minus-one-mix`: they are
+    // the buses of the main mix whichever mix a function addresses. With
+    // input 1 on the Preview of `<mix number="2">` and input 2 on its
+    // Program, `PreviewInput` with `Mix=1` took inputs 2 and 3.
+    let mixed = State {
+        mixes: vec![Mix {
+            number: 2,
+            program: Some(2),
+            preview: Some(1),
+        }],
+        ..listing(&[])
+    };
+    assert_eq!(selected(&mixed, 0), Some(2));
+    assert_eq!(named(&mixed, "-1"), Some(3));
+    // The spellings `output-parameters-20261208` shows to be 0
+    // (`output2-input-minus-zero`, `output2-input-plus-zero`,
+    // `output2-input-double-zero`) and -1 (`output2-input-minus-zero-one`,
+    // `output2-input-minus-one-in-spaces`).
+    for token in ["-0", "+0", "00"] {
+        assert_eq!(named(&state, token), Some(2), "{token:?}");
+    }
+    for token in ["-01", " -1 "] {
+        assert_eq!(named(&state, token), Some(3), "{token:?}");
+    }
+    // No capture reads either while its bus holds no input, or holds one the
+    // document does not list. Each then selects none.
+    for (program, preview) in [(None, None), (Some(9), Some(9))] {
+        let state = State {
+            program,
+            preview,
+            ..listing(&[])
+        };
+        assert_eq!(selected(&state, 0), None);
+        assert_eq!(named(&state, "-1"), None);
+    }
+}
+
+#[test]
+fn find_input_never_reads_a_number_as_a_title() {
+    // In `added-inputs-20261208`, with input 23 titled as the token:
+    // `title-later-number` and `title-later-number-behind-zero` showed input
+    // 24, and `title-unlisted-number`, where no input is numbered 25, none.
+    assert_eq!(named(&titled("24"), "24"), Some(24));
+    assert_eq!(named(&titled("024"), "024"), Some(24));
+    assert_eq!(named(&titled("25"), "25"), None);
+    // `title-zero` and `title-minus-one` showed the buses.
+    assert_eq!(named(&titled("0"), "0"), Some(2));
+    assert_eq!(named(&titled("-1"), "-1"), Some(3));
+    // `title-earlier-number`: input 24 titled `23`.
+    let state = listing(&[
+        (23, ADDED[0], "Colour", "Colour"),
+        (24, ADDED[1], "23", "23"),
+    ]);
+    assert_eq!(named(&state, "23"), Some(23));
+    // No capture titles an input with another spelling. By the same rule
+    // each is a number, and none selects the input titled with it: here no
+    // input has the number, and neither bus holds input 23.
+    for token in [
+        "+25",
+        "025",
+        " 25",
+        "\t25",
+        "\n25",
+        "\u{b}25",
+        "\u{c}25",
+        "\r25",
+        "25 ",
+        "25\t",
+        "-3",
+        "-0",
+        "+0",
+        "00",
+        "-01",
+        " -1 ",
+        "2147483647",
+        "-2147483648",
+    ] {
+        assert_ne!(named(&titled(token), token), Some(23), "{token:?}");
+    }
+}
+
+#[test]
+fn find_input_reads_what_is_no_number_as_a_title() {
+    // `title-past-largest-number` in `added-inputs-20261208`: one past the
+    // largest 32-bit integer is no number, and showed the input titled so.
+    assert_eq!(named(&titled("2147483648"), "2147483648"), Some(23));
+    // `InputRef::Number` holds any `u32` and renders that token too, which
+    // then selects by title and not the input a document gives that number.
+    let mut state = titled("2147483648");
+    state.inputs.push(Input {
+        number: 2_147_483_648,
+        ..Input::default()
+    });
+    assert_eq!(selected(&state, 2_147_483_648), Some(23));
+    // What `output-parameters-20261208` shows to be no number, where it
+    // selected nothing: `1` behind a no-break space, `1.0`, `1.5`, `2.5`,
+    // `1e0`, `0x1`, `&H1`, `(1)`, a full-width digit and `1x`
+    // (`output2-input-leading-no-break-space`, `output2-input-fraction`,
+    // `output2-input-half`, `output2-input-next-half`,
+    // `output2-input-exponent`, `output2-input-hexadecimal`,
+    // `output2-input-basic-hexadecimal`, `output2-input-parenthesised`,
+    // `output2-input-full-width`, `output2-input-trailing-letter`). No
+    // capture titles an input with one: by the rule it selects that input.
+    for token in [
+        "\u{a0}1", "1.0", "1.5", "2.5", "1e0", "0x1", "&H1", "(1)", "\u{ff11}", "1x",
+    ] {
+        assert_eq!(named(&listing(&[]), token), None, "{token:?}");
+        assert_eq!(named(&titled(token), token), Some(23), "{token:?}");
+    }
+    // No capture sends these either. By the same rule none is a number: a
+    // sign apart from its digits, two signs, a sign alone, digits apart,
+    // white space that is not one of the six characters, and a number past
+    // 32 bits.
+    for token in [
+        "+ 1",
+        "- 1",
+        "+-1",
+        "--1",
+        "+",
+        "-",
+        "1 1",
+        "\u{2003}1",
+        "1\u{85}",
+        "-2147483649",
+        "99999999999999999999",
+    ] {
+        assert_eq!(named(&titled(token), token), Some(23), "{token:?}");
+    }
+}
+
+#[test]
+fn find_input_reads_a_guid_in_each_of_five_forms_as_a_key() {
+    let state = listing(&[]);
+    // The key of input 1 as `output-parameters-20261208` sent it:
+    // `output2-input-key-without-hyphens`, `output2-input-key`,
+    // `output2-input-key-in-braces`, `output2-input-key-in-parentheses` and
+    // `output2-input-key-hexadecimal-fields`.
+    for token in [
+        "4d08c3c4dfd449db9cf06712760c87f8",
+        "4d08c3c4-dfd4-49db-9cf0-6712760c87f8",
+        "{4d08c3c4-dfd4-49db-9cf0-6712760c87f8}",
+        "(4d08c3c4-dfd4-49db-9cf0-6712760c87f8)",
+        "{0x4d08c3c4,0xdfd4,0x49db,{0x9c,0xf0,0x67,0x12,0x76,0x0c,0x87,0xf8}}",
+    ] {
+        assert_eq!(named(&state, token), Some(1), "{token:?}");
+    }
+    // `output2-input-key-other-case`, `output2-input-key-leading-space`,
+    // `output2-input-key-leading-tab`,
+    // `output2-input-key-leading-no-break-space` and
+    // `output2-input-key-trailing-space`.
+    for token in [
+        "4D08C3C4-DFD4-49DB-9CF0-6712760C87F8",
+        " 4d08c3c4-dfd4-49db-9cf0-6712760c87f8",
+        "\t4d08c3c4-dfd4-49db-9cf0-6712760c87f8",
+        "\u{a0}4d08c3c4-dfd4-49db-9cf0-6712760c87f8",
+        "4d08c3c4-dfd4-49db-9cf0-6712760c87f8 ",
+    ] {
+        assert_eq!(named(&state, token), Some(1), "{token:?}");
+    }
+    // No capture combines them. By the same rule each form reads in either
+    // case and through any Unicode white space around it.
+    for token in [
+        "\u{3000}4D08C3C4DFD449DB9CF06712760C87F8\u{a0}",
+        "\r\n{4D08c3c4-DFD4-49db-9CF0-6712760C87F8}\t ",
+        " (4D08C3C4-dfd4-49DB-9cf0-6712760c87f8) ",
+        "\u{2003}{0x4D08C3C4,0xDFD4,0x49DB,{0x9C,0xF0,0x67,0x12,0x76,0x0C,0x87,0xF8}}\u{85}",
+    ] {
+        assert_eq!(named(&state, token), Some(1), "{token:?}");
+    }
     assert_eq!(
-        selected(&state, key("7C40A4D9-d8c2-4BDC-b349-B62C8B4EDCE3")),
+        named(&state, "{7C40A4D9-D8C2-4BDC-B349-B62C8B4EDCE3}"),
         Some(2)
     );
-    // `output2-input-title` and `output2-input-title-other-case`.
-    assert_eq!(selected(&state, title("NDI Camera1 (Chan 1)")), Some(1));
-    assert_eq!(selected(&state, title("ndi cAMERA1 (cHAN 1)")), None);
-    assert_eq!(selected(&state, title("ndi camera1 (chan 1)")), Some(3));
-    // The variant does not matter: a key in another case selects its input
-    // whichever variant renders it.
-    assert_eq!(
-        selected(&state, title(&lower.to_ascii_uppercase())),
-        Some(1)
-    );
+    // vMix writes a key in lower case with hyphens. A document that spells
+    // one another way still holds that key.
+    let state = listing(&[(23, "{1A58B4F4-B0C0-4818-AC1C-B358679833BB}", "", "")]);
+    assert_eq!(named(&state, ADDED[0]), Some(23));
+}
+
+#[test]
+fn find_input_never_reads_a_guid_as_a_title() {
+    // In `added-inputs-20261208`: `title-later-key`, with input 23 titled
+    // with the key of input 24, and `title-earlier-key`, with input 24
+    // titled with the key of input 23.
+    assert_eq!(named(&titled(ADDED[1]), ADDED[1]), Some(24));
+    let state = listing(&[
+        (23, ADDED[0], "Colour", "Colour"),
+        (24, ADDED[1], ADDED[0], ADDED[0]),
+    ]);
+    assert_eq!(named(&state, ADDED[0]), Some(23));
+    // `title-unlisted-key`: input 23 titled with a GUID that is no input's
+    // key.
+    let unlisted = "0a1b2c3d-0000-4000-8000-00000000cafe";
+    assert_eq!(named(&titled(unlisted), unlisted), None);
+    // No capture titles an input with another spelling of a GUID. By the
+    // same rule each is a key no input has, and none selects the input
+    // titled with it.
+    for token in [
+        "0a1b2c3d00004000800000000000cafe",
+        "{0a1b2c3d-0000-4000-8000-00000000cafe}",
+        "(0a1b2c3d-0000-4000-8000-00000000cafe)",
+        "{0x0a1b2c3d,0x0000,0x4000,{0x80,0x00,0x00,0x00,0x00,0x00,0xca,0xfe}}",
+        "0A1B2C3D-0000-4000-8000-00000000CAFE",
+        " 0a1b2c3d-0000-4000-8000-00000000cafe",
+        "0a1b2c3d-0000-4000-8000-00000000cafe\u{a0}",
+    ] {
+        assert_eq!(named(&titled(token), token), None, "{token:?}");
+    }
+    // What is none of the five forms is no GUID, and selects the input
+    // titled with it: a digit short or over, a letter past `f`, a hyphen out
+    // of place, brackets that do not match or do not close, braces without
+    // hyphens, and white space inside.
+    for token in [
+        "0a1b2c3d00004000800000000000caf",
+        "0a1b2c3d00004000800000000000cafe0",
+        "0a1b2c3d-0000-4000-8000-00000000cafg",
+        "0a1b2c3d0-000-4000-8000-00000000cafe",
+        "{0a1b2c3d-0000-4000-8000-00000000cafe)",
+        "{0a1b2c3d-0000-4000-8000-00000000cafe",
+        "{0a1b2c3d00004000800000000000cafe}",
+        "0a1b2c3d-0000-4000-8000- 00000000cafe",
+    ] {
+        assert_eq!(named(&titled(token), token), Some(23), "{token:?}");
+    }
+}
+
+#[test]
+fn find_input_takes_the_first_input_with_the_title_or_the_short_title() {
+    let state = listing(&[]);
+    // `output2-input-title` in `output-parameters-20261208`: the title of
+    // input 1, which the later virtual input 6 has for its short title.
+    assert_eq!(named(&state, "NDI Camera1 (Chan 1)"), Some(1));
+    assert_eq!(named(&state, "PTZ - NDI Camera1 (Chan 1)"), Some(6));
+    // `output2-input-title-other-case`, `output2-input-title-leading-space`,
+    // `output2-input-title-trailing-space` and `output2-input-blank`: a
+    // title matches only as written.
+    for token in [
+        "ndi cAMERA1 (cHAN 1)",
+        " NDI Camera1 (Chan 1)",
+        "NDI Camera1 (Chan 1) ",
+        " ",
+    ] {
+        assert_eq!(named(&state, token), None, "{token:?}");
+    }
+
+    // In `added-inputs-20261208`: `title-as-added` and `title-shared`, where
+    // inputs 23 and 24 share a title.
+    assert_eq!(named(&titled("Colour"), "Colour"), Some(23));
+    let shared = (24, ADDED[1], "Capture Shared", "Capture Shared");
+    let state = listing(&[(23, ADDED[0], "Capture Shared", "Capture Shared"), shared]);
+    assert_eq!(named(&state, "Capture Shared"), Some(23));
+    // `title-blank`: a title of a single space, as vMix wrote the input.
+    let state = State::parse(
+        r#"<vmix><inputs><input key="1a58b4f4-b0c0-4818-ac1c-b358679833bb" number="23" type="Colour" title=" " shortTitle=" " state="Paused" position="0" duration="0" loop="False"> </input></inputs></vmix>"#,
+    )
+    .unwrap();
+    assert_eq!(named(&state, " "), Some(23));
+    assert_eq!(named(&state, "  "), None);
+
+    // `output2-virtual`: the virtual input 25 by its key and by its title,
+    // as vMix titled it.
+    let colours = [
+        (23, ADDED[0], "Colour", "Colour"),
+        (24, ADDED[1], "Colour", "Colour"),
+    ];
+    let default_virtual = (25, ADDED[2], "Virtual - Colour", "Colour");
+    let state = listing(&[colours[0], colours[1], default_virtual]);
+    assert_eq!(named(&state, ADDED[2]), Some(25));
+    assert_eq!(named(&state, "Virtual - Colour"), Some(25));
+    // `virtual-title`: by its short title, once it was named.
+    let named_virtual = (25, ADDED[2], "Virtual - Capture Shared", "Capture Shared");
+    let state = listing(&[colours[0], colours[1], named_virtual]);
+    assert_eq!(named(&state, "Capture Shared"), Some(25));
+    // `title-earlier-short-title`: the short title of input 25 is the title
+    // of the later input 26.
+    let later = (26, ADDED[3], "Capture Shared", "Capture Shared");
+    let state = listing(&[colours[0], colours[1], named_virtual, later]);
+    assert_eq!(named(&state, "Capture Shared"), Some(25));
+    // `title-earlier-long-title`: the title of input 25 is the title and the
+    // short title of the later input 26.
+    let later = (26, ADDED[3], "Virtual - Colour", "Virtual - Colour");
+    let state = listing(&[colours[0], colours[1], default_virtual, later]);
+    assert_eq!(named(&state, "Virtual - Colour"), Some(25));
+    // No capture sends `Colour` there. By the same rule it is input 23, by
+    // its title, ahead of input 25, whose short title it is.
+    assert_eq!(named(&state, "Colour"), Some(23));
+}
+
+#[test]
+fn find_input_matches_a_key_that_is_no_guid_before_any_title() {
+    // vMix writes every key as a GUID, so no capture shows such a key.
+    let state = State::parse(
+        r#"<vmix><inputs><input key="k1" number="1" title="Same"/><input key="Same" number="2" title="k3"/><input key="k3" number="3" title="Same"/><input key="É" number="4" title="same"/><input key="k5" number="5" title="Other"/><input key="k6" number="6" title="Other"/></inputs></vmix>"#,
+    )
+    .unwrap();
+    // A key is matched before any title, whichever input comes first.
+    assert_eq!(named(&state, "Same"), Some(2));
+    assert_eq!(named(&state, "k3"), Some(3));
+    // It matches in either ASCII case, where a title matches only as
+    // written.
+    assert_eq!(named(&state, "K1"), Some(1));
+    assert_eq!(named(&state, "same"), Some(2));
+    assert_eq!(named(&state, "other"), None);
     // Only ASCII letters match in either case.
-    assert_eq!(selected(&state, key("É")), Some(3));
-    assert_eq!(selected(&state, key("é")), None);
+    assert_eq!(named(&state, "É"), Some(4));
+    assert_eq!(named(&state, "é"), None);
+    // A token that is no input's key selects the first input titled so.
+    assert_eq!(named(&state, "Other"), Some(5));
+
+    // A token that is a number is never a key, as it is never a title.
+    let state = State::parse(
+        r#"<vmix><inputs><input key="2" number="1" title="A"/><input key="-1" number="2" title="0"/><input key="k3" number="3" title="C"/></inputs><preview>3</preview><active>1</active></vmix>"#,
+    )
+    .unwrap();
+    assert_eq!(named(&state, "2"), Some(2));
+    assert_eq!(named(&state, "0"), Some(3));
+    assert_eq!(named(&state, "-1"), Some(1));
+
+    // A key that is a GUID is matched as a GUID only. A token that spells
+    // its hexadecimal fields behind `0X` is no GUID: it is not that key in
+    // another case, and selects the input titled so.
+    let fields = "{0x0a1b2c3d,0x0000,0x4000,{0x80,0x00,0x00,0x00,0x00,0x00,0xca,0xfe}}";
+    let other_case = fields.replace("0x", "0X");
+    let state = listing(&[(23, fields, "Colour", "Colour")]);
+    assert_eq!(named(&state, fields), Some(23));
+    assert_eq!(named(&state, &other_case), None);
+    let state = listing(&[
+        (23, fields, "Colour", "Colour"),
+        (24, ADDED[1], &other_case, &other_case),
+    ]);
+    assert_eq!(named(&state, &other_case), Some(24));
 }
 
 #[test]
-fn find_input_matches_one_namespace_and_takes_the_first_match() {
+fn an_input_converts_to_its_key_or_else_its_number_or_else_its_title() {
     let state = State::parse(
-        r#"<vmix><inputs><input key="k1" number="1" title="Same"/><input key="Same" number="2" title="3"/><input key="k3" number="3" title="Same"/><input key="" number="4" title="k1"/></inputs></vmix>"#,
-    )
-    .unwrap();
-    // The variant does not matter, only the token it renders.
-    assert_eq!(selected(&state, InputRef::Title("k1".into())), Some(1));
-    assert_eq!(selected(&state, InputRef::Key("Same".into())), Some(1));
-    assert_eq!(selected(&state, InputRef::Title("Same".into())), Some(1));
-    // A token that is a number and a title selects whichever comes first.
-    assert_eq!(selected(&state, InputRef::Title("3".into())), Some(2));
-    assert_eq!(selected(&state, 3), Some(2));
-    // A number selects only in its decimal form.
-    assert_eq!(selected(&state, InputRef::Title("01".into())), None);
-    assert_eq!(selected(&state, InputRef::Title("+1".into())), None);
-    assert_eq!(selected(&state, 0), None);
-}
-
-#[test]
-fn find_input_selects_by_zero_or_minus_one_only_as_a_key_or_a_title() {
-    // No capture sends `Input=0` or `Input=-1`, which vMix documents as
-    // Preview and the active input: here neither selects a bus.
-    let state = State::parse(
-        r#"<vmix><inputs><input key="k1" number="1" title="A"/><input key="k2" number="2" title="B"/></inputs><preview>2</preview><active>1</active></vmix>"#,
-    )
-    .unwrap();
-    assert_eq!(selected(&state, 0), None);
-    assert_eq!(selected(&state, InputRef::Title("-1".into())), None);
-    // Each selects the input it is the key or the title of.
-    let state = State::parse(
-        r#"<vmix><inputs><input key="k1" number="1" title="A"/><input key="-1" number="2" title="0"/></inputs><preview>1</preview><active>1</active></vmix>"#,
-    )
-    .unwrap();
-    assert_eq!(selected(&state, 0), Some(2));
-    assert_eq!(selected(&state, InputRef::Key("-1".into())), Some(2));
-}
-
-#[test]
-fn an_input_converts_to_its_key_or_else_its_number() {
-    let state = State::parse(
-        r#"<vmix><inputs><input key="k1" number="1" title="A"/><input number="2" title="B"/></inputs></vmix>"#,
+        r#"<vmix><inputs><input key="k1" number="1" title="A"/><input number="2" title="B"/><input title="C"/><input/></inputs><preview>1</preview></vmix>"#,
     )
     .unwrap();
     assert_eq!(InputRef::from(&state.inputs[0]), InputRef::Key("k1".into()));
     assert_eq!(InputRef::from(&state.inputs[1]), InputRef::Number(2));
-    for input in &state.inputs {
+    // Without a number an input reads as number 0, the token of Preview: it
+    // is named by its title, and selects itself and not the input on Preview.
+    assert_eq!(
+        InputRef::from(&state.inputs[2]),
+        InputRef::Title("C".into())
+    );
+    for input in &state.inputs[..3] {
         assert_eq!(state.find_input(&input.into()), Some(input));
     }
+    // An input with nothing to name it converts to a token that selects none.
+    assert_eq!(
+        InputRef::from(&state.inputs[3]),
+        InputRef::Title(String::new())
+    );
+    assert_eq!(state.find_input(&(&state.inputs[3]).into()), None);
 }
 
 #[test]
@@ -825,6 +1255,41 @@ fn unique_state_rejects_duplicate_input_keys_but_accepts_repeated_titles() {
         make_document(r#"<input number="1" key="É"/><input number="2" key="é"/>"#.to_owned());
     let state = State::parse_unique(&accented).unwrap();
     assert_eq!(selected(&state, InputRef::Key("é".into())), Some(2));
+
+    // Two keys that spell one GUID repeat a key, in whichever form and
+    // case each is written: `find_input` reads each as that GUID, and
+    // selects the first input by either.
+    let guid = "4d08c3c4-dfd4-49db-9cf0-6712760c87f8";
+    for spelling in [
+        "4d08c3c4-dfd4-49db-9cf0-6712760c87f8",
+        "4D08C3C4-DFD4-49DB-9CF0-6712760C87F8",
+        "4d08c3c4dfd449db9cf06712760c87f8",
+        "{4d08c3c4-dfd4-49db-9cf0-6712760c87f8}",
+        "(4D08C3C4-dfd4-49db-9cf0-6712760c87f8)",
+        "{0x4d08c3c4,0xdfd4,0x49db,{0x9c,0xf0,0x67,0x12,0x76,0x0c,0x87,0xf8}}",
+    ] {
+        let document = make_document(format!(
+            r#"<input number="1" key="{guid}"/><input number="2" key="{spelling}"/>"#
+        ));
+        let lenient = State::parse(&document).unwrap();
+        assert_eq!(
+            selected(&lenient, InputRef::Key(spelling.into())),
+            Some(1),
+            "{spelling:?}"
+        );
+        assert_eq!(
+            State::parse_unique(&document).unwrap_err().message(),
+            format!("duplicate vMix state input key {guid:?}"),
+            "{spelling:?}"
+        );
+    }
+    // Another GUID is another key, and so is a key that is no GUID.
+    let distinct = make_document(format!(
+        r#"<input number="1" key="{guid}"/><input number="2" key="4d08c3c4-dfd4-49db-9cf0-6712760c87f9"/><input number="3" key="{guid}x"/>"#
+    ));
+    let state = State::parse_unique(&distinct).unwrap();
+    assert_eq!(selected(&state, InputRef::Key(guid.into())), Some(1));
+    assert_eq!(selected(&state, InputRef::Key(format!("{guid}x"))), Some(3));
 }
 
 #[test]

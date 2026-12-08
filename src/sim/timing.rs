@@ -18,6 +18,12 @@ use std::time::Duration;
 /// `cut-with-preview-input` in `gaps-20261206` swapped after the documents
 /// read 2.8 ms and 1.7 ms after the command and before those requested
 /// 100.07 ms after it, which this and the late variant fit.
+///
+/// One captured `CutDirect` was later than this. In `bus-inputs-20261208`
+/// the cut of `cut-direct-input-zero` came before the read 26.0 ms after the
+/// command, and that of `cut-direct-input-missing` after the document asked
+/// for 26.2 ms after the command and before the read 101.3 ms after it. One
+/// case does not show that a `CutDirect` without `Input` is always late.
 pub(super) const CUT_DELAY: Duration = Duration::from_millis(20);
 
 /// When a `Cut` swaps the buses with [`BareCutTiming::Late`]: the
@@ -29,10 +35,40 @@ const LATE_BARE_CUT_DELAY: Duration = Duration::from_millis(50);
 /// (`fade-black-off`).
 const FADE_TO_BLACK_ON_DELAY: Duration = Duration::from_millis(20);
 
-/// How long `AddInput` takes, characterised by `catalog-20261123`. In real
-/// time the reply waits this long, and the new input appears this long after
-/// the reply.
-pub(super) const ADD_INPUT_DELAY: Duration = Duration::from_millis(160);
+/// How long vMix takes to reply to `AddInput` and `CreateVirtualInput`:
+/// 102 ms in `catalog-20261123`, and 118 ms to 143 ms in
+/// `added-inputs-20261208`. In real time the reply waits this long. The new
+/// input is listed when the reply is sent: the document each session read a
+/// millisecond or two after the reply lists it, and the TALLY push for it
+/// follows the reply at once.
+pub(super) const ADD_INPUT_REPLY_DELAY: Duration = Duration::from_millis(125);
+
+/// When `RemoveInput` takes effect. In `output2-renumbered` and
+/// `output2-removed` of `added-inputs-20261208` the document read 27 ms
+/// after the reply still listed the input and the one read 101 ms after it
+/// did not, with `ACTS OK InputPlaying <n> 0` read just before that
+/// document. The capture reads its connection only as it asks for a
+/// document, so a push between two documents arrived at some time between
+/// them: this is a time inside that window, and inside the one below.
+pub(super) const REMOVE_INPUT_DELAY: Duration = Duration::from_millis(65);
+
+/// How long after a removal its TALLY push follows. In the two scenarios
+/// above it came after the document read 101 ms after the reply and before
+/// the one asked for at 250 ms. Of the two removals their restore steps
+/// sent together, the first's came between the documents read 111 ms and
+/// 165 ms after the reply, and the second's 350.5 ms after the first
+/// command, as the capture was reading.
+pub(super) const REMOVE_INPUT_TALLY_DELAY: Duration = Duration::from_millis(85);
+
+/// The least time between two removals. Of the two removals sent together
+/// above, the first took effect between the documents read 57 ms and 111
+/// ms after its reply and the second between those read 218 ms and 272 ms
+/// after it. With the two delays above, this places every push and every
+/// document of those removals where the capture read it. No capture asks
+/// for a removal after another has taken effect and before this long has
+/// passed: the simulator keeps those two as far apart, so that it performs
+/// no two removals closer together than vMix was seen to.
+pub(super) const REMOVE_INPUT_SPACING: Duration = Duration::from_millis(200);
 
 /// When an unconfigured `StartStreaming` sends `ACTS OK Streaming 0` with
 /// [`UnconfiguredStreamingNotification::StoppedAfterDelay`]: the
@@ -48,10 +84,6 @@ pub(super) const OVERLAY_OUT_DELAY: Duration = Duration::from_millis(530);
 /// How long a stinger without a configured GT source runs: the
 /// `stinger-unconfigured` scenario of `drive-20261123-corrected`.
 pub(super) const STINGER_DURATION: Duration = Duration::from_millis(500);
-
-/// When the effect of a FUNCTION without a measured delay applies: just
-/// after its acknowledgment.
-pub(super) const AFTER_ACKNOWLEDGMENT: Duration = Duration::from_millis(1);
 
 /// The representative bus swap time for a named transition without `Duration`,
 /// independent of the transition buttons' durations. In `gaps-20261206`,

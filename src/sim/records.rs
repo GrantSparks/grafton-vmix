@@ -177,7 +177,8 @@ pub struct AppliedEffect {
 }
 
 /// What an [`AppliedEffect`] changed. Inputs are numbers as the document
-/// listed them when the effect applied.
+/// listed them when the effect applied, but for the input of
+/// [`EffectKind::Output`], which is the number in the output's row.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -196,6 +197,22 @@ pub enum EffectKind {
     /// `input` was cut to Program.
     Cut {
         /// The input now on Program.
+        input: u32,
+    },
+    /// `input` was selected on the preview of mix `mix`, one the document
+    /// lists besides the main mix.
+    MixPreview {
+        /// The mix's number in the document, from 2.
+        mix: u32,
+        /// The input now on its preview.
+        input: u32,
+    },
+    /// `input` was put on mix `mix`, one the document lists besides the main
+    /// mix: it is what the mix shows.
+    MixProgram {
+        /// The mix's number in the document, from 2.
+        mix: u32,
+        /// The input the mix now shows.
         input: u32,
     },
     /// A transition of `input` to Program started: it joins the Program
@@ -267,7 +284,10 @@ pub enum EffectKind {
         /// Whether it is on now.
         on: bool,
     },
-    /// `input` was retitled.
+    /// `input` was named, or its own name was taken away. A Virtual input
+    /// made from it that has no name of its own is retitled with it. A
+    /// request that leaves the input's name and every title as they were
+    /// changes nothing and is not recorded.
     Rename {
         /// The input.
         input: u32,
@@ -307,6 +327,13 @@ pub enum EffectKind {
         /// Its number.
         input: u32,
     },
+    /// A Virtual input was made from input `source` and added as `input`.
+    AddVirtual {
+        /// Its number.
+        input: u32,
+        /// The input it was made from.
+        source: u32,
+    },
     /// The document was saved as preset `path`.
     SavePreset {
         /// The preset path, as the command gave it.
@@ -325,10 +352,14 @@ pub enum EffectKind {
         /// The row's `number`, among the outputs of its type.
         number: u32,
         /// The row's `source`, as vMix spells it: `Output`, `Preview`,
-        /// `MultiView`, `Replay`, `Input` or `Mix`.
+        /// `MultiView`, `Replay`, `Input` or `Mix`, or the number vMix
+        /// writes there for a negative `Mix`.
         source: String,
-        /// The input a source of `Input` shows, the row's `inputNumber`;
-        /// `None` for any other source.
+        /// The row's `inputNumber`, the input a source of `Input` shows;
+        /// `None` for any other source. vMix writes the number whether or
+        /// not the document lists an input with it: `SetOutput2` with
+        /// `Value=Mix&Mix=1000` left `inputNumber="941"` in a document of
+        /// 22 inputs (`output2-mix-sweep` in `output-parameters-20261208`).
         input: Option<u32>,
         /// The row's `mix`, the mix a source of `Mix` shows; `None` for any
         /// other source.

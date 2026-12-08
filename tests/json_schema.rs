@@ -604,6 +604,12 @@ mod sim {
         ] {
             check(&EffectKind::GtStinger { source: 2, phase });
         }
+        check(&EffectKind::MixPreview { mix: 2, input: 4 });
+        check(&EffectKind::MixProgram { mix: 2, input: 4 });
+        check(&EffectKind::AddVirtual {
+            input: 25,
+            source: 23,
+        });
         check(&Direction::Sent);
         check(&Direction::Received);
     }

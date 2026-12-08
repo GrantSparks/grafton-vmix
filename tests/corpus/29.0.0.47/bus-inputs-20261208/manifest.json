@@ -1,0 +1,1899 @@
+{
+  "schemaVersion": 1,
+  "mode": "driveBusInputs",
+  "host": "vmix.example",
+  "port": 8099,
+  "subscriptions": [
+    "TALLY",
+    "ACTS"
+  ],
+  "buses": {
+    "program": 3,
+    "preview": 2
+  },
+  "level": 50,
+  "mute": "AudioOn",
+  "unlisted": 23,
+  "spare": 4,
+  "mix": {
+    "number": 2,
+    "program": 2,
+    "preview": 1
+  },
+  "sampleOffsetsMs": [
+    0,
+    25,
+    100,
+    250,
+    650,
+    1150
+  ],
+  "scenarios": [
+    {
+      "name": "volume-input-zero",
+      "command": "FUNCTION SetVolume Input=0&Value=50",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1337698,
+          "transcriptRow": 14
+        },
+        {
+          "elapsedNs": 28235140,
+          "transcriptRow": 17
+        },
+        {
+          "elapsedNs": 101523883,
+          "transcriptRow": 20
+        },
+        {
+          "elapsedNs": 251804487,
+          "transcriptRow": 23
+        },
+        {
+          "elapsedNs": 652035287,
+          "transcriptRow": 26
+        },
+        {
+          "elapsedNs": 1152798447,
+          "transcriptRow": 29
+        }
+      ],
+      "changes": [
+        {
+          "what": "input2.volume",
+          "was": "100",
+          "now": "6.25"
+        }
+      ],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [
+        "FUNCTION SetVolume Input=2&Value=100"
+      ],
+      "events": [
+        "ACTS OK InputVolume 2 0.0625",
+        "ACTS OK InputVolume 2 1"
+      ],
+      "transcriptStart": 9,
+      "restoreStart": 30,
+      "transcriptEnd": 39,
+      "restored": true
+    },
+    {
+      "name": "volume-input-minus-one",
+      "command": "FUNCTION SetVolume Input=%2D1&Value=50",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1345912,
+          "transcriptRow": 44
+        },
+        {
+          "elapsedNs": 26750322,
+          "transcriptRow": 47
+        },
+        {
+          "elapsedNs": 101847839,
+          "transcriptRow": 50
+        },
+        {
+          "elapsedNs": 252140404,
+          "transcriptRow": 53
+        },
+        {
+          "elapsedNs": 651478086,
+          "transcriptRow": 56
+        },
+        {
+          "elapsedNs": 1151832439,
+          "transcriptRow": 59
+        }
+      ],
+      "changes": [
+        {
+          "what": "input3.volume",
+          "was": "100",
+          "now": "6.25"
+        }
+      ],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [
+        "FUNCTION SetVolume Input=3&Value=100"
+      ],
+      "events": [
+        "ACTS OK InputVolume 3 0.0625",
+        "ACTS OK InputVolume 3 1"
+      ],
+      "transcriptStart": 39,
+      "restoreStart": 60,
+      "transcriptEnd": 69,
+      "restored": true
+    },
+    {
+      "name": "volume-input-missing",
+      "command": "FUNCTION SetVolume Value=50",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1354953,
+          "transcriptRow": 74
+        },
+        {
+          "elapsedNs": 26967615,
+          "transcriptRow": 77
+        },
+        {
+          "elapsedNs": 101934020,
+          "transcriptRow": 80
+        },
+        {
+          "elapsedNs": 251481947,
+          "transcriptRow": 83
+        },
+        {
+          "elapsedNs": 652239031,
+          "transcriptRow": 86
+        },
+        {
+          "elapsedNs": 1152047277,
+          "transcriptRow": 89
+        }
+      ],
+      "changes": [
+        {
+          "what": "input2.volume",
+          "was": "100",
+          "now": "6.25"
+        }
+      ],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [
+        "FUNCTION SetVolume Input=2&Value=100"
+      ],
+      "events": [
+        "ACTS OK InputVolume 2 0.0625",
+        "ACTS OK InputVolume 2 1"
+      ],
+      "transcriptStart": 69,
+      "restoreStart": 90,
+      "transcriptEnd": 99,
+      "restored": true
+    },
+    {
+      "name": "volume-input-empty",
+      "command": "FUNCTION SetVolume Input=&Value=50",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1233836,
+          "transcriptRow": 103
+        },
+        {
+          "elapsedNs": 26689577,
+          "transcriptRow": 106
+        },
+        {
+          "elapsedNs": 101834859,
+          "transcriptRow": 109
+        },
+        {
+          "elapsedNs": 251822382,
+          "transcriptRow": 112
+        },
+        {
+          "elapsedNs": 651726123,
+          "transcriptRow": 115
+        },
+        {
+          "elapsedNs": 1151948808,
+          "transcriptRow": 118
+        }
+      ],
+      "changes": [],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [],
+      "events": [],
+      "transcriptStart": 99,
+      "restoreStart": 119,
+      "transcriptEnd": 125,
+      "restored": true
+    },
+    {
+      "name": "volume-input-unlisted",
+      "command": "FUNCTION SetVolume Input=23&Value=50",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1471835,
+          "transcriptRow": 129
+        },
+        {
+          "elapsedNs": 26679929,
+          "transcriptRow": 132
+        },
+        {
+          "elapsedNs": 101705913,
+          "transcriptRow": 135
+        },
+        {
+          "elapsedNs": 252975623,
+          "transcriptRow": 138
+        },
+        {
+          "elapsedNs": 651547366,
+          "transcriptRow": 141
+        },
+        {
+          "elapsedNs": 1151603807,
+          "transcriptRow": 144
+        }
+      ],
+      "changes": [],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [],
+      "events": [],
+      "transcriptStart": 125,
+      "restoreStart": 145,
+      "transcriptEnd": 151,
+      "restored": true
+    },
+    {
+      "name": "volume-input-unlisted-fraction",
+      "command": "FUNCTION SetVolume Input=23&Value=50%2E5",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1295968,
+          "transcriptRow": 155
+        },
+        {
+          "elapsedNs": 26726783,
+          "transcriptRow": 158
+        },
+        {
+          "elapsedNs": 101767664,
+          "transcriptRow": 161
+        },
+        {
+          "elapsedNs": 252129142,
+          "transcriptRow": 164
+        },
+        {
+          "elapsedNs": 651979054,
+          "transcriptRow": 167
+        },
+        {
+          "elapsedNs": 1151615512,
+          "transcriptRow": 170
+        }
+      ],
+      "changes": [],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [],
+      "events": [],
+      "transcriptStart": 151,
+      "restoreStart": 171,
+      "transcriptEnd": 177,
+      "restored": true
+    },
+    {
+      "name": "volume-input-plus",
+      "command": "FUNCTION SetVolume Input=%2B2&Value=50",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1321558,
+          "transcriptRow": 182
+        },
+        {
+          "elapsedNs": 26662251,
+          "transcriptRow": 185
+        },
+        {
+          "elapsedNs": 101795534,
+          "transcriptRow": 188
+        },
+        {
+          "elapsedNs": 251775775,
+          "transcriptRow": 191
+        },
+        {
+          "elapsedNs": 651886402,
+          "transcriptRow": 194
+        },
+        {
+          "elapsedNs": 1152910182,
+          "transcriptRow": 197
+        }
+      ],
+      "changes": [
+        {
+          "what": "input2.volume",
+          "was": "100",
+          "now": "6.25"
+        }
+      ],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [
+        "FUNCTION SetVolume Input=2&Value=100"
+      ],
+      "events": [
+        "ACTS OK InputVolume 2 0.0625",
+        "ACTS OK InputVolume 2 1"
+      ],
+      "transcriptStart": 177,
+      "restoreStart": 198,
+      "transcriptEnd": 207,
+      "restored": true
+    },
+    {
+      "name": "preview-input-zero",
+      "command": "FUNCTION PreviewInput Input=0",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1199287,
+          "transcriptRow": 212
+        },
+        {
+          "elapsedNs": 26455211,
+          "transcriptRow": 215
+        },
+        {
+          "elapsedNs": 101833905,
+          "transcriptRow": 218
+        },
+        {
+          "elapsedNs": 252345568,
+          "transcriptRow": 221
+        },
+        {
+          "elapsedNs": 651604071,
+          "transcriptRow": 224
+        },
+        {
+          "elapsedNs": 1151630168,
+          "transcriptRow": 227
+        }
+      ],
+      "changes": [],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [],
+      "events": [
+        "TALLY OK 0210000000000000000000"
+      ],
+      "transcriptStart": 207,
+      "restoreStart": 228,
+      "transcriptEnd": 234,
+      "restored": true
+    },
+    {
+      "name": "preview-input-minus-one",
+      "command": "FUNCTION PreviewInput Input=%2D1",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1390937,
+          "transcriptRow": 241
+        },
+        {
+          "elapsedNs": 26579405,
+          "transcriptRow": 244
+        },
+        {
+          "elapsedNs": 101430849,
+          "transcriptRow": 247
+        },
+        {
+          "elapsedNs": 251711683,
+          "transcriptRow": 250
+        },
+        {
+          "elapsedNs": 651765036,
+          "transcriptRow": 253
+        },
+        {
+          "elapsedNs": 1152006605,
+          "transcriptRow": 256
+        }
+      ],
+      "changes": [
+        {
+          "what": "preview",
+          "was": "2",
+          "now": "3"
+        }
+      ],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [
+        "FUNCTION PreviewInput Input=2"
+      ],
+      "events": [
+        "ACTS OK InputPreview 2 0",
+        "ACTS OK InputPreview 3 1",
+        "TALLY OK 0010000000000000000000",
+        "ACTS OK InputPreview 3 0",
+        "ACTS OK InputPreview 2 1",
+        "TALLY OK 0210000000000000000000"
+      ],
+      "transcriptStart": 234,
+      "restoreStart": 257,
+      "transcriptEnd": 268,
+      "restored": true
+    },
+    {
+      "name": "preview-input-missing",
+      "command": "FUNCTION PreviewInput",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1241137,
+          "transcriptRow": 272
+        },
+        {
+          "elapsedNs": 26578448,
+          "transcriptRow": 276
+        },
+        {
+          "elapsedNs": 101562811,
+          "transcriptRow": 279
+        },
+        {
+          "elapsedNs": 252265327,
+          "transcriptRow": 282
+        },
+        {
+          "elapsedNs": 651795036,
+          "transcriptRow": 285
+        },
+        {
+          "elapsedNs": 1152009382,
+          "transcriptRow": 288
+        }
+      ],
+      "changes": [],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [],
+      "events": [
+        "TALLY OK 0210000000000000000000"
+      ],
+      "transcriptStart": 268,
+      "restoreStart": 289,
+      "transcriptEnd": 295,
+      "restored": true
+    },
+    {
+      "name": "preview-input-empty",
+      "command": "FUNCTION PreviewInput Input=",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1128664,
+          "transcriptRow": 299
+        },
+        {
+          "elapsedNs": 26437859,
+          "transcriptRow": 302
+        },
+        {
+          "elapsedNs": 101402127,
+          "transcriptRow": 305
+        },
+        {
+          "elapsedNs": 251790043,
+          "transcriptRow": 308
+        },
+        {
+          "elapsedNs": 651776372,
+          "transcriptRow": 311
+        },
+        {
+          "elapsedNs": 1151739156,
+          "transcriptRow": 314
+        }
+      ],
+      "changes": [],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [],
+      "events": [],
+      "transcriptStart": 295,
+      "restoreStart": 315,
+      "transcriptEnd": 321,
+      "restored": true
+    },
+    {
+      "name": "preview-input-leading-zero",
+      "command": "FUNCTION PreviewInput Input=03",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 2921354,
+          "transcriptRow": 328
+        },
+        {
+          "elapsedNs": 27033385,
+          "transcriptRow": 331
+        },
+        {
+          "elapsedNs": 102050399,
+          "transcriptRow": 334
+        },
+        {
+          "elapsedNs": 251565841,
+          "transcriptRow": 337
+        },
+        {
+          "elapsedNs": 652013538,
+          "transcriptRow": 340
+        },
+        {
+          "elapsedNs": 1151826368,
+          "transcriptRow": 343
+        }
+      ],
+      "changes": [
+        {
+          "what": "preview",
+          "was": "2",
+          "now": "3"
+        }
+      ],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [
+        "FUNCTION PreviewInput Input=2"
+      ],
+      "events": [
+        "ACTS OK InputPreview 2 0",
+        "ACTS OK InputPreview 3 1",
+        "TALLY OK 0010000000000000000000",
+        "ACTS OK InputPreview 3 0",
+        "ACTS OK InputPreview 2 1",
+        "TALLY OK 0210000000000000000000"
+      ],
+      "transcriptStart": 321,
+      "restoreStart": 344,
+      "transcriptEnd": 355,
+      "restored": true
+    },
+    {
+      "name": "cut-direct-input-zero",
+      "command": "FUNCTION CutDirect Input=0",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1392606,
+          "transcriptRow": 359
+        },
+        {
+          "elapsedNs": 27668184,
+          "transcriptRow": 365
+        },
+        {
+          "elapsedNs": 101621643,
+          "transcriptRow": 368
+        },
+        {
+          "elapsedNs": 251498933,
+          "transcriptRow": 371
+        },
+        {
+          "elapsedNs": 651680232,
+          "transcriptRow": 374
+        },
+        {
+          "elapsedNs": 1152427368,
+          "transcriptRow": 377
+        }
+      ],
+      "changes": [
+        {
+          "what": "program",
+          "was": "3",
+          "now": "2"
+        }
+      ],
+      "settledBySample": 1,
+      "outsidePicture": false,
+      "restoredBy": [
+        "FUNCTION CutDirect Input=3"
+      ],
+      "events": [
+        "ACTS OK Input 3 0",
+        "ACTS OK Input 2 1",
+        "TALLY OK 0100000000000000000000",
+        "ACTS OK Input 2 0",
+        "ACTS OK Input 3 1",
+        "TALLY OK 0210000000000000000000"
+      ],
+      "transcriptStart": 355,
+      "restoreStart": 378,
+      "transcriptEnd": 392,
+      "restored": true
+    },
+    {
+      "name": "cut-direct-input-minus-one",
+      "command": "FUNCTION CutDirect Input=%2D1",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1387302,
+          "transcriptRow": 396
+        },
+        {
+          "elapsedNs": 26580354,
+          "transcriptRow": 399
+        },
+        {
+          "elapsedNs": 101718366,
+          "transcriptRow": 402
+        },
+        {
+          "elapsedNs": 251841719,
+          "transcriptRow": 405
+        },
+        {
+          "elapsedNs": 651774334,
+          "transcriptRow": 408
+        },
+        {
+          "elapsedNs": 1151783893,
+          "transcriptRow": 411
+        }
+      ],
+      "changes": [],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [],
+      "events": [],
+      "transcriptStart": 392,
+      "restoreStart": 412,
+      "transcriptEnd": 418,
+      "restored": true
+    },
+    {
+      "name": "cut-direct-input-missing",
+      "command": "FUNCTION CutDirect",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1458357,
+          "transcriptRow": 422
+        },
+        {
+          "elapsedNs": 26732726,
+          "transcriptRow": 425
+        },
+        {
+          "elapsedNs": 101636031,
+          "transcriptRow": 431
+        },
+        {
+          "elapsedNs": 252831669,
+          "transcriptRow": 434
+        },
+        {
+          "elapsedNs": 651627753,
+          "transcriptRow": 437
+        },
+        {
+          "elapsedNs": 1152317768,
+          "transcriptRow": 440
+        }
+      ],
+      "changes": [
+        {
+          "what": "program",
+          "was": "3",
+          "now": "2"
+        }
+      ],
+      "settledBySample": 2,
+      "outsidePicture": false,
+      "restoredBy": [
+        "FUNCTION CutDirect Input=3"
+      ],
+      "events": [
+        "ACTS OK Input 3 0",
+        "ACTS OK Input 2 1",
+        "TALLY OK 0100000000000000000000",
+        "ACTS OK Input 2 0",
+        "ACTS OK Input 3 1",
+        "TALLY OK 0210000000000000000000"
+      ],
+      "transcriptStart": 418,
+      "restoreStart": 441,
+      "transcriptEnd": 455,
+      "restored": true
+    },
+    {
+      "name": "cut-direct-input-empty",
+      "command": "FUNCTION CutDirect Input=",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1233206,
+          "transcriptRow": 459
+        },
+        {
+          "elapsedNs": 26607340,
+          "transcriptRow": 462
+        },
+        {
+          "elapsedNs": 101765098,
+          "transcriptRow": 465
+        },
+        {
+          "elapsedNs": 251586428,
+          "transcriptRow": 468
+        },
+        {
+          "elapsedNs": 651576673,
+          "transcriptRow": 471
+        },
+        {
+          "elapsedNs": 1151753294,
+          "transcriptRow": 474
+        }
+      ],
+      "changes": [],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [],
+      "events": [],
+      "transcriptStart": 455,
+      "restoreStart": 475,
+      "transcriptEnd": 481,
+      "restored": true
+    },
+    {
+      "name": "cut-direct-input-unlisted",
+      "command": "FUNCTION CutDirect Input=23",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 2098617,
+          "transcriptRow": 485
+        },
+        {
+          "elapsedNs": 26705970,
+          "transcriptRow": 488
+        },
+        {
+          "elapsedNs": 101687323,
+          "transcriptRow": 491
+        },
+        {
+          "elapsedNs": 251934868,
+          "transcriptRow": 494
+        },
+        {
+          "elapsedNs": 651590663,
+          "transcriptRow": 497
+        },
+        {
+          "elapsedNs": 1151639083,
+          "transcriptRow": 500
+        }
+      ],
+      "changes": [],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [],
+      "events": [],
+      "transcriptStart": 481,
+      "restoreStart": 501,
+      "transcriptEnd": 507,
+      "restored": true
+    },
+    {
+      "name": "active-input-number",
+      "command": "FUNCTION ActiveInput Input=4",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1355442,
+          "transcriptRow": 514
+        },
+        {
+          "elapsedNs": 26507104,
+          "transcriptRow": 517
+        },
+        {
+          "elapsedNs": 101692950,
+          "transcriptRow": 520
+        },
+        {
+          "elapsedNs": 251573203,
+          "transcriptRow": 523
+        },
+        {
+          "elapsedNs": 651824847,
+          "transcriptRow": 526
+        },
+        {
+          "elapsedNs": 1152439644,
+          "transcriptRow": 529
+        }
+      ],
+      "changes": [
+        {
+          "what": "program",
+          "was": "3",
+          "now": "4"
+        }
+      ],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [
+        "FUNCTION CutDirect Input=3"
+      ],
+      "events": [
+        "ACTS OK Input 3 0",
+        "ACTS OK Input 4 1",
+        "TALLY OK 0201000000000000000000",
+        "ACTS OK Input 4 0",
+        "ACTS OK Input 3 1",
+        "TALLY OK 0210000000000000000000"
+      ],
+      "transcriptStart": 507,
+      "restoreStart": 530,
+      "transcriptEnd": 544,
+      "restored": true
+    },
+    {
+      "name": "active-input-zero",
+      "command": "FUNCTION ActiveInput Input=0",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1412244,
+          "transcriptRow": 551
+        },
+        {
+          "elapsedNs": 26974114,
+          "transcriptRow": 554
+        },
+        {
+          "elapsedNs": 101476958,
+          "transcriptRow": 557
+        },
+        {
+          "elapsedNs": 253094950,
+          "transcriptRow": 560
+        },
+        {
+          "elapsedNs": 651794985,
+          "transcriptRow": 563
+        },
+        {
+          "elapsedNs": 1151893466,
+          "transcriptRow": 566
+        }
+      ],
+      "changes": [
+        {
+          "what": "program",
+          "was": "3",
+          "now": "2"
+        }
+      ],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [
+        "FUNCTION CutDirect Input=3"
+      ],
+      "events": [
+        "ACTS OK Input 3 0",
+        "ACTS OK Input 2 1",
+        "TALLY OK 0100000000000000000000",
+        "ACTS OK Input 2 0",
+        "ACTS OK Input 3 1",
+        "TALLY OK 0210000000000000000000"
+      ],
+      "transcriptStart": 544,
+      "restoreStart": 567,
+      "transcriptEnd": 581,
+      "restored": true
+    },
+    {
+      "name": "active-input-minus-one",
+      "command": "FUNCTION ActiveInput Input=%2D1",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1553285,
+          "transcriptRow": 586
+        },
+        {
+          "elapsedNs": 26727307,
+          "transcriptRow": 589
+        },
+        {
+          "elapsedNs": 102365806,
+          "transcriptRow": 592
+        },
+        {
+          "elapsedNs": 252238151,
+          "transcriptRow": 595
+        },
+        {
+          "elapsedNs": 652948722,
+          "transcriptRow": 598
+        },
+        {
+          "elapsedNs": 1151787420,
+          "transcriptRow": 601
+        }
+      ],
+      "changes": [],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [],
+      "events": [
+        "TALLY OK 0210000000000000000000"
+      ],
+      "transcriptStart": 581,
+      "restoreStart": 602,
+      "transcriptEnd": 608,
+      "restored": true
+    },
+    {
+      "name": "active-input-missing",
+      "command": "FUNCTION ActiveInput",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1059305,
+          "transcriptRow": 615
+        },
+        {
+          "elapsedNs": 26454310,
+          "transcriptRow": 618
+        },
+        {
+          "elapsedNs": 102251240,
+          "transcriptRow": 621
+        },
+        {
+          "elapsedNs": 253113725,
+          "transcriptRow": 624
+        },
+        {
+          "elapsedNs": 652462522,
+          "transcriptRow": 627
+        },
+        {
+          "elapsedNs": 1151679826,
+          "transcriptRow": 630
+        }
+      ],
+      "changes": [
+        {
+          "what": "program",
+          "was": "3",
+          "now": "2"
+        }
+      ],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [
+        "FUNCTION CutDirect Input=3"
+      ],
+      "events": [
+        "ACTS OK Input 3 0",
+        "ACTS OK Input 2 1",
+        "TALLY OK 0100000000000000000000",
+        "ACTS OK Input 2 0",
+        "ACTS OK Input 3 1",
+        "TALLY OK 0210000000000000000000"
+      ],
+      "transcriptStart": 608,
+      "restoreStart": 631,
+      "transcriptEnd": 645,
+      "restored": true
+    },
+    {
+      "name": "active-input-empty",
+      "command": "FUNCTION ActiveInput Input=",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1239503,
+          "transcriptRow": 649
+        },
+        {
+          "elapsedNs": 26924621,
+          "transcriptRow": 652
+        },
+        {
+          "elapsedNs": 101441595,
+          "transcriptRow": 655
+        },
+        {
+          "elapsedNs": 252941099,
+          "transcriptRow": 658
+        },
+        {
+          "elapsedNs": 653036011,
+          "transcriptRow": 661
+        },
+        {
+          "elapsedNs": 1152499624,
+          "transcriptRow": 664
+        }
+      ],
+      "changes": [],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [],
+      "events": [],
+      "transcriptStart": 645,
+      "restoreStart": 665,
+      "transcriptEnd": 671,
+      "restored": true
+    },
+    {
+      "name": "active-input-unlisted",
+      "command": "FUNCTION ActiveInput Input=23",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1220221,
+          "transcriptRow": 675
+        },
+        {
+          "elapsedNs": 26763963,
+          "transcriptRow": 678
+        },
+        {
+          "elapsedNs": 101758383,
+          "transcriptRow": 681
+        },
+        {
+          "elapsedNs": 251882166,
+          "transcriptRow": 684
+        },
+        {
+          "elapsedNs": 651767896,
+          "transcriptRow": 687
+        },
+        {
+          "elapsedNs": 1151525162,
+          "transcriptRow": 690
+        }
+      ],
+      "changes": [],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [],
+      "events": [],
+      "transcriptStart": 671,
+      "restoreStart": 691,
+      "transcriptEnd": 697,
+      "restored": true
+    },
+    {
+      "name": "audio-input-zero",
+      "command": "FUNCTION AudioOn Input=0",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1231608,
+          "transcriptRow": 702
+        },
+        {
+          "elapsedNs": 26756556,
+          "transcriptRow": 705
+        },
+        {
+          "elapsedNs": 101545423,
+          "transcriptRow": 708
+        },
+        {
+          "elapsedNs": 251652919,
+          "transcriptRow": 711
+        },
+        {
+          "elapsedNs": 651967443,
+          "transcriptRow": 714
+        },
+        {
+          "elapsedNs": 1151696169,
+          "transcriptRow": 717
+        }
+      ],
+      "changes": [
+        {
+          "what": "input2.muted",
+          "was": "True",
+          "now": "False"
+        }
+      ],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [
+        "FUNCTION AudioOff Input=2"
+      ],
+      "events": [
+        "ACTS OK InputAudio 2 1",
+        "ACTS OK InputAudio 2 0"
+      ],
+      "transcriptStart": 697,
+      "restoreStart": 718,
+      "transcriptEnd": 727,
+      "restored": true
+    },
+    {
+      "name": "audio-input-minus-one",
+      "command": "FUNCTION AudioOn Input=%2D1",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1542958,
+          "transcriptRow": 732
+        },
+        {
+          "elapsedNs": 26655154,
+          "transcriptRow": 735
+        },
+        {
+          "elapsedNs": 103237103,
+          "transcriptRow": 738
+        },
+        {
+          "elapsedNs": 252691499,
+          "transcriptRow": 741
+        },
+        {
+          "elapsedNs": 651802140,
+          "transcriptRow": 744
+        },
+        {
+          "elapsedNs": 1152013783,
+          "transcriptRow": 747
+        }
+      ],
+      "changes": [
+        {
+          "what": "input3.muted",
+          "was": "True",
+          "now": "False"
+        }
+      ],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [
+        "FUNCTION AudioOff Input=3"
+      ],
+      "events": [
+        "ACTS OK InputAudio 3 1",
+        "ACTS OK InputAudio 3 0"
+      ],
+      "transcriptStart": 727,
+      "restoreStart": 748,
+      "transcriptEnd": 757,
+      "restored": true
+    },
+    {
+      "name": "audio-input-missing",
+      "command": "FUNCTION AudioOn",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1368383,
+          "transcriptRow": 762
+        },
+        {
+          "elapsedNs": 26846877,
+          "transcriptRow": 765
+        },
+        {
+          "elapsedNs": 101808478,
+          "transcriptRow": 768
+        },
+        {
+          "elapsedNs": 252284431,
+          "transcriptRow": 771
+        },
+        {
+          "elapsedNs": 651903442,
+          "transcriptRow": 774
+        },
+        {
+          "elapsedNs": 1151891771,
+          "transcriptRow": 777
+        }
+      ],
+      "changes": [
+        {
+          "what": "input2.muted",
+          "was": "True",
+          "now": "False"
+        }
+      ],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [
+        "FUNCTION AudioOff Input=2"
+      ],
+      "events": [
+        "ACTS OK InputAudio 2 1",
+        "ACTS OK InputAudio 2 0"
+      ],
+      "transcriptStart": 757,
+      "restoreStart": 778,
+      "transcriptEnd": 787,
+      "restored": true
+    },
+    {
+      "name": "audio-input-empty",
+      "command": "FUNCTION AudioOn Input=",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 2296831,
+          "transcriptRow": 791
+        },
+        {
+          "elapsedNs": 26515272,
+          "transcriptRow": 794
+        },
+        {
+          "elapsedNs": 102028581,
+          "transcriptRow": 797
+        },
+        {
+          "elapsedNs": 252328315,
+          "transcriptRow": 800
+        },
+        {
+          "elapsedNs": 651489000,
+          "transcriptRow": 803
+        },
+        {
+          "elapsedNs": 1151893218,
+          "transcriptRow": 806
+        }
+      ],
+      "changes": [],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [],
+      "events": [],
+      "transcriptStart": 787,
+      "restoreStart": 807,
+      "transcriptEnd": 813,
+      "restored": true
+    },
+    {
+      "name": "audio-input-unlisted",
+      "command": "FUNCTION AudioOn Input=23",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1274515,
+          "transcriptRow": 817
+        },
+        {
+          "elapsedNs": 26987484,
+          "transcriptRow": 820
+        },
+        {
+          "elapsedNs": 102021583,
+          "transcriptRow": 823
+        },
+        {
+          "elapsedNs": 251663162,
+          "transcriptRow": 826
+        },
+        {
+          "elapsedNs": 651596403,
+          "transcriptRow": 829
+        },
+        {
+          "elapsedNs": 1151740708,
+          "transcriptRow": 832
+        }
+      ],
+      "changes": [],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [],
+      "events": [],
+      "transcriptStart": 813,
+      "restoreStart": 833,
+      "transcriptEnd": 839,
+      "restored": true
+    },
+    {
+      "name": "overlay-input-zero",
+      "command": "FUNCTION OverlayInput1In Input=0",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1260926,
+          "transcriptRow": 848
+        },
+        {
+          "elapsedNs": 26531784,
+          "transcriptRow": 851
+        },
+        {
+          "elapsedNs": 101663664,
+          "transcriptRow": 854
+        },
+        {
+          "elapsedNs": 251621606,
+          "transcriptRow": 857
+        },
+        {
+          "elapsedNs": 651614252,
+          "transcriptRow": 860
+        },
+        {
+          "elapsedNs": 1151480287,
+          "transcriptRow": 863
+        }
+      ],
+      "changes": [
+        {
+          "what": "overlay1",
+          "was": null,
+          "now": "2"
+        }
+      ],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [
+        "FUNCTION OverlayInputAllOff"
+      ],
+      "events": [
+        "TALLY OK 0110000000000000000000",
+        "TALLY OK 0110000000000000000000",
+        "TALLY OK 0110000000000000000000",
+        "ACTS OK Overlay1 2 1",
+        "TALLY OK 0110000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "ACTS OK Overlay1 2 0",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000"
+      ],
+      "transcriptStart": 839,
+      "restoreStart": 864,
+      "transcriptEnd": 890,
+      "restored": true
+    },
+    {
+      "name": "overlay-input-minus-one",
+      "command": "FUNCTION OverlayInput1In Input=%2D1",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1306473,
+          "transcriptRow": 899
+        },
+        {
+          "elapsedNs": 26368558,
+          "transcriptRow": 902
+        },
+        {
+          "elapsedNs": 101551646,
+          "transcriptRow": 905
+        },
+        {
+          "elapsedNs": 251819140,
+          "transcriptRow": 908
+        },
+        {
+          "elapsedNs": 651746810,
+          "transcriptRow": 911
+        },
+        {
+          "elapsedNs": 1151692354,
+          "transcriptRow": 914
+        }
+      ],
+      "changes": [
+        {
+          "what": "overlay1",
+          "was": null,
+          "now": "3"
+        }
+      ],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [
+        "FUNCTION OverlayInputAllOff"
+      ],
+      "events": [
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "ACTS OK Overlay1 3 1",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "ACTS OK Overlay1 3 0",
+        "TALLY OK 0210000000000000000000"
+      ],
+      "transcriptStart": 890,
+      "restoreStart": 915,
+      "transcriptEnd": 941,
+      "restored": true
+    },
+    {
+      "name": "overlay-input-missing",
+      "command": "FUNCTION OverlayInput1In",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1216254,
+          "transcriptRow": 950
+        },
+        {
+          "elapsedNs": 26664346,
+          "transcriptRow": 953
+        },
+        {
+          "elapsedNs": 102119838,
+          "transcriptRow": 956
+        },
+        {
+          "elapsedNs": 252116562,
+          "transcriptRow": 959
+        },
+        {
+          "elapsedNs": 651627484,
+          "transcriptRow": 962
+        },
+        {
+          "elapsedNs": 1151670660,
+          "transcriptRow": 965
+        }
+      ],
+      "changes": [
+        {
+          "what": "overlay1",
+          "was": null,
+          "now": "2"
+        }
+      ],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [
+        "FUNCTION OverlayInputAllOff"
+      ],
+      "events": [
+        "TALLY OK 0110000000000000000000",
+        "TALLY OK 0110000000000000000000",
+        "TALLY OK 0110000000000000000000",
+        "ACTS OK Overlay1 2 1",
+        "TALLY OK 0110000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000",
+        "ACTS OK Overlay1 2 0",
+        "TALLY OK 0210000000000000000000",
+        "TALLY OK 0210000000000000000000"
+      ],
+      "transcriptStart": 941,
+      "restoreStart": 966,
+      "transcriptEnd": 992,
+      "restored": true
+    },
+    {
+      "name": "overlay-input-empty",
+      "command": "FUNCTION OverlayInput1In Input=",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1454034,
+          "transcriptRow": 996
+        },
+        {
+          "elapsedNs": 27245525,
+          "transcriptRow": 999
+        },
+        {
+          "elapsedNs": 101501507,
+          "transcriptRow": 1002
+        },
+        {
+          "elapsedNs": 251566862,
+          "transcriptRow": 1005
+        },
+        {
+          "elapsedNs": 652640114,
+          "transcriptRow": 1008
+        },
+        {
+          "elapsedNs": 1151595802,
+          "transcriptRow": 1011
+        }
+      ],
+      "changes": [],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [],
+      "events": [],
+      "transcriptStart": 992,
+      "restoreStart": 1012,
+      "transcriptEnd": 1018,
+      "restored": true
+    },
+    {
+      "name": "overlay-input-unlisted",
+      "command": "FUNCTION OverlayInput1In Input=23",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1385308,
+          "transcriptRow": 1022
+        },
+        {
+          "elapsedNs": 26539893,
+          "transcriptRow": 1025
+        },
+        {
+          "elapsedNs": 101480290,
+          "transcriptRow": 1028
+        },
+        {
+          "elapsedNs": 251689555,
+          "transcriptRow": 1031
+        },
+        {
+          "elapsedNs": 651860504,
+          "transcriptRow": 1034
+        },
+        {
+          "elapsedNs": 1151601803,
+          "transcriptRow": 1037
+        }
+      ],
+      "changes": [],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [],
+      "events": [],
+      "transcriptStart": 1018,
+      "restoreStart": 1038,
+      "transcriptEnd": 1044,
+      "restored": true
+    },
+    {
+      "name": "preview-input-mix",
+      "command": "FUNCTION PreviewInput Input=4&Mix=1",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1452238,
+          "transcriptRow": 1051
+        },
+        {
+          "elapsedNs": 26541991,
+          "transcriptRow": 1054
+        },
+        {
+          "elapsedNs": 101618604,
+          "transcriptRow": 1057
+        },
+        {
+          "elapsedNs": 251311528,
+          "transcriptRow": 1060
+        },
+        {
+          "elapsedNs": 651606121,
+          "transcriptRow": 1063
+        },
+        {
+          "elapsedNs": 1151485857,
+          "transcriptRow": 1066
+        }
+      ],
+      "changes": [
+        {
+          "what": "mix2.preview",
+          "was": "1",
+          "now": "4"
+        }
+      ],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [
+        "FUNCTION PreviewInput Input=1&Mix=1"
+      ],
+      "events": [
+        "ACTS OK InputPreviewMix2 1 0",
+        "ACTS OK InputPreviewMix2 4 1",
+        "TALLY OK 0210000000000000000000",
+        "ACTS OK InputPreviewMix2 4 0",
+        "ACTS OK InputPreviewMix2 1 1",
+        "TALLY OK 0210000000000000000000"
+      ],
+      "transcriptStart": 1044,
+      "restoreStart": 1067,
+      "transcriptEnd": 1081,
+      "restored": true
+    },
+    {
+      "name": "preview-input-mix-number",
+      "command": "FUNCTION PreviewInput Input=4&Mix=2",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1454214,
+          "transcriptRow": 1085
+        },
+        {
+          "elapsedNs": 26608646,
+          "transcriptRow": 1088
+        },
+        {
+          "elapsedNs": 101493339,
+          "transcriptRow": 1091
+        },
+        {
+          "elapsedNs": 251853702,
+          "transcriptRow": 1094
+        },
+        {
+          "elapsedNs": 652408196,
+          "transcriptRow": 1097
+        },
+        {
+          "elapsedNs": 1152115328,
+          "transcriptRow": 1100
+        }
+      ],
+      "changes": [],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [],
+      "events": [],
+      "transcriptStart": 1081,
+      "restoreStart": 1101,
+      "transcriptEnd": 1107,
+      "restored": true
+    },
+    {
+      "name": "preview-input-zero-mix",
+      "command": "FUNCTION PreviewInput Input=0&Mix=1",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 2537024,
+          "transcriptRow": 1114
+        },
+        {
+          "elapsedNs": 26309103,
+          "transcriptRow": 1117
+        },
+        {
+          "elapsedNs": 101651080,
+          "transcriptRow": 1120
+        },
+        {
+          "elapsedNs": 251661318,
+          "transcriptRow": 1123
+        },
+        {
+          "elapsedNs": 651702573,
+          "transcriptRow": 1126
+        },
+        {
+          "elapsedNs": 1151573359,
+          "transcriptRow": 1129
+        }
+      ],
+      "changes": [
+        {
+          "what": "mix2.preview",
+          "was": "1",
+          "now": "2"
+        }
+      ],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [
+        "FUNCTION PreviewInput Input=1&Mix=1"
+      ],
+      "events": [
+        "ACTS OK InputPreviewMix2 1 0",
+        "ACTS OK InputPreviewMix2 2 1",
+        "TALLY OK 0210000000000000000000",
+        "ACTS OK InputPreviewMix2 2 0",
+        "ACTS OK InputPreviewMix2 1 1",
+        "TALLY OK 0210000000000000000000"
+      ],
+      "transcriptStart": 1107,
+      "restoreStart": 1130,
+      "transcriptEnd": 1144,
+      "restored": true
+    },
+    {
+      "name": "preview-input-minus-one-mix",
+      "command": "FUNCTION PreviewInput Input=%2D1&Mix=1",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1289504,
+          "transcriptRow": 1151
+        },
+        {
+          "elapsedNs": 28319823,
+          "transcriptRow": 1154
+        },
+        {
+          "elapsedNs": 101992471,
+          "transcriptRow": 1157
+        },
+        {
+          "elapsedNs": 252273868,
+          "transcriptRow": 1160
+        },
+        {
+          "elapsedNs": 651568852,
+          "transcriptRow": 1163
+        },
+        {
+          "elapsedNs": 1151732954,
+          "transcriptRow": 1166
+        }
+      ],
+      "changes": [
+        {
+          "what": "mix2.preview",
+          "was": "1",
+          "now": "3"
+        }
+      ],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [
+        "FUNCTION PreviewInput Input=1&Mix=1"
+      ],
+      "events": [
+        "ACTS OK InputPreviewMix2 1 0",
+        "ACTS OK InputPreviewMix2 3 1",
+        "TALLY OK 0210000000000000000000",
+        "ACTS OK InputPreviewMix2 3 0",
+        "ACTS OK InputPreviewMix2 1 1",
+        "TALLY OK 0210000000000000000000"
+      ],
+      "transcriptStart": 1144,
+      "restoreStart": 1167,
+      "transcriptEnd": 1181,
+      "restored": true
+    },
+    {
+      "name": "active-input-mix",
+      "command": "FUNCTION ActiveInput Input=4&Mix=1",
+      "reply": "FUNCTION OK Completed",
+      "samples": [
+        {
+          "elapsedNs": 1223096,
+          "transcriptRow": 1188
+        },
+        {
+          "elapsedNs": 27005592,
+          "transcriptRow": 1191
+        },
+        {
+          "elapsedNs": 101800578,
+          "transcriptRow": 1194
+        },
+        {
+          "elapsedNs": 251550286,
+          "transcriptRow": 1197
+        },
+        {
+          "elapsedNs": 651425897,
+          "transcriptRow": 1200
+        },
+        {
+          "elapsedNs": 1152155713,
+          "transcriptRow": 1203
+        }
+      ],
+      "changes": [
+        {
+          "what": "mix2.program",
+          "was": "2",
+          "now": "4"
+        }
+      ],
+      "settledBySample": 0,
+      "outsidePicture": false,
+      "restoredBy": [
+        "FUNCTION ActiveInput Input=2&Mix=1"
+      ],
+      "events": [
+        "ACTS OK InputMix2 2 0",
+        "ACTS OK InputMix2 4 1",
+        "TALLY OK 0210000000000000000000",
+        "ACTS OK InputMix2 4 0",
+        "ACTS OK InputMix2 2 1",
+        "TALLY OK 0210000000000000000000"
+      ],
+      "transcriptStart": 1181,
+      "restoreStart": 1204,
+      "transcriptEnd": 1218,
+      "restored": true
+    }
+  ],
+  "completed": true,
+  "restored": true
+}

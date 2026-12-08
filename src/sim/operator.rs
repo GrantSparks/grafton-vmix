@@ -62,7 +62,11 @@ pub enum OperatorAction {
     /// [`SimServer::uncharacterised`](super::SimServer::uncharacterised).
     AddColour,
     /// Remove this input. Later inputs are renumbered, and Blank
-    /// placeholders keep at least two inputs listed.
+    /// placeholders keep at least two inputs listed. Subscribers receive
+    /// `ACTS OK InputPlaying <input> 0` at once and a TALLY push 85 ms later
+    /// on the simulator's clock, as after `FUNCTION RemoveInput` has taken
+    /// its input away. A `FUNCTION RemoveInput` takes effect no sooner than
+    /// 200 ms after it, as after a removal of its own.
     Remove(u32),
     /// Put `input` on overlay `channel`, or clear the channel with `None`.
     /// Subscribers receive the overlay's ACTS event, then a TALLY push.

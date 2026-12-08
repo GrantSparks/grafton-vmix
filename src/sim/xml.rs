@@ -9,6 +9,7 @@
 //! lands only where a read looks. Every write reports whether it found what
 //! it edits; one that did not leaves the document unchanged.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -533,11 +534,17 @@ fn bus(xml: &str, name: &str) -> Option<u32> {
     element(xml, name)?.parse().ok()
 }
 
-/// The first bus, overlay or output of the document that names an input it
-/// does not list, described for an error message: Program, Preview, the
-/// overlay channels in order, then the rows of `<outputs>` in document
-/// order. A bus or overlay that is missing, empty or not a number names
-/// none, and neither does a row whose `inputNumber` is.
+/// The first bus or overlay of the document that names an input it does not
+/// list, described for an error message: Program, Preview, the overlay
+/// channels in order, then the buses of the other mixes in document order.
+/// A bus or overlay that is missing, empty or not a number names none.
+///
+/// The rows of `<outputs>` are not held to that: vMix writes rows that name
+/// no listed input, as `SetOutput2 Value=Mix&Mix=256` left
+/// `source="Input" inputNumber="197"` in a document of 22 inputs
+/// (`output2-mix-sweep` in `output-parameters-20261208`), and a row keeps its
+/// number when its input is removed (`output2-removed` in
+/// `added-inputs-20261208`).
 pub(super) fn unlisted_reference(xml: &str) -> Option<String> {
     let listed = |number: u32| input(xml, number).is_some();
     if let Some(number) = program(xml).filter(|&number| !listed(number)) {
@@ -551,7 +558,15 @@ pub(super) fn unlisted_reference(xml: &str) -> Option<String> {
             let number = overlay(xml, channel).filter(|&number| !listed(number))?;
             Some(format!("overlay {channel} names input {number}"))
         })
-        .or_else(|| unlisted_output(xml))
+        .or_else(|| {
+            let (mix, bus, number) = mix_inputs(xml)
+                .into_iter()
+                .find(|&(_, _, number)| !listed(number))?;
+            Some(format!(
+                "<{}> of mix {mix} names input {number}",
+                bus.element()
+            ))
+        })
 }
 
 /// Whether the root has both elements a take writes, `<active>` for
@@ -563,8 +578,8 @@ pub(super) fn has_buses(xml: &str) -> bool {
 
 /// The edit that puts `input` on the bus the root's element `name` holds,
 /// `active` or `preview`: `None` for a document without the element, or one
-/// that does not list `input`. [`put_overlay`] and [`put_output`] refuse an
-/// unlisted input the same way, so that none of them writes a reference
+/// that does not list `input`. [`set_mix_input`] and [`put_overlay`] refuse
+/// an unlisted input the same way, so that none of them writes a reference
 /// [`unlisted_reference`] would report.
 fn on_bus(scan: &Scan<'_>, name: &str, input: u32) -> Option<Edit> {
     scan.input(input)?;
@@ -592,6 +607,98 @@ pub(super) fn set_buses(xml: &mut String, program: u32, preview: u32) -> bool {
             on_bus(scan, "active", program)?,
             on_bus(scan, "preview", preview)?,
         ])
+    })
+}
+
+/// A bus of a mix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Bus {
+    /// What the mix shows: its `<active>`.
+    Program,
+    /// Its `<preview>`.
+    Preview,
+}
+
+impl Bus {
+    /// The element that holds the bus's input.
+    fn element(self) -> &'static str {
+        match self {
+            Self::Program => "active",
+            Self::Preview => "preview",
+        }
+    }
+
+    /// That element as a record of a document without it names it.
+    pub(super) fn an_element(self) -> &'static str {
+        match self {
+            Self::Program => "an active element",
+            Self::Preview => "a preview element",
+        }
+    }
+}
+
+impl Scan<'_> {
+    /// The root's `<mix>` elements, in document order: the mixes other than
+    /// the main one, as
+    /// `<mix number="2"><preview>1</preview><active>2</active></mix>` in
+    /// the documents of `bus-inputs-20261208`.
+    fn mixes(&self) -> impl Iterator<Item = usize> + '_ {
+        self.children_named(self.find(&[]), "mix")
+    }
+
+    /// The element that holds `bus` of the mix numbered `mix`.
+    fn mix_bus(&self, mix: u32, bus: Bus) -> Option<usize> {
+        let number = mix.to_string();
+        let mix = self
+            .mixes()
+            .find(|&mix| self.attr(mix, "number").as_deref() == Some(number.as_str()));
+        self.children_named(mix, bus.element()).next()
+    }
+}
+
+/// The numbers of the mixes the document lists besides the main one, in
+/// document order.
+pub(super) fn mixes(xml: &str) -> Vec<u32> {
+    scan(xml).map_or_else(Vec::new, |scan| {
+        scan.mixes()
+            .filter_map(|mix| scan.attr(mix, "number")?.parse().ok())
+            .collect()
+    })
+}
+
+/// Whether the document lists `bus` of the mix numbered `mix`.
+pub(super) fn has_mix_bus(xml: &str, mix: u32, bus: Bus) -> bool {
+    scan(xml).is_some_and(|scan| scan.mix_bus(mix, bus).is_some())
+}
+
+/// The input on `bus` of the mix numbered `mix`, if the document names one.
+pub(super) fn mix_input(xml: &str, mix: u32, bus: Bus) -> Option<u32> {
+    let scan = scan(xml)?;
+    scan.content(scan.mix_bus(mix, bus)?).parse().ok()
+}
+
+/// Every bus of the mixes besides the main one that names an input, in
+/// document order, Program before Preview: the mix's number, the bus and
+/// the input.
+pub(super) fn mix_inputs(xml: &str) -> Vec<(u32, Bus, u32)> {
+    mixes(xml)
+        .into_iter()
+        .flat_map(|mix| [Bus::Program, Bus::Preview].map(|bus| (mix, bus)))
+        .filter_map(|(mix, bus)| Some((mix, bus, mix_input(xml, mix, bus)?)))
+        .collect()
+}
+
+/// Put `input` on `bus` of the mix numbered `mix`. A document without that
+/// bus, or one that does not list `input`, is left unchanged, and the
+/// result is false.
+pub(super) fn set_mix_input(xml: &mut String, mix: u32, bus: Bus, input: u32) -> bool {
+    edit(xml, |scan| {
+        scan.input(input)?;
+        Some(vec![fill(
+            scan,
+            scan.mix_bus(mix, bus)?,
+            &input.to_string(),
+        )])
     })
 }
 
@@ -682,6 +789,14 @@ pub(super) fn input_flag(xml: &str, number: u32, key: &str) -> Option<bool> {
     parse_flag(input_attr(xml, number, key).as_deref())
 }
 
+/// The number of the first input whose key is `key`, as written.
+pub(super) fn input_with_key(xml: &str, key: &str) -> Option<u32> {
+    inputs(xml)
+        .iter()
+        .find(|input| attr(input, "key").as_deref() == Some(key))
+        .and_then(|input| attr(input, "number")?.parse().ok())
+}
+
 /// The highest number among the input start tags `inputs`, or 0.
 pub(super) fn highest_number(inputs: &[String]) -> u32 {
     inputs
@@ -691,27 +806,173 @@ pub(super) fn highest_number(inputs: &[String]) -> u32 {
         .unwrap_or(0)
 }
 
-/// The number of the input `value` names by number, key or title: the first
-/// in document order whose number is `value`, whose key is `value` in either
-/// ASCII case, or whose title is `value` as written. In
-/// `output-sources-20261207` the key in upper case named its input
-/// (`output2-input-key-other-case`) and the title in the other case named
-/// none (`output2-input-title-other-case`). No capture sends a title that
-/// several inputs share. An empty value names none, even when a title is
-/// empty. The client's `State::find_input` documents the same rule.
-pub(super) fn resolve(xml: &str, value: &str) -> Option<u32> {
+/// What an `Input` value names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Named {
+    /// Preview: the value reads as the number 0.
+    Preview,
+    /// Program: the value reads as the number -1.
+    Program,
+    /// The input with this number.
+    Input(u32),
+}
+
+/// The number `value` reads as, as .NET's `int.TryParse` reads one: ASCII
+/// digits behind a plus sign, a minus sign or neither, with white space
+/// before and after, within the range of an `i32`. The white space is U+0009
+/// to U+000D and the space.
+///
+/// `output-parameters-20261208` sent each spelling as the `Input` of
+/// `SetOutput2 Value=Input`, with output 2 on MultiView so that a request
+/// that reads no number leaves another row than one that reads 0 or 1. `+1`,
+/// `01`, ` 1`, `1 ` and `1` behind a tab, a line feed, a vertical tab, a form
+/// feed or a carriage return, or before a tab, each named input 1; `00`,
+/// `-0` and `+0` read as 0, and `-01` and `-1` between spaces as -1. `1`
+/// behind a no-break space, `1.0`, `1.5`, `2.5`, `1e0`, `0x1`, `&H1`, `(1)`,
+/// a full-width `１` and `1x` read as no number: each left the output on
+/// MultiView. In
+/// `added-inputs-20261208` `2147483648`, one past the largest `i32`, read as
+/// no number either: it named the input titled so
+/// (`title-past-largest-number`). The `Mix` of a `SetOutput…` function is
+/// read the same way (`output2-mix-plus`, `output2-mix-leading-zero`,
+/// `output2-mix-leading-space`, `output2-mix-trailing-space`).
+pub(super) fn int32(value: &str) -> Option<i32> {
+    let text = value.trim_matches(|character| matches!(character, '\u{9}'..='\u{d}' | ' '));
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
+
+/// The 32 hexadecimal digits of the GUID `value` writes, in lower case, as
+/// .NET's `Guid.TryParse` reads one: `None` for any other text.
+///
+/// `output-parameters-20261208` named input 1 by its key in each of these
+/// spellings, as the `Input` of `SetOutput2 Value=Input`: as vMix writes it,
+/// `4d08c3c4-dfd4-49db-9cf0-6712760c87f8` (`output2-input-key`); in upper
+/// case (`output2-input-key-other-case`); without hyphens
+/// (`output2-input-key-without-hyphens`); in braces and in parentheses
+/// (`output2-input-key-in-braces`, `output2-input-key-in-parentheses`); as
+/// `{0x4d08c3c4,0xdfd4,0x49db,{0x9c,0xf0,0x67,0x12,0x76,0x0c,0x87,0xf8}}`
+/// (`output2-input-key-hexadecimal-fields`); and with white space around
+/// it, which is any Unicode white space: a space before or after, a tab or a
+/// no-break space before (`output2-input-key-leading-space`,
+/// `output2-input-key-trailing-space`, `output2-input-key-leading-tab`,
+/// `output2-input-key-leading-no-break-space`). No capture writes a field
+/// of the last spelling in fewer digits than the field holds, so only the
+/// whole fields read as a GUID here.
+fn guid(value: &str) -> Option<String> {
+    let text = value.trim();
+    let hex = |digits: &str, length: usize| {
+        (digits.len() == length && digits.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .then(|| digits.to_ascii_lowercase())
+    };
+    let hyphenated = |text: &str| {
+        let fields: Vec<&str> = text.split('-').collect();
+        let lengths = [8, 4, 4, 4, 12];
+        (fields.len() == lengths.len())
+            .then(|| {
+                fields
+                    .iter()
+                    .zip(lengths)
+                    .map(|(field, length)| hex(field, length))
+            })?
+            .collect::<Option<String>>()
+    };
+    let enclosed =
+        |open: char, close: char| hyphenated(text.strip_prefix(open)?.strip_suffix(close)?);
+    let fields = || {
+        let (leading, bytes) = text
+            .strip_prefix('{')?
+            .strip_suffix("}}")?
+            .split_once(",{")?;
+        let leading: Vec<&str> = leading.split(',').collect();
+        let bytes: Vec<&str> = bytes.split(',').collect();
+        if leading.len() != 3 || bytes.len() != 8 {
+            return None;
+        }
+        let lengths = [8, 4, 4].into_iter().chain([2; 8]);
+        leading
+            .into_iter()
+            .chain(bytes)
+            .zip(lengths)
+            .map(|(field, length)| hex(field.strip_prefix("0x")?, length))
+            .collect::<Option<String>>()
+    };
+    hex(text, 32)
+        .or_else(|| hyphenated(text))
+        .or_else(|| enclosed('{', '}'))
+        .or_else(|| enclosed('(', ')'))
+        .or_else(fields)
+}
+
+/// What `value` names as an `Input` in the document `xml`, if anything. vMix
+/// reads it as the first of these it can be.
+///
+/// A [number](int32). 0 is Preview and -1 is Program, as vMix's developer
+/// documentation has it: "0 can be used for Preview and -1 for Active".
+/// `bus-inputs-20261208` shows which input each selects, in `SetVolume`,
+/// `PreviewInput`, `CutDirect`, `ActiveInput`, `AudioOn` and
+/// `OverlayInput1In`: the scenarios named `…-input-zero` acted on the input
+/// on Preview and those named `…-input-minus-one` on the input on Program.
+/// Any other number names the input with that number, or none: a number is
+/// never a key or a title. In `added-inputs-20261208` an input was titled
+/// after a later input's number, an earlier one's and a number no input
+/// had, and after `0` and `-1`, and each time the number named what it
+/// numbers (`title-later-number`, `title-earlier-number`,
+/// `title-unlisted-number`, `title-zero`, `title-minus-one`); `024` named
+/// input 24 with an input titled `024` listed before it
+/// (`title-later-number-behind-zero`).
+///
+/// A [GUID](guid), which names the input with that key, or none: it is
+/// never a title either (`title-later-key`, `title-earlier-key` and
+/// `title-unlisted-key`, an input titled after another's key and after a
+/// key no input has). A key that is no GUID, which vMix never writes but a
+/// document written for a test may, is named by itself in either ASCII
+/// case.
+///
+/// Anything else names the first input in document order whose title or
+/// short title it is, as written: `title-shared` named the first of two
+/// inputs with one title, `title-blank` an input titled with a single
+/// space, `title-earlier-short-title` an input by its short title though a
+/// later one had that title, and `title-earlier-long-title` an input by its
+/// title though a later one had that title and short title. In
+/// `output-parameters-20261208` the title in the other case names none
+/// (`output2-input-title-other-case`), nor does one with a space before or
+/// after it (`output2-input-title-leading-space`,
+/// `output2-input-title-trailing-space`), and an empty value names nothing
+/// (`output2-input-empty`). The client's `State::find_input` documents the
+/// same rules.
+pub(super) fn named(xml: &str, value: &str) -> Option<Named> {
     if value.is_empty() {
         return None;
     }
-    inputs(xml)
-        .iter()
-        .find(|input| {
-            attr(input, "number").as_deref() == Some(value)
-                || attr(input, "key").is_some_and(|key| key.eq_ignore_ascii_case(value))
-                || attr(input, "title").as_deref() == Some(value)
-        })
-        .and_then(|input| attr(input, "number"))
-        .and_then(|number| number.parse().ok())
+    let list = inputs(xml);
+    let listed = |input: &String| attr(input, "number")?.parse::<u32>().ok();
+    let is = |input: &String, key: &str| attr(input, key).as_deref() == Some(value);
+    let found = match (int32(value), guid(value)) {
+        (Some(0), _) => return Some(Named::Preview),
+        (Some(-1), _) => return Some(Named::Program),
+        (Some(number), _) => {
+            let number = u32::try_from(number).ok()?;
+            list.iter().find(|input| listed(input) == Some(number))
+        }
+        (None, Some(digits)) => list
+            .iter()
+            .find(|input| attr(input, "key").and_then(|key| guid(&key)).as_ref() == Some(&digits)),
+        (None, None) => list
+            .iter()
+            .find(|input| {
+                attr(input, "key")
+                    .is_some_and(|key| guid(&key).is_none() && key.eq_ignore_ascii_case(value))
+            })
+            .or_else(|| {
+                list.iter()
+                    .find(|input| is(input, "title") || is(input, "shortTitle"))
+            }),
+    };
+    found.and_then(listed).map(Named::Input)
 }
 
 /// The GUID-shaped key of the `index`th input key the simulator generates.
@@ -719,14 +980,44 @@ pub(super) fn generated_key(index: u64) -> String {
     format!("00000000-0000-4000-8000-{index:012x}")
 }
 
-/// An input element as vMix adds it: of type `kind`, titled `title`, and
+/// An input's title and its short title. The two are one text for a Colour
+/// input; a Virtual input's title is its short title behind `Virtual - `
+/// (`virtual-created` in `added-inputs-20261208`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Titles {
+    /// The `title` attribute, which is also the element's text.
+    pub(super) title: String,
+    /// The `shortTitle` attribute.
+    pub(super) short: String,
+}
+
+impl Titles {
+    /// One text as both.
+    pub(super) fn same(title: &str) -> Self {
+        Self {
+            title: title.to_owned(),
+            short: title.to_owned(),
+        }
+    }
+
+    /// The titles of a Virtual input named `name`.
+    pub(super) fn of_virtual(name: &str) -> Self {
+        Self {
+            title: format!("Virtual - {name}"),
+            short: name.to_owned(),
+        }
+    }
+}
+
+/// An input element as vMix adds it: of type `kind`, with `titles`, and
 /// paused.
-pub(super) fn input_element(key: &str, number: u32, kind: &str, title: &str) -> String {
+pub(super) fn input_element(key: &str, number: u32, kind: &str, titles: &Titles) -> String {
     let kind = escape(kind);
-    let title = escape(title);
+    let title = escape(&titles.title);
+    let short = escape(&titles.short);
     format!(
         "<input key=\"{key}\" number=\"{number}\" type=\"{kind}\" title=\"{title}\" \
-         shortTitle=\"{title}\" state=\"Paused\" position=\"0\" duration=\"0\" \
+         shortTitle=\"{short}\" state=\"Paused\" position=\"0\" duration=\"0\" \
          loop=\"False\">{title}</input>"
     )
 }
@@ -740,11 +1031,18 @@ pub(super) fn first_blank(xml: &str) -> Option<u32> {
         .and_then(|number| number.parse().ok())
 }
 
+/// The number after the highest among the inputs, which a new input takes
+/// when it replaces none: `None` where the highest is the largest a number
+/// can be, as only a document written by hand has it.
+pub(super) fn number_after_last(xml: &str) -> Option<u32> {
+    highest_number(&inputs(xml)).checked_add(1)
+}
+
 /// The number a new Colour input takes: that of the [first Blank
-/// input](first_blank), which it replaces, or one more than the highest
-/// number.
-pub(super) fn next_colour_number(xml: &str) -> u32 {
-    first_blank(xml).unwrap_or_else(|| highest_number(&inputs(xml)) + 1)
+/// input](first_blank), which it replaces, or [the number after the
+/// last](number_after_last).
+pub(super) fn next_colour_number(xml: &str) -> Option<u32> {
+    first_blank(xml).or_else(|| number_after_last(xml))
 }
 
 /// Put the input element `element` in place of the input numbered
@@ -794,9 +1092,12 @@ pub(super) fn renumbering(xml: &str, number: u32) -> Option<BTreeMap<u32, u32>> 
 /// document order, and move Program, Preview and every overlay channel that
 /// name a renumbered input to its new number: one edit, so that the inputs
 /// and the buses cannot disagree. A bus that names the removed input, or no
-/// listed input, is left as it is. A document without the input, or with
-/// another input without a number, is left unchanged, and the result is
-/// false.
+/// listed input, is left as it is, and so is every row of `<outputs>`: a
+/// row kept its `inputNumber` when the input before its own was removed and
+/// when its own was (`output2-renumbered` and `output2-removed` in
+/// `added-inputs-20261208`), and so named another input afterwards. A
+/// document without the input, or with another input without a number, is
+/// left unchanged, and the result is false.
 pub(super) fn remove_input(xml: &mut String, number: u32) -> bool {
     edit(xml, |scan| {
         let removed = scan.input(number)?;
@@ -835,13 +1136,15 @@ pub(super) fn set_attr(xml: &mut String, number: u32, key: &str, value: &str) ->
     })
 }
 
-/// Retitle input `number` `title`, as vMix does: its title, its short title
-/// and its text up to any child element (`catalog-20261123`). A
-/// self-closing input gains the text and an end tag. A document without the
-/// input, or an input without a title or a short title, is left unchanged,
-/// and the result is false.
-pub(super) fn rename_input(xml: &mut String, number: u32, title: &str) -> bool {
-    let title = escape(title);
+/// Give input `number` `titles`, as vMix does: its title, its short title,
+/// and its text up to any child element, which is its title
+/// (`catalog-20261123`, and `virtual-title` in `added-inputs-20261208` for a
+/// Virtual input, whose two titles differ). A self-closing input gains the
+/// text and an end tag. A document without the input, or an input without a
+/// title or a short title, is left unchanged, and the result is false.
+pub(super) fn retitle_input(xml: &mut String, number: u32, titles: &Titles) -> bool {
+    let title = escape(&titles.title);
+    let short = escape(&titles.short);
     edit(xml, |scan| {
         let input = scan.input(number)?;
         let text = match &scan.elements[input].content {
@@ -854,7 +1157,7 @@ pub(super) fn rename_input(xml: &mut String, number: u32, title: &str) -> bool {
         };
         Some(vec![
             (scan.value_range(input, "title")?, title.clone()),
-            (scan.value_range(input, "shortTitle")?, title.clone()),
+            (scan.value_range(input, "shortTitle")?, short),
             text,
         ])
     })
@@ -961,9 +1264,10 @@ pub(super) const OUTPUTS: &str = "<outputs>\
     </outputs>";
 
 /// What an output shows, as its row in `<outputs>` records it. Every row a
-/// function changed in `output-sources-20261207` carries `type`, `number`
-/// and `source`, in that order, and then `inputNumber` when the source is an
-/// input or `mix` when it is a mix, as in
+/// function changed in `output-sources-20261207` and
+/// `output-parameters-20261208` carries `type`, `number` and `source`, in
+/// that order, and then `inputNumber` when the source is an input or `mix`
+/// when it is a mix, as in
 /// `<output type="output" number="2" source="Input" inputNumber="1" />`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Shown {
@@ -975,10 +1279,15 @@ pub(super) enum Shown {
     MultiView,
     /// `Replay`.
     Replay,
-    /// `Input`, with the input's number in `inputNumber`.
+    /// `Input`, with a number in `inputNumber`: an input's, or any other,
+    /// since vMix writes rows that name no listed input (`output2-mix-sweep`).
     Input(u32),
     /// `Mix`, with the mix's number in `mix`.
     Mix(u32),
+    /// A number where the source's name goes, and nothing after it: `Mix=-1`
+    /// to `Mix=-8` left `source="39"` to `source="32"`
+    /// (`output2-mix-negative-sweep`).
+    Number(u32),
 }
 
 impl Shown {
@@ -987,15 +1296,16 @@ impl Shown {
         [Self::Output, Self::Preview, Self::MultiView, Self::Replay];
 
     /// The row's `source`, as vMix spells it.
-    pub(super) fn source(self) -> &'static str {
-        match self {
+    pub(super) fn source(self) -> Cow<'static, str> {
+        Cow::Borrowed(match self {
             Self::Output => "Output",
             Self::Preview => "Preview",
             Self::MultiView => "MultiView",
             Self::Replay => "Replay",
             Self::Input(_) => "Input",
             Self::Mix(_) => "Mix",
-        }
+            Self::Number(number) => return Cow::Owned(number.to_string()),
+        })
     }
 
     /// The attribute that follows `source` in the row, with its value: the
@@ -1004,7 +1314,7 @@ impl Shown {
         match self {
             Self::Input(input) => Some(("inputNumber", input)),
             Self::Mix(mix) => Some(("mix", mix)),
-            Self::Output | Self::Preview | Self::MultiView | Self::Replay => None,
+            Self::Output | Self::Preview | Self::MultiView | Self::Replay | Self::Number(_) => None,
         }
     }
 }
@@ -1060,6 +1370,7 @@ impl Scan<'_> {
             .into_iter()
             .chain(number.map(Shown::Input))
             .chain(number.map(Shown::Mix))
+            .chain(source.parse().ok().map(Shown::Number))
             .find(|shown| shown.source() == source && shown.names().map(|(name, _)| name) == after)
     }
 
@@ -1091,23 +1402,6 @@ pub(super) fn output_inputs(xml: &str) -> Vec<u32> {
     })
 }
 
-/// The first row of `<outputs>` that names an input the document does not
-/// list, described for an error message by the row's `type` and `number`, as
-/// `output 2 names input 99`, or as `an output` when the row lacks either.
-fn unlisted_output(xml: &str) -> Option<String> {
-    let scan = scan(xml)?;
-    scan.outputs().find_map(|row| {
-        let input = scan
-            .output_input(row)
-            .filter(|&input| scan.input(input).is_none())?;
-        let output = match (scan.attr(row, "type"), scan.attr(row, "number")) {
-            (Some(kind), Some(number)) => format!("{kind} {number}"),
-            _ => "an output".to_owned(),
-        };
-        Some(format!("{output} names input {input}"))
-    })
-}
-
 /// The rows of `<outputs>` as the document writes them: `None` for a
 /// document without the element.
 pub(super) fn outputs(xml: &str) -> Option<String> {
@@ -1117,16 +1411,13 @@ pub(super) fn outputs(xml: &str) -> Option<String> {
 /// Make the row for output `number` of type `kind` show `shown`, as vMix
 /// writes it: the source, then the attribute that names its input or mix,
 /// and nothing of what the row showed before (`output2-sequence` in
-/// `output-sources-20261207`). A document without the row, whose row is
-/// unlike the ones the captures change, or that does not list the input
-/// `shown` names, is left unchanged, and the result is false.
+/// `output-sources-20261207`). A document without the row, or whose row is
+/// unlike the ones the captures change, is left unchanged, and the result
+/// is false.
 pub(super) fn put_output(xml: &mut String, kind: &str, number: u32, shown: Shown) -> bool {
     edit(xml, |scan| {
         let row = scan.output(kind, number)?;
         scan.shown(row)?;
-        if let Shown::Input(input) = shown {
-            scan.input(input)?;
-        }
         let source = scan.value_range(row, "source")?;
         // Whatever follows the source's closing quote is the attribute the
         // row no longer needs.
@@ -1134,7 +1425,7 @@ pub(super) fn put_output(xml: &mut String, kind: &str, number: u32, shown: Shown
         let names = shown
             .names()
             .map_or_else(String::new, |(name, value)| format!(" {name}=\"{value}\""));
-        Some(vec![(source, shown.source().to_owned()), (after, names)])
+        Some(vec![(source, shown.source().into_owned()), (after, names)])
     })
 }
 
@@ -1196,6 +1487,219 @@ mod tests {
         assert!(xml.contains("<overlay number=\"1\" preview=\"True\">2</overlay>"));
     }
 
+    /// The number of the input `value` names in `xml` by number, key or
+    /// title.
+    fn resolve(xml: &str, value: &str) -> Option<u32> {
+        named(xml, value).map(|named| match named {
+            Named::Input(input) => input,
+            bus => panic!("{value:?} names {bus:?}"),
+        })
+    }
+
+    #[test]
+    fn an_input_value_reads_as_a_number_as_the_captures_show() {
+        // `output-parameters-20261208`: each of these named input 1.
+        for value in [
+            "1", "+1", "01", " 1", "1 ", "\t1", "1\t", "\n1", "\u{b}1", "\u{c}1", "\r1",
+        ] {
+            assert_eq!(int32(value), Some(1), "{value:?}");
+        }
+        // `output2-input-zero`, `-minus-zero`, `-plus-zero`, `-double-zero`,
+        // `-minus-one`, `-minus-zero-one`, `-minus-one-in-spaces` and
+        // `-negative`.
+        for (value, number) in [
+            ("0", 0),
+            ("-0", 0),
+            ("+0", 0),
+            ("00", 0),
+            ("-1", -1),
+            ("-01", -1),
+            (" -1 ", -1),
+            ("-3", -3),
+        ] {
+            assert_eq!(int32(value), Some(number), "{value:?}");
+        }
+        // The range of an `i32`: `title-past-largest-number` in
+        // `added-inputs-20261208` for the first number past it.
+        assert_eq!(int32("2147483647"), Some(i32::MAX));
+        assert_eq!(int32("-2147483648"), Some(i32::MIN));
+        assert_eq!(int32("2147483648"), None);
+        assert_eq!(int32("-2147483649"), None);
+        // No number: `output2-input-empty`, `-blank`,
+        // `-leading-no-break-space`, `-fraction`, `-half`, `-next-half`,
+        // `-exponent`, `-hexadecimal`, `-basic-hexadecimal`, `-parenthesised`,
+        // `-full-width` and `-trailing-letter`.
+        for value in [
+            "", " ", "\u{a0}1", "1.0", "1.5", "2.5", "1e0", "0x1", "&H1", "(1)", "\u{ff11}", "1x",
+        ] {
+            assert_eq!(int32(value), None, "{value:?}");
+        }
+        // A sign alone or apart from its digits, and digits apart.
+        for value in ["+", "-", "+ 1", "1 2", "--1"] {
+            assert_eq!(int32(value), None, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn a_guid_reads_in_each_captured_spelling() {
+        const DIGITS: &str = "4d08c3c4dfd449db9cf06712760c87f8";
+        // The `output2-input-key…` scenarios of `output-parameters-20261208`.
+        for value in [
+            "4d08c3c4-dfd4-49db-9cf0-6712760c87f8",
+            "4D08C3C4-DFD4-49DB-9CF0-6712760C87F8",
+            " 4d08c3c4-dfd4-49db-9cf0-6712760c87f8",
+            "4d08c3c4-dfd4-49db-9cf0-6712760c87f8 ",
+            "\t4d08c3c4-dfd4-49db-9cf0-6712760c87f8",
+            "\u{a0}4d08c3c4-dfd4-49db-9cf0-6712760c87f8",
+            "{4d08c3c4-dfd4-49db-9cf0-6712760c87f8}",
+            "(4d08c3c4-dfd4-49db-9cf0-6712760c87f8)",
+            "4d08c3c4dfd449db9cf06712760c87f8",
+            "{0x4d08c3c4,0xdfd4,0x49db,{0x9c,0xf0,0x67,0x12,0x76,0x0c,0x87,0xf8}}",
+        ] {
+            assert_eq!(guid(value).as_deref(), Some(DIGITS), "{value:?}");
+        }
+        // Not a GUID: a digit short or long, a hyphen out of place, brackets
+        // that do not match, a field without its `0x`, a title.
+        for value in [
+            "",
+            "4d08c3c4-dfd4-49db-9cf0-6712760c87f",
+            "4d08c3c4-dfd4-49db-9cf0-6712760c87f8a",
+            "4d08c3c4d-fd4-49db-9cf0-6712760c87f8",
+            "{4d08c3c4-dfd4-49db-9cf0-6712760c87f8)",
+            "{4d08c3c4dfd449db9cf06712760c87f8}",
+            "{4d08c3c4,0xdfd4,0x49db,{0x9c,0xf0,0x67,0x12,0x76,0x0c,0x87,0xf8}}",
+            "{0x4d08c3c4,0xdfd4,0x49db,{0x9c,0xf0,0x67,0x12,0x76,0xc,0x87,0xf8}}",
+            "NDI Camera1 (Chan 1)",
+        ] {
+            assert_eq!(guid(value), None, "{value:?}");
+        }
+    }
+
+    /// Six inputs with GUID keys. Input 2's title is input 3's number,
+    /// input 3's is input 1's key, and input 4, a Virtual input, has the
+    /// short title that is input 1's title. Input 5's title is input 4's,
+    /// and input 6's is a single space.
+    const TITLED: &str = "<vmix><inputs>\
+        <input key=\"4d08c3c4-dfd4-49db-9cf0-6712760c87f8\" number=\"1\" type=\"Colour\" title=\"Shared\" shortTitle=\"Shared\">Shared</input>\
+        <input key=\"1a58b4f4-b0c0-4818-ac1c-b358679833bb\" number=\"2\" type=\"Colour\" title=\"3\" shortTitle=\"3\">3</input>\
+        <input key=\"085f3d16-4df1-4e31-bed5-34c05dceedda\" number=\"3\" type=\"Colour\" title=\"4d08c3c4-dfd4-49db-9cf0-6712760c87f8\" shortTitle=\"4d08c3c4-dfd4-49db-9cf0-6712760c87f8\">k</input>\
+        <input key=\"40ebc813-17b2-4bde-971e-95b38b4172bd\" number=\"4\" type=\"Virtual\" title=\"Virtual - Shared\" shortTitle=\"Shared\">v</input>\
+        <input key=\"9df4cc9e-ac63-42e5-8fdb-4af370b9704b\" number=\"5\" type=\"Colour\" title=\"Virtual - Shared\" shortTitle=\"Virtual - Shared\">c</input>\
+        <input key=\"0a1b2c3d-0000-4000-8000-00000000cafe\" number=\"6\" type=\"Colour\" title=\" \" shortTitle=\" \"> </input>\
+        </inputs><preview>2</preview><active>1</active></vmix>";
+
+    #[test]
+    fn a_number_or_a_key_is_never_a_title() {
+        // `title-later-number`, `title-earlier-key` and `title-later-key` in
+        // `added-inputs-20261208`.
+        assert_eq!(resolve(TITLED, "3"), Some(3));
+        assert_eq!(resolve(TITLED, "03"), Some(3));
+        assert_eq!(
+            resolve(TITLED, "4d08c3c4-dfd4-49db-9cf0-6712760c87f8"),
+            Some(1)
+        );
+        assert_eq!(
+            resolve(TITLED, "{085F3D16-4DF1-4E31-BED5-34C05DCEEDDA}"),
+            Some(3)
+        );
+        // In every spelling that reads as one: the white space of
+        // `output2-input-leading-space`, `-trailing-tab` and
+        // `-leading-carriage-return` in `output-parameters-20261208`, its
+        // `output2-input-plus`, and the keys of
+        // `output2-input-key-without-hyphens`, `-key-in-parentheses`,
+        // `-key-hexadecimal-fields` and `-key-leading-no-break-space`.
+        for value in [" 3", "3\t", "\r3", "+3"] {
+            assert_eq!(resolve(TITLED, value), Some(3), "{value:?}");
+        }
+        for value in [
+            "4d08c3c4dfd449db9cf06712760c87f8",
+            "(4D08C3C4-DFD4-49DB-9CF0-6712760C87F8)",
+            "{0x4d08c3c4,0xdfd4,0x49db,{0x9c,0xf0,0x67,0x12,0x76,0x0c,0x87,0xf8}}",
+            "\u{a0}4d08c3c4-dfd4-49db-9cf0-6712760c87f8",
+        ] {
+            assert_eq!(resolve(TITLED, value), Some(1), "{value:?}");
+        }
+        // `title-zero` and `title-minus-one`: an input titled `0` or `-1`
+        // is not what the number names.
+        for (title, bus) in [("0", Named::Preview), ("-1", Named::Program)] {
+            let retitled = TITLED.replace("title=\"3\"", &format!("title=\"{title}\""));
+            assert_eq!(named(&retitled, title), Some(bus), "{title}");
+        }
+        // `title-unlisted-number` and `title-unlisted-key`: neither names
+        // the input titled so.
+        let retitled = TITLED.replace("title=\"3\"", "title=\"7\"");
+        assert_eq!(named(&retitled, "7"), None);
+        let key = "aaaaaaaa-0000-4000-8000-000000000000";
+        let retitled = TITLED.replace("title=\"3\"", &format!("title=\"{key}\""));
+        assert_eq!(named(&retitled, key), None);
+        // `title-past-largest-number`: no number, so a title.
+        let retitled = TITLED.replace("title=\"3\"", "title=\"2147483648\"");
+        assert_eq!(resolve(&retitled, "2147483648"), Some(2));
+    }
+
+    #[test]
+    fn a_text_names_the_first_input_with_that_title_or_short_title() {
+        // `title-earlier-short-title`: input 4's short title is before
+        // nothing but input 1's title, which is first.
+        assert_eq!(resolve(TITLED, "Shared"), Some(1));
+        let without = TITLED.replace(
+            "title=\"Shared\" shortTitle=\"Shared\"",
+            "title=\"A\" shortTitle=\"A\"",
+        );
+        assert_eq!(resolve(&without, "Shared"), Some(4));
+        // `title-earlier-long-title`: input 4's title before input 5's
+        // title and short title.
+        assert_eq!(resolve(TITLED, "Virtual - Shared"), Some(4));
+        // `title-blank`.
+        assert_eq!(resolve(TITLED, " "), Some(6));
+        // `output2-input-title-other-case`, and a title in spaces.
+        for value in ["shared", " Shared", "Shared ", "  "] {
+            assert_eq!(named(TITLED, value), None, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn a_key_that_is_no_guid_is_named_in_either_case() {
+        // `XML` keys its inputs `a` and `b`, as no vMix document does.
+        assert_eq!(resolve(XML, "b"), Some(2));
+        assert_eq!(resolve(XML, "B"), Some(2));
+        let titled = XML.replace(
+            "title=\"A\" shortTitle=\"A\"",
+            "title=\"b\" shortTitle=\"b\"",
+        );
+        assert_eq!(resolve(&titled, "b"), Some(2));
+    }
+
+    #[test]
+    fn zero_is_preview_and_minus_one_is_program() {
+        // `XML` lists inputs 1 and 2.
+        for value in ["0", " 0", "00", "-0"] {
+            assert_eq!(named(XML, value), Some(Named::Preview), "{value:?}");
+        }
+        for value in ["-1", "-1 ", "-01"] {
+            assert_eq!(named(XML, value), Some(Named::Program), "{value:?}");
+        }
+        for value in ["2", "+2", "02", " 2", "2 "] {
+            assert_eq!(named(XML, value), Some(Named::Input(2)), "{value:?}");
+        }
+        // The white space of `output2-input-leading-tab`, `-trailing-tab`,
+        // `-leading-line-feed`, `-leading-vertical-tab`, `-leading-form-feed`
+        // and `-leading-carriage-return` in `output-parameters-20261208`. A
+        // no-break space is none (`output2-input-leading-no-break-space`).
+        for value in ["\t2", "2\t", "\n2", "\u{b}2", "\u{c}2", "\r2"] {
+            assert_eq!(named(XML, value), Some(Named::Input(2)), "{value:?}");
+        }
+        assert_eq!(named(XML, "\u{a0}2"), None);
+        // A number no input has, an empty value and a blank one.
+        for value in ["3", "-2", "-3", "99999999999", "", " "] {
+            assert_eq!(named(XML, value), None, "{value:?}");
+        }
+        // Either holds whatever the buses hold, and without them.
+        let bare = "<vmix><inputs><input key=\"0\" number=\"1\" title=\"-1\" /></inputs></vmix>";
+        assert_eq!(named(bare, "0"), Some(Named::Preview));
+        assert_eq!(named(bare, "-1"), Some(Named::Program));
+    }
+
     #[test]
     fn inputs_are_found_edited_and_renumbered_in_place() {
         let mut xml = XML.to_owned();
@@ -1204,12 +1708,22 @@ mod tests {
         // A new Colour input replaces the first Blank input, or follows
         // the last input of a document without one.
         assert_eq!(first_blank(&xml), Some(2));
-        assert_eq!(next_colour_number(&xml), 2);
+        assert_eq!(next_colour_number(&xml), Some(2));
         let coloured = xml.replace("type=\"Blank\"", "type=\"Colour\"");
         assert_eq!(first_blank(&coloured), None);
-        assert_eq!(next_colour_number(&coloured), 3);
+        assert_eq!(next_colour_number(&coloured), Some(3));
+        assert_eq!(number_after_last(&xml), Some(3));
+        // No number follows the largest one. Only a document written by
+        // hand has it, and a Blank input in one is still replaced.
+        let largest = format!("number=\"{}\"", u32::MAX);
+        let full = coloured.replace("number=\"1\"", &largest);
+        assert_eq!(number_after_last(&full), None);
+        assert_eq!(next_colour_number(&full), None);
+        let full = xml.replace("number=\"1\"", &largest);
+        assert_eq!(number_after_last(&full), None);
+        assert_eq!(next_colour_number(&full), Some(2));
         assert!(set_attr(&mut xml, 1, "volume", "6.25"));
-        assert!(rename_input(&mut xml, 1, "Renamed"));
+        assert!(retitle_input(&mut xml, 1, &Titles::same("Renamed")));
         assert!(
             xml.contains(
                 "title=\"Renamed\" shortTitle=\"Renamed\" volume=\"6.25\">Renamed</input>"
@@ -1272,10 +1786,118 @@ mod tests {
     #[test]
     fn a_self_closing_input_gains_its_text_when_renamed() {
         let mut xml = XML.to_owned();
-        assert!(rename_input(&mut xml, 2, "C & D"));
+        assert!(retitle_input(&mut xml, 2, &Titles::same("C & D")));
         assert!(
             xml.contains("title=\"C &amp; D\" shortTitle=\"C &amp; D\">C &amp; D</input></inputs>")
         );
+    }
+
+    #[test]
+    fn a_new_input_is_written_and_retitled_as_vmix_writes_it() {
+        // `added` in `added-inputs-20261208`: the element vMix listed for a
+        // new Colour input, whose title and short title are one.
+        let colour = "1a58b4f4-b0c0-4818-ac1c-b358679833bb";
+        assert_eq!(
+            input_element(colour, 23, "Colour", &Titles::same("Colour")),
+            "<input key=\"1a58b4f4-b0c0-4818-ac1c-b358679833bb\" number=\"23\" type=\"Colour\" \
+             title=\"Colour\" shortTitle=\"Colour\" state=\"Paused\" position=\"0\" duration=\"0\" \
+             loop=\"False\">Colour</input>"
+        );
+        // `virtual-created`: the one it listed for a Virtual input made from
+        // that input while it was named `Capture Source`. Its title is its
+        // short title behind `Virtual - `.
+        let key = "40ebc813-17b2-4bde-971e-95b38b4172bd";
+        let titles = Titles::of_virtual("Capture Source");
+        assert_eq!(titles.title, "Virtual - Capture Source");
+        assert_eq!(titles.short, "Capture Source");
+        let element = input_element(key, 25, "Virtual", &titles);
+        assert_eq!(
+            element,
+            "<input key=\"40ebc813-17b2-4bde-971e-95b38b4172bd\" number=\"25\" type=\"Virtual\" \
+             title=\"Virtual - Capture Source\" shortTitle=\"Capture Source\" state=\"Paused\" \
+             position=\"0\" duration=\"0\" loop=\"False\">Virtual - Capture Source</input>"
+        );
+
+        // `virtual-title`: named `Capture Shared`, and then
+        // `Virtual - Capture Source`, the element changed its title, its
+        // short title and its text, the title behind `Virtual - ` each time.
+        // The third name holds a character XML escapes.
+        let listing = |element: &str| format!("<vmix><inputs>{element}</inputs></vmix>");
+        let mut xml = listing(&element);
+        for name in ["Capture Shared", "Virtual - Capture Source", "A & B"] {
+            let titles = Titles::of_virtual(name);
+            assert!(retitle_input(&mut xml, 25, &titles), "{name}");
+            assert_eq!(
+                xml,
+                listing(&input_element(key, 25, "Virtual", &titles)),
+                "{name}"
+            );
+        }
+        assert!(xml.contains(
+            "title=\"Virtual - A &amp; B\" shortTitle=\"A &amp; B\" state=\"Paused\" \
+             position=\"0\" duration=\"0\" loop=\"False\">Virtual - A &amp; B</input>"
+        ));
+
+        // An input is found by its key as the document writes it.
+        assert_eq!(input_with_key(&xml, key), Some(25));
+        assert_eq!(input_with_key(&xml, &key.to_uppercase()), None);
+        assert_eq!(input_with_key(&xml, "40ebc813"), None);
+        assert_eq!(input_with_key(&xml, colour), None);
+        // The first of two inputs with one key, and none without a number.
+        let twice = listing(
+            "<input key=\"k\" number=\"4\" title=\"A\" /><input key=\"k\" number=\"5\" title=\"B\" />\
+             <input key=\"n\" title=\"C\" />",
+        );
+        assert_eq!(input_with_key(&twice, "k"), Some(4));
+        assert_eq!(input_with_key(&twice, "n"), None);
+    }
+
+    #[test]
+    fn a_removal_leaves_every_output_row_as_it_is() {
+        let list: String = (1..=5)
+            .map(|number| {
+                format!("<input key=\"k{number}\" number=\"{number}\" title=\"T{number}\" />")
+            })
+            .collect();
+        let mut xml = format!(
+            "<vmix><inputs>{list}</inputs>{OUTPUTS}\
+             <overlays><overlay number=\"1\">4</overlay></overlays>\
+             <preview>4</preview><active>1</active></vmix>"
+        );
+        // Output 2 on input 3, output 3 on input 5, output 4 on input 2, and
+        // a number as the source of the first fullscreen output.
+        for (kind, number, shown) in [
+            ("output", 2, Shown::Input(3)),
+            ("output", 3, Shown::Input(5)),
+            ("output", 4, Shown::Input(2)),
+            ("fullscreen", 1, Shown::Number(39)),
+        ] {
+            assert!(put_output(&mut xml, kind, number, shown), "{kind} {number}");
+        }
+        let rows = outputs(&xml);
+        assert_eq!(output_inputs(&xml), [3, 5, 2]);
+
+        // Input 2 goes. The inputs after it move up one, and Preview and
+        // the overlay channel follow theirs.
+        assert!(remove_input(&mut xml, 2));
+        assert_eq!(resolve(&xml, "T3"), Some(2));
+        assert_eq!(resolve(&xml, "T5"), Some(4));
+        assert_eq!((program(&xml), preview(&xml)), (Some(1), Some(3)));
+        assert_eq!(overlay(&xml, 1), Some(3));
+        // No row follows. In `output2-renumbered` of `added-inputs-20261208`
+        // output 2 showed input 24, and its row still read
+        // `inputNumber="24"` once input 23 was removed. In `output2-removed`
+        // it showed input 23, which was removed, and kept that number: the
+        // next input's from then on.
+        assert_eq!(outputs(&xml), rows);
+        assert_eq!(output_inputs(&xml), [3, 5, 2]);
+        assert_eq!(unlisted_reference(&xml), None);
+
+        // The last input goes, and the rows stay again.
+        assert!(remove_input(&mut xml, 4));
+        assert_eq!(inputs(&xml).len(), 3);
+        assert_eq!(outputs(&xml), rows);
+        assert_eq!(unlisted_reference(&xml), None);
     }
 
     #[test]
@@ -1364,7 +1986,7 @@ mod tests {
             .to_owned();
         assert_eq!(input_attr(&xml, 1, "title").as_deref(), Some("T"));
         assert_eq!(input_attr(&xml, 1, "volume").as_deref(), Some("100"));
-        assert!(rename_input(&mut xml, 1, "New"));
+        assert!(retitle_input(&mut xml, 1, &Titles::same("New")));
         assert!(set_attr(&mut xml, 1, "muted", "True"));
         assert!(set_attr(&mut xml, 1, "volume", "6.25"));
         assert!(set_master_attr(&mut xml, "volume", "1"));
@@ -1459,7 +2081,7 @@ mod tests {
             (titled, |xml| remove_input(xml, 1)),
             (titled, |xml| set_attr(xml, 1, "volume", "1")),
             (titled, |xml| set_attr(xml, 2, "title", "C")),
-            (titled, |xml| rename_input(xml, 1, "C")),
+            (titled, |xml| retitle_input(xml, 1, &Titles::same("C"))),
             (titled, |xml| set_text(xml, 1, "Headline.Text", "x")),
             (xml, |xml| set_master_attr(xml, "muted", "True")),
             ("<vmix />", |xml| set_master_attr(xml, "volume", "1")),
@@ -1492,7 +2114,8 @@ mod tests {
         // The rows `output2-sequence` of `output-sources-20261207` shows, in
         // its order, and the mixes of `output2-mix-0` and `output2-mix-2`.
         let baseline = "<output type=\"output\" number=\"2\" source=\"Output\" />";
-        // Inputs 1, 7 and 21, which the rows below name.
+        // Inputs 1, 7 and 21, which rows below name. A row takes any other
+        // number as well.
         let document = with_outputs().replace(
             "</inputs>",
             "<input key=\"g\" number=\"7\" title=\"G\" />\
@@ -1509,6 +2132,16 @@ mod tests {
             (Shown::Mix(0), "source=\"Mix\" mix=\"0\""),
             (Shown::Mix(2), "source=\"Mix\" mix=\"2\""),
             (Shown::Input(21), "source=\"Input\" inputNumber=\"21\""),
+            // `output-parameters-20261208`: the rows `Mix=59`, `Mix=256` and
+            // `Mix=1000` left in a document of 22 inputs
+            // (`output2-mix-sweep`), and the ones `Mix=-1` and `Mix=-8` left
+            // (`output2-mix-negative-sweep`).
+            (Shown::Mix(59), "source=\"Mix\" mix=\"59\""),
+            (Shown::Input(197), "source=\"Input\" inputNumber=\"197\""),
+            (Shown::Input(941), "source=\"Input\" inputNumber=\"941\""),
+            (Shown::Number(39), "source=\"39\""),
+            (Shown::Number(32), "source=\"32\""),
+            (Shown::Input(1), "source=\"Input\" inputNumber=\"1\""),
             (Shown::Output, "source=\"Output\""),
         ] {
             assert!(put_output(&mut xml, "output", 2, shown), "{shown:?}");
@@ -1532,60 +2165,43 @@ mod tests {
         ));
         assert_eq!(output_inputs(&xml), [1, 7]);
         assert!(output_inputs(&document).is_empty());
+        // A row names its number whether or not an input has it, and a
+        // number where the source's name goes names no input.
+        assert!(put_output(&mut xml, "output", 3, Shown::Input(197)));
+        assert!(put_output(&mut xml, "fullscreen", 2, Shown::Number(39)));
+        assert_eq!(output_inputs(&xml), [197]);
     }
 
     #[test]
-    fn an_output_on_an_unlisted_input_is_named_after_the_buses_and_overlays() {
+    fn an_output_row_may_name_an_input_the_document_does_not_list() {
+        // The document lists input 1 alone.
         let document = with_outputs();
         assert_eq!(unlisted_reference(&document), None);
         let row = |attributes: &str| {
             let baseline = "<output type=\"output\" number=\"2\" source=\"Output\" />";
-            document.replace(baseline, &format!("<output {attributes} />"))
+            let changed = document.replace(baseline, &format!("<output {attributes} />"));
+            assert_ne!(changed, document, "{attributes}");
+            changed
         };
-        for (attributes, named) in [
-            (
-                "type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"99\"",
-                "output 2 names input 99",
-            ),
-            (
-                "type=\"fullscreen\" number=\"1\" source=\"Input\" inputNumber=\"99\"",
-                "fullscreen 1 names input 99",
-            ),
-            // A number no input has, as for a bus.
-            (
-                "type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"0\"",
-                "output 2 names input 0",
-            ),
-            // Whatever the row's source and its other attributes.
-            (
-                "type=\"output\" number=\"2\" source=\"Preview\" inputNumber=\"2\" ndi=\"True\"",
-                "output 2 names input 2",
-            ),
-            // A row without its type or its number.
-            (
-                "number=\"2\" source=\"Input\" inputNumber=\"99\"",
-                "an output names input 99",
-            ),
-            (
-                "type=\"output\" source=\"Input\" inputNumber=\"99\"",
-                "an output names input 99",
-            ),
-        ] {
-            let named = Some(named.to_owned());
-            assert_eq!(unlisted_reference(&row(attributes)), named, "{attributes}");
-        }
-        // The first such row in document order.
-        let two = row("type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"8\"").replace(
-            "<output type=\"fullscreen\" number=\"2\" source=\"Output\" />",
-            "<output type=\"fullscreen\" number=\"2\" source=\"Input\" inputNumber=\"9\" />",
-        );
-        assert_eq!(
-            unlisted_reference(&two).as_deref(),
-            Some("fullscreen 2 names input 9")
-        );
-        // A row names no input without `inputNumber`, or with one that is
-        // empty or not a number, as a bus does not.
+        // vMix served each kind of row. In `output-parameters-20261208`, a
+        // document of 22 inputs, `Mix=82` and `Mix=1000` left
+        // `inputNumber="23"` and `inputNumber="941"` (`output2-mix-sweep`)
+        // and `Mix=-1` left `source="39"` (`output2-mix-negative-sweep`). In
+        // `added-inputs-20261208` a row kept the number of the last input
+        // when that input was removed (`output2-removed`).
         for attributes in [
+            "type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"23\"",
+            "type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"941\"",
+            "type=\"output\" number=\"2\" source=\"39\"",
+            "type=\"fullscreen\" number=\"1\" source=\"Input\" inputNumber=\"99\"",
+            // A number no input has, which no bus may hold.
+            "type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"0\"",
+            // Whatever the row's source and its other attributes.
+            "type=\"output\" number=\"2\" source=\"Preview\" inputNumber=\"2\" ndi=\"True\"",
+            // A row without its type or its number.
+            "number=\"2\" source=\"Input\" inputNumber=\"99\"",
+            "type=\"output\" source=\"Input\" inputNumber=\"99\"",
+            // A listed input, no input at all, and a mix.
             "type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"1\"",
             "type=\"output\" number=\"2\" source=\"Input\"",
             "type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"\"",
@@ -1595,25 +2211,49 @@ mod tests {
         ] {
             assert_eq!(unlisted_reference(&row(attributes)), None, "{attributes}");
         }
-        // Program, Preview and the overlays are named first.
-        let both = XML.replace(
-            "</inputs>",
-            "</inputs><outputs><output type=\"output\" number=\"2\" source=\"Input\" \
-             inputNumber=\"9\" /></outputs>",
+        // Several such rows at once, which the rows still name.
+        let two = row("type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"8\"").replace(
+            "<output type=\"fullscreen\" number=\"2\" source=\"Output\" />",
+            "<output type=\"fullscreen\" number=\"2\" source=\"Input\" inputNumber=\"9\" />",
         );
-        assert_eq!(
-            unlisted_reference(&both).as_deref(),
-            Some("output 2 names input 9")
-        );
-        for (old, new, named) in [
+        assert_eq!(unlisted_reference(&two), None);
+        assert_eq!(output_inputs(&two), [9, 8]);
+    }
+
+    /// [`XML`] with an output on input 9, which it does not list, and the
+    /// second mix of every document of `bus-inputs-20261208` where those
+    /// documents have it, after the main buses: Preview 1 and Program 2.
+    fn with_a_second_mix() -> String {
+        let mixed = XML
+            .replace(
+                "</inputs>",
+                "</inputs><outputs><output type=\"output\" number=\"2\" source=\"Input\" \
+                 inputNumber=\"9\" /></outputs>",
+            )
+            .replace(
+                "</vmix>",
+                "<mix number=\"2\"><preview>1</preview><active>2</active></mix></vmix>",
+            );
+        assert_eq!(mixes(&mixed), [2]);
+        mixed
+    }
+
+    #[test]
+    fn a_bus_or_an_overlay_on_an_unlisted_input_is_named_in_order() {
+        let document = with_a_second_mix();
+        assert_eq!(unlisted_reference(&document), None);
+        // Program, Preview, the overlay channels, then the other mix's
+        // Program and its Preview: each is named before those after it, and
+        // the output never.
+        let unlisted = [
             (
-                "<active>1</active>",
-                "<active>5</active>",
+                "<active>1</active><fadeToBlack>",
+                "<active>5</active><fadeToBlack>",
                 "<active> names input 5",
             ),
             (
-                "<preview>2</preview>",
-                "<preview>6</preview>",
+                "<preview>2</preview><active>",
+                "<preview>6</preview><active>",
                 "<preview> names input 6",
             ),
             (
@@ -1621,18 +2261,61 @@ mod tests {
                 "<overlay number=\"1\">7</overlay>",
                 "overlay 1 names input 7",
             ),
-        ] {
-            let xml = both.replace(old, new);
+            (
+                "<active>2</active></mix>",
+                "<active>8</active></mix>",
+                "<active> of mix 2 names input 8",
+            ),
+            (
+                "<preview>1</preview><active>2",
+                "<preview>0</preview><active>2",
+                "<preview> of mix 2 names input 0",
+            ),
+        ];
+        let mut xml = document.clone();
+        for (old, new, named) in unlisted.into_iter().rev() {
+            let changed = xml.replace(old, new);
+            assert_ne!(changed, xml, "{named}");
+            xml = changed;
             assert_eq!(unlisted_reference(&xml).as_deref(), Some(named));
         }
+
+        // A bus of a mix that is missing, empty or not a number names no
+        // input, as a main bus does not.
+        for bus in ["", "<active />", "<active></active>", "<active>x</active>"] {
+            let xml = document.replace("<active>2</active></mix>", &format!("{bus}</mix>"));
+            assert_ne!(xml, document, "{bus}");
+            assert_eq!(unlisted_reference(&xml), None, "{bus}");
+        }
+        // The mixes are read in document order, whatever their numbers.
+        let earlier = document.replace(
+            "<mix number=\"2\">",
+            "<mix number=\"3\"><preview>4</preview><active>3</active></mix><mix number=\"2\">",
+        );
+        assert_eq!(mixes(&earlier), [3, 2]);
+        assert_eq!(
+            unlisted_reference(&earlier).as_deref(),
+            Some("<active> of mix 3 names input 3")
+        );
+        let later = earlier.replace("<active>3</active>", "<active>1</active>");
+        assert_eq!(
+            unlisted_reference(&later).as_deref(),
+            Some("<preview> of mix 3 names input 4")
+        );
     }
 
     #[test]
-    fn no_write_puts_an_unlisted_input_on_a_bus_an_overlay_or_an_output() {
-        // Inputs 1 and 2, Program 1 and Preview 2, and the six outputs.
-        let document = XML.replace("</inputs>", &format!("</inputs>{OUTPUTS}"));
+    fn no_write_puts_an_unlisted_input_on_a_bus_or_an_overlay() {
+        // Inputs 1 and 2, Program 1 and Preview 2, the six outputs, and a
+        // second mix with Preview 1 and Program 2.
+        let document = XML
+            .replace("</inputs>", &format!("</inputs>{OUTPUTS}"))
+            .replace(
+                "</vmix>",
+                "<mix number=\"2\"><preview>1</preview><active>2</active></mix></vmix>",
+            );
         assert_eq!(unlisted_reference(&document), None);
-        let writes: [(&str, Write); 8] = [
+        let writes: [(&str, Write); 9] = [
             ("Program", |xml| set_program(xml, 9)),
             ("Preview", |xml| set_preview(xml, 9)),
             ("Program of both buses", |xml| set_buses(xml, 9, 1)),
@@ -1640,8 +2323,11 @@ mod tests {
             ("input 0 on Preview", |xml| set_preview(xml, 0)),
             ("input 0 on both buses", |xml| set_buses(xml, 2, 0)),
             ("an overlay", |xml| put_overlay(xml, 1, Some(9))),
-            ("an output", |xml| {
-                put_output(xml, "output", 2, Shown::Input(9))
+            ("Program of another mix", |xml| {
+                set_mix_input(xml, 2, Bus::Program, 9)
+            }),
+            ("Preview of another mix", |xml| {
+                set_mix_input(xml, 2, Bus::Preview, 0)
             }),
         ];
         for (what, write) in writes {
@@ -1650,15 +2336,23 @@ mod tests {
             assert_eq!(xml, document, "{what}");
         }
 
-        // The same writes of a listed input apply, and each leaves a
-        // document the gate accepts.
+        // The same writes of a listed input apply. An output's row takes any
+        // number, as vMix writes it: `Mix=256` left `inputNumber="197"` and
+        // `Mix=-1` left `source="39"` in a document of 22 inputs
+        // (`output2-mix-sweep` and `output2-mix-negative-sweep` in
+        // `output-parameters-20261208`). Each write leaves a document the
+        // start check accepts.
         let mut xml = document.clone();
-        let writes: [Write; 6] = [
+        let writes: [Write; 10] = [
             |xml| set_program(xml, 2),
             |xml| set_preview(xml, 1),
             |xml| set_buses(xml, 1, 2),
             |xml| put_overlay(xml, 1, Some(2)),
+            |xml| set_mix_input(xml, 2, Bus::Program, 1),
+            |xml| set_mix_input(xml, 2, Bus::Preview, 2),
             |xml| put_output(xml, "output", 2, Shown::Input(2)),
+            |xml| put_output(xml, "output", 3, Shown::Input(197)),
+            |xml| put_output(xml, "output", 4, Shown::Number(39)),
             // Clearing a channel names no input.
             |xml| put_overlay(xml, 2, None),
         ];
@@ -1666,9 +2360,89 @@ mod tests {
             assert!(write(&mut xml));
             assert_eq!(unlisted_reference(&xml), None);
         }
-        assert_eq!(output_inputs(&xml), [2]);
+        assert_eq!(output_inputs(&xml), [2, 197]);
+        assert_eq!(
+            output(&xml, "output", 4),
+            OutputRow::Shows(Shown::Number(39))
+        );
         assert_eq!(overlay(&xml, 1), Some(2));
         assert_eq!(overlay(&xml, 2), None);
+        assert_eq!(mix_input(&xml, 2, Bus::Program), Some(1));
+        assert_eq!(mix_input(&xml, 2, Bus::Preview), Some(2));
+    }
+
+    #[test]
+    fn the_buses_of_another_mix_are_read_and_written_apart_from_the_main_ones() {
+        // The buses of every document of `bus-inputs-20261208`: Program 3
+        // and Preview 2, and in the mix numbered 2 Preview 1 and Program 2.
+        let document = "<vmix><inputs>\
+            <input key=\"a\" number=\"1\" title=\"A\" /><input key=\"b\" number=\"2\" title=\"B\" />\
+            <input key=\"c\" number=\"3\" title=\"C\" /><input key=\"d\" number=\"4\" title=\"D\" />\
+            </inputs><preview>2</preview><active>3</active>\
+            <mix number=\"2\"><preview>1</preview><active>2</active></mix></vmix>";
+        assert_eq!(mixes(document), [2]);
+        assert_eq!(mix_input(document, 2, Bus::Preview), Some(1));
+        assert_eq!(mix_input(document, 2, Bus::Program), Some(2));
+        for bus in [Bus::Program, Bus::Preview] {
+            assert!(has_mix_bus(document, 2, bus));
+            // The main mix is no `<mix>`, and the document lists no other.
+            for mix in [0, 1, 3] {
+                assert!(!has_mix_bus(document, mix, bus), "mix {mix}");
+                assert_eq!(mix_input(document, mix, bus), None, "mix {mix}");
+            }
+        }
+
+        // `preview-input-mix` and `active-input-mix` put input 4 on each bus
+        // of that mix, and the main buses stayed.
+        let mut xml = document.to_owned();
+        assert!(set_mix_input(&mut xml, 2, Bus::Preview, 4));
+        assert_eq!(
+            xml,
+            document.replace("<preview>1</preview>", "<preview>4</preview>")
+        );
+        assert!(set_mix_input(&mut xml, 2, Bus::Program, 4));
+        assert!(xml.ends_with(
+            "<preview>2</preview><active>3</active>\
+             <mix number=\"2\"><preview>4</preview><active>4</active></mix></vmix>"
+        ));
+        // A write to the main buses leaves the mix as it is.
+        assert!(set_buses(&mut xml, 1, 4));
+        assert_eq!((program(&xml), preview(&xml)), (Some(1), Some(4)));
+        assert_eq!(mix_input(&xml, 2, Bus::Preview), Some(4));
+        assert_eq!(mix_input(&xml, 2, Bus::Program), Some(4));
+        // Every bus of another mix that names an input, Program first.
+        assert_eq!(
+            mix_inputs(document),
+            [(2, Bus::Program, 2), (2, Bus::Preview, 1)]
+        );
+        assert_eq!(mix_inputs(XML), []);
+        // A mix or an input the document does not list changes nothing.
+        let before = xml.clone();
+        assert!(!set_mix_input(&mut xml, 3, Bus::Preview, 1));
+        assert!(!set_mix_input(&mut xml, 2, Bus::Preview, 5));
+        assert_eq!(xml, before);
+
+        // Mixes in document order, each with the buses it lists. A `<mix>`
+        // without a number, or one that is not the root's, is none.
+        let odd = "<vmix><inputs><input key=\"a\" number=\"1\" title=\"A\">A\
+            <mix number=\"9\"><active>1</active></mix></input></inputs>\
+            <mix number=\"3\"><active /></mix><mix number=\"2\"><preview></preview></mix>\
+            <mix><active>1</active></mix></vmix>";
+        assert_eq!(mixes(odd), [3, 2]);
+        assert!(has_mix_bus(odd, 3, Bus::Program) && !has_mix_bus(odd, 3, Bus::Preview));
+        assert!(has_mix_bus(odd, 2, Bus::Preview) && !has_mix_bus(odd, 2, Bus::Program));
+        assert!(!has_mix_bus(odd, 9, Bus::Program));
+        // An empty bus holds no input, and gains one as any element does.
+        assert_eq!(mix_input(odd, 3, Bus::Program), None);
+        assert_eq!(mix_input(odd, 2, Bus::Preview), None);
+        let mut xml = odd.to_owned();
+        assert!(set_mix_input(&mut xml, 3, Bus::Program, 1));
+        assert!(set_mix_input(&mut xml, 2, Bus::Preview, 1));
+        assert!(!set_mix_input(&mut xml, 2, Bus::Program, 1));
+        assert!(xml.contains(
+            "<mix number=\"3\"><active>1</active></mix>\
+             <mix number=\"2\"><preview>1</preview></mix><mix><active>1</active></mix>"
+        ));
     }
 
     #[test]
@@ -1732,6 +2506,14 @@ mod tests {
             "type=\"output\" number=\"2\" source=\"Mix\" inputNumber=\"1\"",
             "type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"one\"",
             "type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"1\" mix=\"1\"",
+            // A number is a source as `output2-mix-negative-sweep` of
+            // `output-parameters-20261208` left it, alone and as written.
+            "type=\"output\" number=\"2\" source=\"39\" inputNumber=\"1\"",
+            "type=\"output\" number=\"2\" source=\"39\" mix=\"1\"",
+            "type=\"output\" number=\"2\" source=\"039\"",
+            "type=\"output\" number=\"2\" source=\"+39\"",
+            "type=\"output\" number=\"2\" source=\"-1\"",
+            "type=\"output\" number=\"2\" source=\"\"",
             "type=\"output\" number=\"2\" source=\"Output\" ndi=\"True\"",
             "number=\"2\" type=\"output\" source=\"Output\"",
             "type=\"output\" source=\"Output\" number=\"2\"",

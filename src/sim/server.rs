@@ -218,7 +218,7 @@ impl SimBuilder {
     /// Fails with [`io::ErrorKind::InvalidData`] when the document does not
     /// start with `<vmix>`, its markup cannot be read to its end (see the
     /// [module documentation](super)), or `<active>`, `<preview>`, an
-    /// occupied overlay or a row of `<outputs>` names an input the document
+    /// occupied overlay or a bus of another mix names an input the document
     /// does not list, or with the error binding the listener.
     pub async fn start(self) -> io::Result<SimServer> {
         let xml = served_document(self.xml.as_deref().unwrap_or(BASELINE_XML))?;
@@ -251,8 +251,10 @@ impl SimBuilder {
 /// surrounding whitespace, and ending in CRLF. It must start with `<vmix>`,
 /// and its markup must be one the simulator reads to its end, so that every
 /// later read and edit finds what it looks for. Program, Preview, every
-/// occupied overlay and every output that shows an input must name an input
-/// the document lists, as in every captured document.
+/// occupied overlay and every bus of another mix must name an input the
+/// document lists, as in every captured document. An output need not: vMix
+/// served rows that name no listed input (`output2-mix-sweep` in
+/// `output-parameters-20261208`).
 fn served_document(xml: &str) -> io::Result<String> {
     let xml = xml.trim_start_matches('\u{feff}').trim();
     if !xml.starts_with("<vmix>") {
@@ -271,7 +273,7 @@ fn served_document(xml: &str) -> io::Result<String> {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
-                "expected a vMix state document whose buses, overlays and outputs name listed inputs: {reference}"
+                "expected a vMix state document whose buses and overlays name listed inputs: {reference}"
             ),
         ));
     }
@@ -770,18 +772,21 @@ impl SimServer {
     /// as a running transition or a configured stinger, is kept. A queued
     /// effect names its input by number. One that names an input the new
     /// document does not list changes nothing when it falls due and is then
-    /// listed by [`SimServer::uncharacterised`], so the document never names
-    /// an input it does not list, and a queued cut or Preview selection of
-    /// the input the new document has on that bus changes and pushes
-    /// nothing. Queries report the new document at once, whatever the
-    /// [`ObservationDelay`]; effects still held keep their pushes.
+    /// listed by [`SimServer::uncharacterised`], so no bus or overlay ever
+    /// names an input the document does not list, and a queued cut or
+    /// Preview selection of the input the new document has on that bus
+    /// changes and pushes nothing. A document does not say what a Virtual
+    /// input was made from, so what the simulator knew of the ones
+    /// `CreateVirtualInput` made is forgotten. Queries report the new
+    /// document at once, whatever the [`ObservationDelay`]; effects still
+    /// held keep their pushes.
     ///
     /// # Errors
     ///
     /// Fails with [`io::ErrorKind::InvalidData`] when the document does not
     /// start with `<vmix>`, its markup cannot be read to its end (see the
     /// [module documentation](super)), or `<active>`, `<preview>`, an
-    /// occupied overlay or a row of `<outputs>` names an input the document
+    /// occupied overlay or a bus of another mix names an input the document
     /// does not list, and then changes nothing.
     pub async fn replace_document(&self, xml: impl Into<String>) -> io::Result<()> {
         let xml = served_document(&xml.into())?;
@@ -896,37 +901,35 @@ mod tests {
     }
 
     #[test]
-    fn a_served_document_names_only_listed_inputs_on_its_buses_overlays_and_outputs() {
+    fn a_served_document_names_only_listed_inputs_on_its_buses_and_overlays() {
         let program = XML.replace("<active>1</active>", "<active>5</active>");
         let preview = XML.replace("<preview>2</preview>", "<preview>0</preview>");
         let overlay = XML.replace(
             "<overlay number=\"1\" />",
             "<overlay number=\"1\">7</overlay>",
         );
-        let showing = |kind: &str, number: u32, input: u32| {
-            let row = |source: &str| {
-                format!("<output type=\"{kind}\" number=\"{number}\" source={source} />")
-            };
-            let shown = row(&format!("\"Input\" inputNumber=\"{input}\""));
-            let outputs = xml::OUTPUTS.replace(&row("\"Output\""), &shown);
-            assert_ne!(outputs, xml::OUTPUTS, "{kind} {number}");
-            XML.replace("</inputs>", &format!("</inputs>{outputs}"))
+        // A second mix, as every document of `bus-inputs-20261208` lists
+        // one after the main buses.
+        let mixed = |preview: u32, program: u32| {
+            let mix = format!(
+                "<mix number=\"2\"><preview>{preview}</preview><active>{program}</active></mix>"
+            );
+            XML.replace("</vmix>", &format!("{mix}</vmix>"))
         };
         for (rejected, named) in [
             (program, "<active> names input 5"),
             (preview, "<preview> names input 0"),
             (overlay, "overlay 1 names input 7"),
-            (showing("output", 2, 3), "output 2 names input 3"),
-            (showing("output", 4, 0), "output 4 names input 0"),
-            (showing("fullscreen", 1, 99), "fullscreen 1 names input 99"),
+            (mixed(1, 3), "<active> of mix 2 names input 3"),
+            (mixed(0, 2), "<preview> of mix 2 names input 0"),
         ] {
             let error = served_document(&rejected).expect_err(named);
             assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{named}");
             assert_eq!(
                 error.to_string(),
                 format!(
-                    "expected a vMix state document whose buses, overlays and outputs name \
-                     listed inputs: {named}"
+                    "expected a vMix state document whose buses and overlays name listed \
+                     inputs: {named}"
                 )
             );
         }
@@ -935,21 +938,49 @@ mod tests {
             "<overlay number=\"1\">2</overlay>",
         );
         served_document(&listed).expect("an overlay on a listed input");
-        served_document(&showing("output", 2, 2)).expect("an output on a listed input");
-        served_document(&showing("fullscreen", 2, 1)).expect("an output on a listed input");
+        served_document(&mixed(1, 2)).expect("another mix on listed inputs");
         served_document("<vmix><inputs></inputs></vmix>").expect("a document without buses");
     }
 
+    #[test]
+    fn a_served_document_may_show_any_number_on_an_output() {
+        let showing = |kind: &str, number: u32, source: &str| {
+            let row = |source: &str| {
+                format!("<output type=\"{kind}\" number=\"{number}\" source={source} />")
+            };
+            let outputs = xml::OUTPUTS.replace(&row("\"Output\""), &row(source));
+            assert_ne!(outputs, xml::OUTPUTS, "{kind} {number}");
+            XML.replace("</inputs>", &format!("</inputs>{outputs}"))
+        };
+        // vMix serves rows that name no listed input, and ones whose source
+        // is a number: `Mix=1000` and `Mix=-1` left `inputNumber="941"` and
+        // `source="39"` in a document of 22 inputs (`output2-mix-sweep` and
+        // `output2-mix-negative-sweep` in `output-parameters-20261208`),
+        // and a row kept the number of the last input once that input was
+        // removed (`output2-removed` in `added-inputs-20261208`).
+        for document in [
+            showing("output", 2, "\"Input\" inputNumber=\"3\""),
+            showing("output", 4, "\"Input\" inputNumber=\"0\""),
+            showing("fullscreen", 1, "\"Input\" inputNumber=\"941\""),
+            showing("output", 3, "\"39\""),
+            showing("output", 2, "\"Input\" inputNumber=\"2\""),
+            showing("fullscreen", 2, "\"Mix\" mix=\"59\""),
+        ] {
+            let served = served_document(&document).expect("an output on any number");
+            assert_eq!(served, document);
+        }
+    }
+
     #[tokio::test]
-    async fn start_and_replace_document_refuse_an_unlisted_bus_or_output() {
+    async fn start_and_replace_document_refuse_an_unlisted_bus_and_take_any_output() {
         let bus = XML.replace("<active>1</active>", "<active>5</active>");
-        // The baseline lists 21 inputs.
-        let output = BASELINE_XML.replace(
-            "<output type=\"output\" number=\"2\" source=\"Output\" />",
-            "<output type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"22\" />",
+        // The baseline lists 21 inputs, and no mix but the main one.
+        let mix = BASELINE_XML.replace(
+            "</vmix>",
+            "<mix number=\"2\"><preview>1</preview><active>22</active></mix></vmix>",
         );
-        assert_ne!(output, BASELINE_XML);
-        for unlisted in [bus, output] {
+        assert_ne!(mix, BASELINE_XML);
+        for unlisted in [bus, mix] {
             let error = SimServer::builder()
                 .xml(unlisted.as_str())
                 .start()
@@ -965,6 +996,24 @@ mod tests {
             assert_eq!(error.kind(), io::ErrorKind::InvalidData);
             assert_eq!(sim.xml().await, before);
         }
+
+        // An output on input 22 of 21 is served, as vMix serves such a row.
+        let output = BASELINE_XML.replace(
+            "<output type=\"output\" number=\"2\" source=\"Output\" />",
+            "<output type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"22\" />",
+        );
+        assert_ne!(output, BASELINE_XML);
+        let served = served_document(&output).expect("an output on an unlisted input");
+        let sim = SimServer::builder()
+            .xml(output.as_str())
+            .start()
+            .await
+            .expect("start accepts");
+        assert_eq!(sim.xml().await, served);
+        let sim = real_time().await;
+        sim.replace_document(output).await.expect("replace accepts");
+        assert_eq!(sim.xml().await, served);
+        assert_eq!(xml::output_inputs(&served), [22]);
     }
 
     #[test]

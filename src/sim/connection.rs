@@ -17,7 +17,7 @@ use super::{
     records::{ConnectionId, Direction, EffectOrigin, Sequence},
     server::Inner,
     switcher::State,
-    timing::ADD_INPUT_DELAY,
+    timing::ADD_INPUT_REPLY_DELAY,
     xml,
 };
 
@@ -276,8 +276,9 @@ impl Connection {
         pushes: &mut broadcast::Receiver<Push>,
     ) -> io::Result<Next> {
         let name = function.map(|function| function.name);
-        if name == Some("AddInput") && self.inner.mode == ClockMode::RealTime {
-            tokio::time::sleep(ADD_INPUT_DELAY).await;
+        let adds_input = matches!(name, Some("AddInput" | "CreateVirtualInput"));
+        if adds_input && self.inner.mode == ClockMode::RealTime {
+            tokio::time::sleep(ADD_INPUT_REPLY_DELAY).await;
         }
         let hold = self.inner.state.lock().await.function_hold.take();
         if let Some(hold) = hold {
