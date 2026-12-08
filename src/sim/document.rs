@@ -7,27 +7,24 @@ use super::{
     xml::{self, OVERLAY_CHANNELS},
 };
 
-/// A builder for minimal, well-formed vMix state documents.
+/// A builder for minimal, well-formed vMix state documents that the
+/// simulator serves: inputs numbered from 1 in the order they are added, at
+/// least two of them, Program on input 1 and Preview on input 2 unless
+/// [`program`](Document::program) and [`preview`](Document::preview) say
+/// otherwise.
 ///
-/// The document follows the element order and attributes of
-/// [`BASELINE_XML`](super::BASELINE_XML): version `29.0.0.47`, edition
-/// `Max`, the inputs, the six outputs, sixteen empty overlays, the buses,
-/// the four default transition buttons (Fade 500 ms, Merge, Wipe and
-/// CubeZoom 1000 ms), and a master audio bus. Inputs are numbered from 1 in
-/// the order they are added, written as the simulator writes inputs it adds,
-/// with GUID-shaped keys. Program defaults to input 1 and Preview to input 2.
-///
-/// The outputs are the rows every captured document lists, the two
-/// fullscreen outputs and outputs 1 to 4, each showing `Output`, so the
-/// `SetOutput…` functions change a built document as they change a captured
-/// one.
-///
-/// As vMix keeps two inputs listed, a document with fewer than two inputs is
-/// written with Blank placeholders, numbered after the inputs added, so the
-/// default buses always name listed inputs. The simulator refuses a document
-/// whose Program, Preview or an overlay names an input the document does not
+/// A document with fewer than two inputs is written with Blank
+/// placeholders, numbered after the inputs added, so the default buses
+/// always name listed inputs. The simulator refuses a document whose
+/// Program, Preview or an overlay names an input the document does not
 /// list, so [`program`](Document::program) and
 /// [`preview`](Document::preview) must name a listed input or a placeholder.
+///
+/// The document holds version `29.0.0.47`, edition `Max`, the inputs, the
+/// six outputs, each showing `Output`, sixteen empty overlays, the buses,
+/// the four default transition buttons (Fade 500 ms, Merge, Wipe and
+/// CubeZoom 1000 ms), and a master audio bus. Inputs are written as the
+/// simulator writes inputs it adds, with GUID-shaped keys.
 ///
 /// ```
 /// use grafton_vmix::sim::{ClockMode, Document, SimServer};
@@ -50,6 +47,15 @@ use super::{
 /// # Ok(())
 /// # }
 /// ```
+///
+/// # Evidence
+///
+/// The element order and attributes follow
+/// [`BASELINE_XML`](super::BASELINE_XML). The outputs are the rows every
+/// captured document lists, the two fullscreen outputs and outputs 1 to 4,
+/// so the `SetOutput…` functions change a built document as they change a
+/// captured one. The placeholders are Blank inputs titled as the baseline
+/// titles them, since vMix keeps two inputs listed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Document {
     /// Each input's type and title, in number order.

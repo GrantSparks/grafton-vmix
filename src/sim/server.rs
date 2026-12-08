@@ -118,12 +118,15 @@ impl fmt::Display for DocumentError {
 
 impl std::error::Error for DocumentError {}
 
-/// Configures and starts a [`SimServer`].
+/// Configures and starts a [`SimServer`]; [`SimServer::builder`] returns
+/// one. Unless a method changes it, the simulator serves [`BASELINE_XML`]
+/// on `127.0.0.1` at a port the system chooses, with a
+/// [`ClockMode::RealTime`] clock whose epoch is the moment it starts, the
+/// default [`Variants`], a recorded transcript, and a
+/// [`DEFAULT_WAIT_TIMEOUT`].
 ///
-/// By default the simulator serves [`BASELINE_XML`] on `127.0.0.1` at a port
-/// the system chooses, with a [`ClockMode::RealTime`] clock whose epoch is
-/// the moment it starts, the default [`Variants`], a recorded transcript,
-/// and a [`DEFAULT_WAIT_TIMEOUT`].
+/// [`start`](Self::start) starts it, inside a Tokio runtime, and fails on a
+/// document the simulator refuses or an address it cannot listen on.
 ///
 /// ```
 /// use std::time::Duration;
@@ -609,7 +612,9 @@ impl SimServer {
 /// for changes until the wait timeout, [`DEFAULT_WAIT_TIMEOUT`] unless
 /// [`SimServerBuilder::wait_timeout`] set another.
 impl SimServer {
-    /// Wait for a received command line matching `predicate` and return it.
+    /// Return the first received command line, without its line ending,
+    /// that matches `predicate`, waiting up to the wait timeout for one.
+    ///
     /// Commands received before the call count. A later check may visit
     /// the same command again.
     ///
@@ -631,12 +636,13 @@ impl SimServer {
             .await
     }
 
-    /// Wait for a transcript row matching `predicate` and return it. Rows
-    /// recorded before the call count. A later check may visit the same
-    /// row again.
+    /// Return the first transcript row that matches `predicate`, waiting up
+    /// to the wait timeout for one. It reads the kept transcript, so it
+    /// times out when [`SimServerBuilder::record_transcript`] turned
+    /// recording off.
     ///
-    /// It reads the kept transcript, so it times out when
-    /// [`SimServerBuilder::record_transcript`] turned recording off.
+    /// Rows recorded before the call count. A later check may visit the
+    /// same row again.
     ///
     /// # Errors
     ///
@@ -650,13 +656,14 @@ impl SimServer {
             .await
     }
 
-    /// Wait for an applied effect matching `predicate` and return it.
-    /// Effects applied before the call count. A later check may visit the
-    /// same effect again.
+    /// Return the first applied effect that matches `predicate`, waiting up
+    /// to the wait timeout for one to apply.
     ///
-    /// A real-time clock applies effects as their time comes, and each check
-    /// first applies those whose time has come. A manual clock applies
-    /// effects only when another task [advances](Self::advance) it.
+    /// Effects applied before the call count. A later check may visit the
+    /// same effect again. A real-time clock applies effects as their time
+    /// comes, and each check first applies those whose time has come. A
+    /// manual clock applies effects only when another task
+    /// [advances](Self::advance) it.
     ///
     /// # Errors
     ///
@@ -677,8 +684,8 @@ impl SimServer {
             .await
     }
 
-    /// Wait until `connection` is closed. A connection that already closed
-    /// returns at once.
+    /// Return once `connection` is closed, waiting up to the wait timeout;
+    /// at once for a connection that already closed.
     ///
     /// # Errors
     ///
@@ -730,16 +737,17 @@ impl SimServer {
         self.inner.change(|state| state.operate(action, None)).await;
     }
 
-    /// Perform `action` at `offset` after [`epoch`](Self::epoch), and return
-    /// its identity.
+    /// Perform `action` when the simulator's clock reaches `offset`, a time
+    /// since [`epoch`](Self::epoch), and return its identity. An offset that
+    /// has already passed is performed at once.
     ///
-    /// The switcher performs it when its clock reaches the offset: in real
-    /// time from its own task, in manual time when [`advance`](Self::advance)
-    /// crosses the offset, and in both before any later command. Its effects
-    /// record the identity and the offset in
-    /// [`AppliedEffect::schedule`]. Effects of protocol commands due at the
-    /// same instant apply first. An offset that has already passed is
-    /// performed at once.
+    /// In real time the switcher performs it from its own task, and in
+    /// manual time when [`advance`](Self::advance) crosses the offset; in
+    /// both before any later command, and after the effects of protocol
+    /// commands due at the same instant. Its effects record the identity and
+    /// the offset in [`AppliedEffect::schedule`]. Until it is performed,
+    /// [`scheduled`](Self::scheduled) lists it and [`cancel`](Self::cancel)
+    /// withdraws it.
     pub async fn schedule(&self, offset: Duration, action: OperatorAction) -> ScheduleId {
         self.inner
             .change(|state| state.schedule(offset, action))
@@ -904,24 +912,25 @@ impl SimServer {
         self.inner.state.lock().await.send_now(vec![line]);
     }
 
-    /// Serve `xml` from now on: the switcher's state changes with no
-    /// notification, as when the operator loads a project.
-    ///
-    /// The document is validated and stored as [`SimServerBuilder::xml`] stores
-    /// one. No effect is recorded, nothing is pushed, and nothing is listed
-    /// as uncharacterised. Queued effects and scheduled actions stay pending
-    /// and apply to the new document; the rest of the switcher's state, such
-    /// as a running transition or a configured stinger, is kept. A queued
-    /// effect names its input by number. One that names an input the new
-    /// document does not list changes nothing when it falls due and is then
-    /// listed by [`SimServer::uncharacterised`], so no bus or overlay ever
-    /// names an input the document does not list, and a queued cut or
-    /// Preview selection of the input the new document has on that bus
-    /// changes and pushes nothing. A document does not say what a Virtual
-    /// input was made from, so what the simulator knew of the ones
-    /// `CreateVirtualInput` made is forgotten. Queries report the new
-    /// document at once, whatever the [`ObservationDelay`]; effects still
+    /// Serve `xml` from now on, validated and stored as
+    /// [`SimServerBuilder::xml`] stores a document, or refuse it and change
+    /// nothing. The switcher's state changes with no notification, as when
+    /// the operator loads a project: no effect is recorded, nothing is
+    /// pushed, and nothing is listed as uncharacterised. Queries report the
+    /// new document at once, whatever the [`ObservationDelay`]; effects still
     /// held keep their pushes.
+    ///
+    /// Queued effects and scheduled actions stay pending and apply to the
+    /// new document; the rest of the switcher's state, such as a running
+    /// transition or a configured stinger, is kept. A queued effect names its
+    /// input by number. One that names an input the new document does not
+    /// list changes nothing when it falls due and is then listed by
+    /// [`SimServer::uncharacterised`], so no bus or overlay ever names an
+    /// input the document does not list, and a queued cut or Preview
+    /// selection of the input the new document has on that bus changes and
+    /// pushes nothing. A document does not say what a Virtual input was made
+    /// from, so what the simulator knew of the ones `CreateVirtualInput` made
+    /// is forgotten.
     ///
     /// # Errors
     ///

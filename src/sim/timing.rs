@@ -160,9 +160,10 @@ pub(super) const GT_STINGER_SWAP: Duration = Duration::from_millis(400);
 pub(super) const GT_STINGER_STOP: Duration = Duration::from_millis(1141);
 
 /// The captured alternatives for requests whose captures differ, each
-/// selecting one recorded behaviour.
-///
-/// Set them with [`SimServerBuilder::variants`](super::SimServerBuilder::variants):
+/// selecting one recorded behaviour. The default selects each field's
+/// default, and a simulator uses it unless
+/// [`SimServerBuilder::variants`](super::SimServerBuilder::variants) sets
+/// others.
 ///
 /// ```
 /// use grafton_vmix::sim::{BareCutTiming, SimServer, Variants};
