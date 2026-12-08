@@ -9,6 +9,11 @@
 //! no longer shows fails the test, and so does a path on [`UNCAPTURED`] that
 //! it does show (move it to [`MODELLED`]).
 //!
+//! The documents are the captured `.xml` files rooted at `<vmix>` and the
+//! body of every reply to `XML` in the capture transcripts. A transcript can
+//! hold a state no file does: in `output-sources-20261207` only the
+//! transcript shows an output on an input or a mix.
+//!
 //! The model's values are checked against an independent walk of each
 //! document, and [`State::tally`] against the tally lines vMix sent with the
 //! documents in the capture transcripts.
@@ -32,8 +37,12 @@ use quick_xml::{Reader, XmlVersion};
 /// Root of the captured corpus.
 const CORPUS: &str = "tests/corpus/29.0.0.47";
 
-/// Number of captured documents rooted at `<vmix>`.
-const DOCUMENTS: usize = 934;
+/// Number of captured `.xml` files rooted at `<vmix>`.
+const DOCUMENTS: usize = 936;
+
+/// Number of documents in the capture transcripts: the body of every reply
+/// to `XML`.
+const TRANSCRIPT_DOCUMENTS: usize = 1563;
 
 /// Number of documents in the capture transcripts that pair with a tally
 /// vMix sent (see [`tally_pairs`]).
@@ -103,6 +112,8 @@ const MODELLED: &[(&str, &str)] = &[
     ("vmix/outputs/output/@type", "Output::output_type"),
     ("vmix/outputs/output/@number", "Output::number"),
     ("vmix/outputs/output/@source", "Output::source"),
+    ("vmix/outputs/output/@inputNumber", "Output::input"),
+    ("vmix/outputs/output/@mix", "Output::mix"),
     ("vmix/outputs/output/@ndi", "Output::ndi"),
     ("vmix/audio", "State::audio"),
     ("vmix/audio/master", "Audio::master"),
@@ -300,7 +311,9 @@ type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
 /// One state document.
 struct Document {
-    path: PathBuf,
+    /// Where it is: the path of a file, or a capture and the transcript row
+    /// of the document.
+    at: String,
     text: String,
 }
 
@@ -338,13 +351,13 @@ fn attributes(element: &BytesStart<'_>) -> TestResult<BTreeMap<String, String>> 
     Ok(attributes)
 }
 
-/// The captured documents rooted at `<vmix>`, sorted by path.
-fn documents() -> TestResult<Vec<Document>> {
-    let mut files = Vec::new();
-    xml_files(&corpus(), &mut files)?;
-    files.sort();
+/// The captured `.xml` files rooted at `<vmix>`, sorted by path.
+fn files() -> TestResult<Vec<Document>> {
+    let mut paths = Vec::new();
+    xml_files(&corpus(), &mut paths)?;
+    paths.sort();
     let mut documents = Vec::new();
-    for path in files {
+    for path in paths {
         let text =
             fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
         let mut reader = Reader::from_str(&text);
@@ -358,9 +371,20 @@ fn documents() -> TestResult<Vec<Document>> {
             }
         };
         if is_state {
-            documents.push(Document { path, text });
+            documents.push(Document {
+                at: path.display().to_string(),
+                text,
+            });
         }
     }
+    Ok(documents)
+}
+
+/// Every captured document: the files, then the documents in the
+/// transcripts.
+fn documents() -> TestResult<Vec<Document>> {
+    let mut documents = files()?;
+    documents.extend(transcript_documents()?);
     Ok(documents)
 }
 
@@ -386,6 +410,11 @@ impl Element {
 
     /// The number attribute `name`, `None` when absent.
     fn real(&self, name: &str) -> Option<f64> {
+        self.attributes.get(name).map(|value| number(value))
+    }
+
+    /// The whole-number attribute `name`, `None` when absent.
+    fn whole(&self, name: &str) -> Option<u32> {
         self.attributes.get(name).map(|value| number(value))
     }
 }
@@ -484,7 +513,7 @@ impl Walk {
 }
 
 fn walk(document: &Document) -> TestResult<Walk> {
-    let at = |error: &dyn Error| format!("{}: {error}", document.path.display());
+    let at = |error: &dyn Error| format!("{}: {error}", document.at);
     let mut walk = Walk::default();
     let mut stack: Vec<String> = Vec::new();
     let mut reader = Reader::from_str(&document.text);
@@ -524,7 +553,7 @@ fn walk(document: &Document) -> TestResult<Walk> {
                     None => {
                         quick_xml::escape::resolve_predefined_entity(&reference.xml10_content())
                             .ok_or_else(|| {
-                                format!("{}: unknown entity {reference:?}", document.path.display())
+                                format!("{}: unknown entity {reference:?}", document.at)
                             })?
                             .to_owned()
                     }
@@ -541,8 +570,7 @@ fn walk(document: &Document) -> TestResult<Walk> {
 }
 
 fn parse(document: &Document) -> TestResult<State> {
-    State::parse(&document.text)
-        .map_err(|error| format!("{}: {error}", document.path.display()).into())
+    State::parse(&document.text).map_err(|error| format!("{}: {error}", document.at).into())
 }
 
 /// A vMix flag, which the documents write as `True` or `False`.
@@ -560,7 +588,8 @@ fn number<T: FromStr>(text: &str) -> T {
         .unwrap_or_else(|_| panic!("not a number: {text:?}"))
 }
 
-/// A bus element's input number, `None` for `0` or nothing.
+/// The input number a bus element, an overlay or an output's `inputNumber`
+/// holds, `None` for `0` or nothing.
 fn bus(text: &str) -> Option<u32> {
     (!text.is_empty())
         .then(|| number(text))
@@ -571,7 +600,7 @@ fn bus(text: &str) -> Option<u32> {
 fn check_values(document: &Document) -> TestResult {
     let state = parse(document)?;
     let walk = walk(document)?;
-    let at = document.path.display();
+    let at = &document.at;
 
     assert_eq!(state.version, walk.scalar("version"), "{at}: version");
     assert_eq!(state.edition, walk.scalar("edition"), "{at}: edition");
@@ -619,9 +648,7 @@ fn check_values(document: &Document) -> TestResult {
         assert_eq!(input.looping, raw.flag("loop"), "{at}: loop");
         assert_eq!(
             input.selected_index,
-            raw.attributes
-                .get("selectedIndex")
-                .map(|index| number(index)),
+            raw.whole("selectedIndex"),
             "{at}: selectedIndex"
         );
 
@@ -723,6 +750,8 @@ fn check_values(document: &Document) -> TestResult {
                 output.output_type.as_str(),
                 output.number,
                 output.source.as_str(),
+                output.input,
+                output.mix,
                 output.ndi,
             )
         })
@@ -735,6 +764,8 @@ fn check_values(document: &Document) -> TestResult {
                 output.attribute("type"),
                 number(output.attribute("number")),
                 output.attribute("source"),
+                bus(output.attribute("inputNumber")),
+                output.whole("mix"),
                 output.flag("ndi"),
             )
         })
@@ -824,11 +855,15 @@ fn check_values(document: &Document) -> TestResult {
 
 #[test]
 fn the_corpus_has_the_expected_documents() -> TestResult {
-    let documents = documents()?;
     assert_eq!(
-        documents.len(),
+        files()?.len(),
         DOCUMENTS,
         "the captured corpus changed; review the path lists and update DOCUMENTS"
+    );
+    assert_eq!(
+        transcript_documents()?.len(),
+        TRANSCRIPT_DOCUMENTS,
+        "the captured transcripts changed; review the path lists and update TRANSCRIPT_DOCUMENTS"
     );
     Ok(())
 }
@@ -838,8 +873,8 @@ fn every_captured_document_parses() -> TestResult {
     for document in documents()? {
         let tolerant = parse(&document)?;
         let unique = State::parse_unique(&document.text)
-            .map_err(|error| format!("{}: {error}", document.path.display()))?;
-        assert_eq!(unique, tolerant, "{}", document.path.display());
+            .map_err(|error| format!("{}: {error}", document.at))?;
+        assert_eq!(unique, tolerant, "{}", document.at);
     }
     Ok(())
 }
@@ -935,7 +970,7 @@ fn uncaptured_document() -> Document {
         r#"<vmix><version>29.0.0.47</version><inputs><input key="k1" number="1" type="GT" title="Title" shortTitle="Title" state="Running" position="0" duration="0" loop="False">title.gtzip<text index="0" name="Name.Text">Ann</text><image index="0" name="Logo.Source">C:\logo.png</image><image index="1" name="Photo.Source"></image></input></inputs><active>1</active><preview>1</preview><audio><master volume="100" muted="False" meterF1="0" meterF2="0" headphonesVolume="100" />{buses}</audio><mix number="2"><active>1</active><preview>0</preview></mix><mix number="3"><active>0</active><preview>1</preview></mix></vmix>"#
     );
     Document {
-        path: PathBuf::from("uncaptured document"),
+        at: "uncaptured document".to_owned(),
         text,
     }
 }
@@ -1012,6 +1047,45 @@ fn transcript(dir: &Path) -> TestResult<Option<Vec<Row>>> {
     Ok(Some(decoded))
 }
 
+/// Every capture that has a transcript, sorted by name: the name and the
+/// transcript's rows.
+fn transcripts() -> TestResult<Vec<(String, Vec<Row>)>> {
+    let mut captures: Vec<PathBuf> = fs::read_dir(corpus())?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<_, _>>()?;
+    captures.sort();
+    let mut transcripts = Vec::new();
+    for dir in captures {
+        let Some(rows) = transcript(&dir)? else {
+            continue;
+        };
+        let capture = dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("capture name")?
+            .to_owned();
+        transcripts.push((capture, rows));
+    }
+    Ok(transcripts)
+}
+
+/// The documents in the capture transcripts, by capture and transcript row:
+/// the body of every reply to `XML`.
+fn transcript_documents() -> TestResult<Vec<Document>> {
+    let mut documents = Vec::new();
+    for (capture, rows) in transcripts()? {
+        for (index, row) in rows.into_iter().enumerate() {
+            if row.kind == "xmlBody" {
+                documents.push(Document {
+                    at: format!("{capture} row {index}"),
+                    text: row.text,
+                });
+            }
+        }
+    }
+    Ok(documents)
+}
+
 /// A state document in a transcript and the tally vMix sent for the same
 /// state.
 struct TallyPair {
@@ -1034,20 +1108,8 @@ fn tally_line(text: &str) -> Option<&str> {
 /// tally, the latest `TALLY OK` line before the document with no command
 /// but `XML` or `TALLY` sent since.
 fn tally_pairs() -> TestResult<Vec<TallyPair>> {
-    let mut captures: Vec<PathBuf> = fs::read_dir(corpus())?
-        .map(|entry| entry.map(|entry| entry.path()))
-        .collect::<Result<_, _>>()?;
-    captures.sort();
     let mut pairs = Vec::new();
-    for dir in captures {
-        let Some(rows) = transcript(&dir)? else {
-            continue;
-        };
-        let capture = dir
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or("capture name")?
-            .to_owned();
+    for (capture, rows) in transcripts()? {
         let mut subscribed = BTreeSet::new();
         let mut latest: BTreeMap<u64, usize> = BTreeMap::new();
         for (index, row) in rows.iter().enumerate() {

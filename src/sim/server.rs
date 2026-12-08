@@ -217,9 +217,9 @@ impl SimBuilder {
     ///
     /// Fails with [`io::ErrorKind::InvalidData`] when the document does not
     /// start with `<vmix>`, its markup cannot be read to its end (see the
-    /// [module documentation](super)), or `<active>`, `<preview>` or an
-    /// occupied overlay names an input the document does not list, or with
-    /// the error binding the listener.
+    /// [module documentation](super)), or `<active>`, `<preview>`, an
+    /// occupied overlay or a row of `<outputs>` names an input the document
+    /// does not list, or with the error binding the listener.
     pub async fn start(self) -> io::Result<SimServer> {
         let xml = served_document(self.xml.as_deref().unwrap_or(BASELINE_XML))?;
         let listener = TcpListener::bind(self.bind).await?;
@@ -250,9 +250,9 @@ impl SimBuilder {
 /// `xml` as the simulator stores it: without a byte order mark or
 /// surrounding whitespace, and ending in CRLF. It must start with `<vmix>`,
 /// and its markup must be one the simulator reads to its end, so that every
-/// later read and edit finds what it looks for. Program, Preview and every
-/// occupied overlay must name an input the document lists, as in every
-/// captured document.
+/// later read and edit finds what it looks for. Program, Preview, every
+/// occupied overlay and every output that shows an input must name an input
+/// the document lists, as in every captured document.
 fn served_document(xml: &str) -> io::Result<String> {
     let xml = xml.trim_start_matches('\u{feff}').trim();
     if !xml.starts_with("<vmix>") {
@@ -271,7 +271,7 @@ fn served_document(xml: &str) -> io::Result<String> {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             format!(
-                "expected a vMix state document whose buses and overlays name listed inputs: {reference}"
+                "expected a vMix state document whose buses, overlays and outputs name listed inputs: {reference}"
             ),
         ));
     }
@@ -767,17 +767,22 @@ impl SimServer {
     /// one. No effect is recorded, nothing is pushed, and nothing is listed
     /// as uncharacterised. Queued effects and scheduled actions stay pending
     /// and apply to the new document; the rest of the switcher's state, such
-    /// as a running transition or a configured stinger, is kept. Queries
-    /// report the new document at once, whatever the
+    /// as a running transition or a configured stinger, is kept. A queued
+    /// effect names its input by number. One that names an input the new
+    /// document does not list changes nothing when it falls due and is then
+    /// listed by [`SimServer::uncharacterised`], so the document never names
+    /// an input it does not list, and a queued cut or Preview selection of
+    /// the input the new document has on that bus changes and pushes
+    /// nothing. Queries report the new document at once, whatever the
     /// [`ObservationDelay`]; effects still held keep their pushes.
     ///
     /// # Errors
     ///
     /// Fails with [`io::ErrorKind::InvalidData`] when the document does not
     /// start with `<vmix>`, its markup cannot be read to its end (see the
-    /// [module documentation](super)), or `<active>`, `<preview>` or an
-    /// occupied overlay names an input the document does not list, and then
-    /// changes nothing.
+    /// [module documentation](super)), or `<active>`, `<preview>`, an
+    /// occupied overlay or a row of `<outputs>` names an input the document
+    /// does not list, and then changes nothing.
     pub async fn replace_document(&self, xml: impl Into<String>) -> io::Result<()> {
         let xml = served_document(&xml.into())?;
         self.inner.synchronized().await.replace_document(xml);
@@ -891,47 +896,75 @@ mod tests {
     }
 
     #[test]
-    fn a_served_document_names_only_listed_inputs_on_its_buses_and_overlays() {
+    fn a_served_document_names_only_listed_inputs_on_its_buses_overlays_and_outputs() {
         let program = XML.replace("<active>1</active>", "<active>5</active>");
         let preview = XML.replace("<preview>2</preview>", "<preview>0</preview>");
         let overlay = XML.replace(
             "<overlay number=\"1\" />",
             "<overlay number=\"1\">7</overlay>",
         );
+        let showing = |kind: &str, number: u32, input: u32| {
+            let row = |source: &str| {
+                format!("<output type=\"{kind}\" number=\"{number}\" source={source} />")
+            };
+            let shown = row(&format!("\"Input\" inputNumber=\"{input}\""));
+            let outputs = xml::OUTPUTS.replace(&row("\"Output\""), &shown);
+            assert_ne!(outputs, xml::OUTPUTS, "{kind} {number}");
+            XML.replace("</inputs>", &format!("</inputs>{outputs}"))
+        };
         for (rejected, named) in [
             (program, "<active> names input 5"),
             (preview, "<preview> names input 0"),
             (overlay, "overlay 1 names input 7"),
+            (showing("output", 2, 3), "output 2 names input 3"),
+            (showing("output", 4, 0), "output 4 names input 0"),
+            (showing("fullscreen", 1, 99), "fullscreen 1 names input 99"),
         ] {
             let error = served_document(&rejected).expect_err(named);
             assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{named}");
-            assert!(error.to_string().ends_with(named), "{error}");
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "expected a vMix state document whose buses, overlays and outputs name \
+                     listed inputs: {named}"
+                )
+            );
         }
         let listed = XML.replace(
             "<overlay number=\"1\" />",
             "<overlay number=\"1\">2</overlay>",
         );
         served_document(&listed).expect("an overlay on a listed input");
+        served_document(&showing("output", 2, 2)).expect("an output on a listed input");
+        served_document(&showing("fullscreen", 2, 1)).expect("an output on a listed input");
         served_document("<vmix><inputs></inputs></vmix>").expect("a document without buses");
     }
 
     #[tokio::test]
-    async fn start_and_replace_document_refuse_an_unlisted_bus() {
-        let unlisted = XML.replace("<active>1</active>", "<active>5</active>");
-        let error = SimServer::builder()
-            .xml(unlisted.as_str())
-            .start()
-            .await
-            .expect_err("start refuses");
-        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-        let sim = real_time().await;
-        let before = sim.xml().await;
-        let error = sim
-            .replace_document(unlisted)
-            .await
-            .expect_err("replace refuses");
-        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-        assert_eq!(sim.xml().await, before);
+    async fn start_and_replace_document_refuse_an_unlisted_bus_or_output() {
+        let bus = XML.replace("<active>1</active>", "<active>5</active>");
+        // The baseline lists 21 inputs.
+        let output = BASELINE_XML.replace(
+            "<output type=\"output\" number=\"2\" source=\"Output\" />",
+            "<output type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"22\" />",
+        );
+        assert_ne!(output, BASELINE_XML);
+        for unlisted in [bus, output] {
+            let error = SimServer::builder()
+                .xml(unlisted.as_str())
+                .start()
+                .await
+                .expect_err("start refuses");
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            let sim = real_time().await;
+            let before = sim.xml().await;
+            let error = sim
+                .replace_document(unlisted)
+                .await
+                .expect_err("replace refuses");
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(sim.xml().await, before);
+        }
     }
 
     #[test]
@@ -962,6 +995,24 @@ mod tests {
              title=\"Blank\" shortTitle=\"Blank\" state=\"Paused\" position=\"0\" duration=\"0\" \
              loop=\"False\">Blank</input>"
         ));
+    }
+
+    #[test]
+    fn a_built_document_lists_the_outputs_as_the_baseline_has_them() {
+        let block = xml::OUTPUTS;
+        let rows = block
+            .strip_prefix("<outputs>")
+            .and_then(|rest| rest.strip_suffix("</outputs>"));
+        assert_eq!(xml::outputs(BASELINE_XML).as_deref(), rows);
+        // They sit where every captured document has them, between the
+        // inputs and the overlays.
+        let placed = format!("</inputs>{block}<overlays>");
+        assert!(BASELINE_XML.contains(&placed));
+        for document in [Document::new(), Document::new().input("Colour", "A")] {
+            let xml = document.to_xml();
+            assert_eq!(xml::outputs(&xml), xml::outputs(BASELINE_XML));
+            assert!(xml.contains(&placed));
+        }
     }
 
     #[test]

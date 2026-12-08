@@ -17,14 +17,14 @@ use super::{
     command::Function,
     fade,
     records::{EffectOrigin, GtStingerPhase},
-    switcher::{self, Action, AudioEvent, MasterLevel, State},
+    switcher::{self, Action, AudioEvent, MasterLevel, State, Swap},
     timing::{
         ADD_INPUT_DELAY, AFTER_ACKNOWLEDGMENT, CUT_DELAY, GT_STINGER_ON_AIR, GT_STINGER_PLAYING,
         GT_STINGER_RUNNING, GT_STINGER_STOP, GT_STINGER_SWAP, OVERLAY_OUT_DELAY,
         SOLO_ALL_OFF_DELAY, STINGER_DURATION, UNCONFIGURED_STREAMING_DELAY,
         UNTIMED_TRANSITION_DURATION, UnconfiguredStreamingNotification,
     },
-    xml::{self, attr},
+    xml::{self, OutputRow, Shown, attr},
 };
 
 /// The reply to a FUNCTION vMix accepted. vMix gives it to functions it does
@@ -35,6 +35,11 @@ pub(super) const COMPLETED: &str = "FUNCTION OK Completed\r\n";
 /// `volume-fade-invalid` scenario of `drive-20261123-corrected`, and the
 /// decimal levels of the restoration commands in `drive-20261123`.
 const INVALID_PARAMETERS: &str = "FUNCTION ER Invalid Parameters.\r\n";
+
+/// The reply to a `SetOutput…` function sent without a query: the
+/// `output2-value-missing` scenario of `output-sources-20261207`.
+const OBJECT_REFERENCE: &str =
+    "FUNCTION ER Object reference not set to an instance of an object.\r\n";
 
 /// The transitions a FUNCTION names by effect, each captured with `Input`
 /// in `drive-20261123-corrected` (with `Duration`) and
@@ -212,17 +217,24 @@ impl Outcome {
 enum InputParameter {
     /// It has no `Input` parameter.
     Missing,
-    /// Its `Input` names no input the document lists.
+    /// Its `Input` is written as no capture writes one: see
+    /// [`uncaptured_input`].
+    Uncaptured,
+    /// Its `Input` names no input the document lists: it is a plain number
+    /// no input has, or a text that is no input's key or title.
     Unknown,
     /// Its `Input` names this input, by number, key or title.
     Found(u32),
 }
 
 impl InputParameter {
-    /// The input `request` names in the document `xml`.
+    /// The input `request` names in the document `xml`. How the value is
+    /// written is read first, so that a title such as `0` or `007` does not
+    /// make an `Input` no capture sends name an input.
     fn of(xml: &str, request: &Request<'_>) -> Self {
         match request.get("Input") {
             None => Self::Missing,
+            Some(value) if uncaptured_input(value) => Self::Uncaptured,
             Some(value) => xml::resolve(xml, value).map_or(Self::Unknown, Self::Found),
         }
     }
@@ -233,11 +245,39 @@ impl InputParameter {
         match self {
             Self::Found(input) => Ok(input),
             Self::Missing => Err(Outcome::Uncharacterised(format!("{name} without Input"))),
+            Self::Uncaptured => Err(Self::uncaptured(name)),
             Self::Unknown => Err(Outcome::Uncharacterised(format!(
                 "{name} with an Input that names no input"
             ))),
         }
     }
+
+    /// The outcome of a `name` request whose `Input` is
+    /// [`Uncaptured`](Self::Uncaptured).
+    fn uncaptured(name: &str) -> Outcome {
+        Outcome::Uncharacterised(format!(
+            "{name} with an Input that is empty, 0 or not a plain number"
+        ))
+    }
+}
+
+/// Whether `value` is an `Input` written as no capture writes one: empty or
+/// blank, or a number that is not a [plain number](number) from 1 up. That
+/// is `0`, and digits with a sign, a leading zero or whitespace around them,
+/// such as `-1`, `+1`, `01` or ` 1`.
+///
+/// Every captured `Input` is a plain number from 1 up, a key or a title.
+/// Those that name no input are a plain number no input has (`Input=99` in
+/// `missing-preview-input`, `Input=22` in `output2-input-unlisted`) and a
+/// title in the other case (`output2-input-title-other-case`). vMix's
+/// developer documentation gives two of the values no capture sends a
+/// meaning of their own: "0 can be used for Preview and -1 for Active".
+fn uncaptured_input(value: &str) -> bool {
+    let text = value.trim();
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let numeric = !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
+    let plain = digits == value && !value.starts_with('0');
+    text.is_empty() || (numeric && !plain)
 }
 
 /// How vMix reads a fader level parameter, 0 to 100.
@@ -340,6 +380,9 @@ fn plan(state: &mut State, function: Function<'_>) -> Outcome {
     if let Some(suffix) = name.strip_prefix("OverlayInput") {
         return overlay(state, request, suffix);
     }
+    if let Some((kind, number)) = output_function(name) {
+        return output(&state.xml, request, kind, number);
+    }
     let input = InputParameter::of(&state.xml, request);
     let value = request.get("Value");
     let result = match name {
@@ -354,6 +397,10 @@ fn plan(state: &mut State, function: Function<'_>) -> Outcome {
                 return Err(Outcome::Uncharacterised(format!(
                     "{name} without an active element"
                 )));
+            }
+            // Every captured document has an input on Program.
+            if xml::program(&state.xml).is_none() {
+                return Err(Outcome::Uncharacterised(format!("{name} without Program")));
             }
             let generation = state.next_cut_generation();
             Ok(Outcome::after(CUT_DELAY, Action::Cut { input, generation }))
@@ -380,9 +427,7 @@ fn plan(state: &mut State, function: Function<'_>) -> Outcome {
         // with no XML change or pushes. The latter independently confirms
         // camera movement and return. This simulator models the TCP side.
         "PTZMoveToVirtualInputPosition" => input.required(name).and_then(|input| {
-            if xml::input(&state.xml, input)
-                .is_some_and(|header| attr(&header, "type").as_deref() == Some("Virtual"))
-            {
+            if is_virtual(&state.xml, input) {
                 Ok(Outcome::Ignore)
             } else {
                 Err(Outcome::Uncharacterised(format!(
@@ -397,6 +442,8 @@ fn plan(state: &mut State, function: Function<'_>) -> Outcome {
                 Err(Outcome::Uncharacterised(
                     "AddInput to a document without inputs".to_owned(),
                 ))
+            } else if let Some(gap) = state.addition_gap() {
+                Err(Outcome::Uncharacterised(format!("{name} {gap}")))
             } else {
                 Ok(Outcome::after(ADD_INPUT_DELAY, Action::AddColour))
             }
@@ -423,13 +470,7 @@ fn plan(state: &mut State, function: Function<'_>) -> Outcome {
             ))
         }),
         "RemoveInput" => input.required(name).and_then(|input| {
-            // Removing an input renumbers those after it.
-            if state.fading_from(input) {
-                return Err(Outcome::Uncharacterised(format!(
-                    "{name} of a fading input or one before it"
-                )));
-            }
-            // Only the captured removal of an input on a bus is modelled.
+            // Only a removal the captures cover is modelled.
             if let Some(gap) = state.removal_gap(input) {
                 return Err(Outcome::Uncharacterised(format!("{name} of {gap}")));
             }
@@ -544,6 +585,12 @@ fn captured_parameters(name: &str) -> Option<&'static [&'static str]> {
             _ => NONE,
         });
     }
+    if output_function(name).is_some() {
+        // `Value` in every scenario of `output-sources-20261207`, `Input` in
+        // those named `…-input` and `Mix` in `output2-mix-0` to
+        // `output2-mix-2`.
+        return Some(&["Value", "Input", "Mix"]);
+    }
     let keys: &'static [&'static str] = match name {
         // `Mix` in `main-mix` and `missing-mix` of `edges-20261123`.
         "PreviewInput" => &["Input", "Mix"],
@@ -620,6 +667,11 @@ fn uncovered_rename(xml: &str, input: u32, title: &str) -> Option<&'static str> 
     names_source.then_some("of an input a Virtual input names")
 }
 
+/// Whether input `input` of the document `xml` is a Virtual input.
+fn is_virtual(xml: &str, input: u32) -> bool {
+    xml::input_attr(xml, input, "type").as_deref() == Some("Virtual")
+}
+
 /// Parameter `key` of a `name` request, or the outcome of a request
 /// without it.
 fn required<'a>(name: &str, key: &str, value: Option<&'a str>) -> Result<&'a str, Outcome> {
@@ -654,6 +706,10 @@ fn preview_input(
     request: &Request<'_>,
     input: InputParameter,
 ) -> Result<Outcome, Outcome> {
+    // No capture sends such an `Input`, with a mix or without one.
+    if matches!(input, InputParameter::Uncaptured) {
+        return Err(InputParameter::uncaptured(request.name));
+    }
     match request.get("Mix") {
         // `main-mix` in `edges-20261123`.
         None | Some("0") => {}
@@ -675,14 +731,20 @@ fn preview_input(
                     "PreviewInput without a preview element".to_owned(),
                 ));
             }
-            if xml::preview(xml) == Some(input) {
+            match xml::preview(xml) {
+                // Every captured document has an input on Preview.
+                None => Err(Outcome::Uncharacterised(
+                    "PreviewInput without Preview".to_owned(),
+                )),
                 // The ten `PreviewInput Input=4` restore steps of
                 // `events-20261123` that found input 4 already on Preview:
                 // the reply and a TALLY push, no `InputPreview` event and
                 // no change to the document.
-                return Ok(Outcome::after(Duration::ZERO, Action::Tally));
+                Some(preview) if preview == input => {
+                    Ok(Outcome::after(Duration::ZERO, Action::Tally))
+                }
+                Some(_) => Ok(Outcome::after(Duration::ZERO, Action::Preview { input })),
             }
-            Ok(Outcome::after(Duration::ZERO, Action::Preview { input }))
         }
     }
 }
@@ -692,6 +754,27 @@ fn preview_input(
 /// captures send against that input.
 fn on_program(name: &str) -> Outcome {
     Outcome::Uncharacterised(format!("{name} of the input on Program"))
+}
+
+/// The buses a `name` request swaps when it transitions `input` to Program,
+/// or the outcome of one the captures do not cover: in a document without
+/// `<active>` or `<preview>`, in one whose Program or Preview holds no
+/// input, or of the input on Program.
+fn transition_swap(state: &State, name: &str, input: u32) -> Result<Swap, Outcome> {
+    if !xml::has_buses(&state.xml) {
+        return Err(Outcome::Uncharacterised(format!(
+            "{name} without a preview or active element"
+        )));
+    }
+    let Some(swap) = state.swap() else {
+        return Err(Outcome::Uncharacterised(format!(
+            "{name} without Program and Preview"
+        )));
+    };
+    if swap.program == input {
+        return Err(on_program(name));
+    }
+    Ok(swap)
 }
 
 /// `Cut`, which swaps Program and Preview without staging a transition
@@ -704,29 +787,28 @@ fn cut(
     input: InputParameter,
 ) -> Result<Outcome, Outcome> {
     let name = request.name;
-    let (Some(program), Some(preview)) = (xml::program(&state.xml), xml::preview(&state.xml))
-    else {
+    let Some(swap) = state.swap() else {
         return Err(Outcome::Uncharacterised(format!(
             "{name} without Program and Preview"
         )));
     };
     let input = match input {
-        InputParameter::Missing => preview,
+        InputParameter::Missing => swap.preview,
         input => input.required(name)?,
     };
-    if input == program {
+    if input == swap.program {
         return Err(on_program(name));
     }
     let mut steps = Vec::with_capacity(2);
-    if input != preview {
+    if input != swap.preview {
         steps.push((Duration::ZERO, Action::Preview { input }));
     }
-    let swap = Action::Transition {
+    let complete = Action::Transition {
         input,
-        original: program,
+        original: swap.program,
         generation: state.next_cut_generation(),
     };
-    steps.push((state.variants.bare_cut.delay(), swap));
+    steps.push((state.variants.bare_cut.delay(), complete));
     Ok(Outcome::later(steps))
 }
 
@@ -931,12 +1013,10 @@ fn named_transition(state: &mut State, request: &Request<'_>) -> Outcome {
         Ok(input) => input,
         Err(outcome) => return outcome,
     };
-    if !xml::has_buses(&state.xml) {
-        return Outcome::Uncharacterised(format!("{name} without a preview or active element"));
-    }
-    if xml::program(&state.xml) == Some(input) {
-        return on_program(name);
-    }
+    let swap = match transition_swap(state, name, input) {
+        Ok(swap) => swap,
+        Err(outcome) => return outcome,
+    };
     let (duration, started_tally) = match request.get("Duration").map(number::<u64>) {
         Some(Some(milliseconds)) => (Duration::from_millis(milliseconds), false),
         Some(None) => {
@@ -949,7 +1029,7 @@ fn named_transition(state: &mut State, request: &Request<'_>) -> Outcome {
             state.variants.started_transition_tallies.includes(name),
         ),
     };
-    Outcome::later(state.transition_with_started_tally(input, duration, started_tally))
+    Outcome::later(state.transition_with_started_tally(input, swap, duration, started_tally))
 }
 
 /// `TransitionN`: the transition button `slot` takes the input on Preview
@@ -960,17 +1040,13 @@ fn transition_button(state: &mut State, slot: u32) -> Outcome {
     let Some(input) = xml::preview(&state.xml) else {
         return Outcome::Uncharacterised(format!("Transition{slot} without Preview"));
     };
-    if !xml::has_buses(&state.xml) {
-        return Outcome::Uncharacterised(format!(
-            "Transition{slot} without a preview or active element"
-        ));
-    }
-    if xml::program(&state.xml) == Some(input) {
-        return on_program(&format!("Transition{slot}"));
-    }
+    let swap = match transition_swap(state, &format!("Transition{slot}"), input) {
+        Ok(swap) => swap,
+        Err(outcome) => return outcome,
+    };
     match xml::transition_duration(&state.xml, &slot.to_string()) {
         Some(milliseconds) => {
-            Outcome::later(state.transition(input, Duration::from_millis(milliseconds)))
+            Outcome::later(state.transition(input, swap, Duration::from_millis(milliseconds)))
         }
         None => Outcome::Uncharacterised(format!("Transition{slot} without a button duration")),
     }
@@ -984,18 +1060,13 @@ fn stinger(state: &mut State, request: &Request<'_>, slot: u32) -> Outcome {
         Ok(input) => input,
         Err(outcome) => return outcome,
     };
-    if !xml::has_buses(&state.xml) {
-        return Outcome::Uncharacterised(format!(
-            "{} without a preview or active element",
-            request.name
-        ));
-    }
-    if xml::program(&state.xml) == Some(input) {
-        return on_program(request.name);
-    }
+    let swap = match transition_swap(state, request.name, input) {
+        Ok(swap) => swap,
+        Err(outcome) => return outcome,
+    };
     match state.stinger_gt_inputs.get(&slot).copied() {
-        Some(source) => gt_stinger(state, source, input),
-        None => Outcome::later(state.transition(input, STINGER_DURATION)),
+        Some(source) => gt_stinger(state, source, input, swap),
+        None => Outcome::later(state.transition(input, swap, STINGER_DURATION)),
     }
 }
 
@@ -1084,13 +1155,153 @@ fn overlay(state: &mut State, request: &Request<'_>, suffix: &str) -> Outcome {
             Ok(input) => show(input, OVERLAY_TOGGLE_IN_TALLY_PUSHES),
             Err(outcome) => outcome,
         },
-        (_, Some(showing)) => match input {
-            InputParameter::Found(input) if input == showing => clear(OVERLAY_OUT_DELAY),
-            _ => Outcome::Uncharacterised(
+        // The toggle reads its `Input` as the other arms do, and only the
+        // input the channel shows takes it off.
+        (_, Some(showing)) => match input.required(name) {
+            Ok(input) if input == showing => clear(OVERLAY_OUT_DELAY),
+            Ok(_) => Outcome::Uncharacterised(
                 "OverlayInput toggle of a channel showing another input".to_owned(),
             ),
+            Err(outcome) => outcome,
         },
     }
+}
+
+/// The output a `SetOutput…` function sets, as the `type` and `number` of
+/// its row in the document's `<outputs>`; `None` for any other function.
+/// Each of the six changed that row, and no other, in its `…-preview` and
+/// `…-input` scenarios of `output-sources-20261207`: `SetOutputExternal2`
+/// the row `SetOutput2` changes.
+fn output_function(name: &str) -> Option<(&'static str, u32)> {
+    let row = match name {
+        "SetOutput2" | "SetOutputExternal2" => ("output", 2),
+        "SetOutput3" => ("output", 3),
+        "SetOutput4" => ("output", 4),
+        "SetOutputFullscreen" => ("fullscreen", 1),
+        "SetOutputFullscreen2" => ("fullscreen", 2),
+        _ => return None,
+    };
+    Some(row)
+}
+
+/// `SetOutput2`, `SetOutput3`, `SetOutput4`, `SetOutputExternal2`,
+/// `SetOutputFullscreen` and `SetOutputFullscreen2`: output `number` of type
+/// `kind` shows the source `Value` names, in the document `xml`.
+///
+/// Every rule is a scenario of `output-sources-20261207`. That session sent
+/// Preview and an input to each of the six and every other source to
+/// `SetOutput2`; the six behave alike here. Its `XML` queries, the first
+/// written as the reply was read and answered 1 ms to 5 ms later, show the
+/// row as the request left it and nothing else changed, and the session,
+/// subscribed to TALLY and ACTS, received no push. So the row changes at
+/// the reply and pushes nothing. vMix took 47 ms to 58 ms to send that reply
+/// to every request that reached an output; the simulator replies at once,
+/// as it does to every function but `AddInput`.
+fn output(xml: &str, request: &Request<'_>, kind: &'static str, number: u32) -> Outcome {
+    let name = request.name;
+    // `output2-value-missing`: the function without a query.
+    if request.parameters.is_empty() {
+        return Outcome::Reject(OBJECT_REFERENCE);
+    }
+    let shown = match output_source(xml, request) {
+        Ok(Some(shown)) => shown,
+        // `output2-input-unlisted`, `Input=22` of 21 inputs, and
+        // `output2-input-title-other-case`: an `Input` that names no input
+        // leaves the output as it is.
+        Ok(None) => return Outcome::Ignore,
+        Err(outcome) => return outcome,
+    };
+    match xml::output(xml, kind, number) {
+        // Every captured document lists the six outputs.
+        OutputRow::Missing => {
+            Outcome::Uncharacterised(format!("{name} without its output element"))
+        }
+        // The session changes rows of `type`, `number` and `source` only.
+        OutputRow::Unlike => {
+            Outcome::Uncharacterised(format!("{name} of an output row unlike the captured ones"))
+        }
+        // A row that shows the source already stays as it is when the
+        // change applies (`output2-output`).
+        OutputRow::Shows(_) => Outcome::after(
+            Duration::ZERO,
+            Action::Output {
+                kind,
+                number,
+                shown,
+            },
+        ),
+    }
+}
+
+/// What the `Value` of a `SetOutput…` request asks its output to show in
+/// the document `xml`: `None` when it names an input the document does not
+/// list, and the outcome of a request the session does not characterise.
+///
+/// `Value` names a source in either ASCII case (`Value=multiview` in
+/// `output2-value-other-case`), and any other `Value`, the empty one
+/// included, is Preview (`output2-value-unknown`,
+/// `output2-value-unknown-after-multiview`, `output2-value-empty`). `Input`
+/// reads the `Input` parameter (`output2-input`, and by key and by title in
+/// the scenarios named after them) and `Mix` the `Mix` parameter, 0, 1 or 2
+/// (`output2-mix-0` to `output2-mix-2`). No capture sends a query without
+/// `Value`, `Input` without an `Input` parameter or with one
+/// [written as none is](uncaptured_input), `Mix` without a `Mix` parameter
+/// or with another number, or a parameter the `Value` does not read. Nor
+/// does any name a Virtual input: the session routes input 1, an NDI
+/// camera, and no other.
+fn output_source(xml: &str, request: &Request<'_>) -> Result<Option<Shown>, Outcome> {
+    let name = request.name;
+    let value = required(name, "Value", request.get("Value"))?;
+    let names = |source: &str| value.eq_ignore_ascii_case(source);
+    let reads = |keys: &[&str]| {
+        if ["Input", "Mix"]
+            .iter()
+            .all(|key| keys.contains(key) || request.get(key).is_none())
+        {
+            Ok(())
+        } else {
+            Err(Outcome::Uncharacterised(format!(
+                "{name} with an Input or Mix its Value does not read"
+            )))
+        }
+    };
+    if names("Input") {
+        reads(&["Input"])?;
+        return match InputParameter::of(xml, request) {
+            // The session routes one input, an NDI camera: the capture tool
+            // never names a Virtual input, since selecting one can move a
+            // camera.
+            InputParameter::Found(input) if is_virtual(xml, input) => Err(
+                Outcome::Uncharacterised(format!("{name} of a Virtual input")),
+            ),
+            InputParameter::Found(input) => Ok(Some(Shown::Input(input))),
+            InputParameter::Unknown => Ok(None),
+            InputParameter::Missing => Err(Outcome::Uncharacterised(format!(
+                "{name} of an input without Input"
+            ))),
+            InputParameter::Uncaptured => Err(InputParameter::uncaptured(name)),
+        };
+    }
+    if names("Mix") {
+        reads(&["Mix"])?;
+        let Some(mix) = request.get("Mix") else {
+            return Err(Outcome::Uncharacterised(format!(
+                "{name} of a mix without Mix"
+            )));
+        };
+        return match number(mix) {
+            Some(mix @ 0..=2) => Ok(Some(Shown::Mix(mix))),
+            _ => Err(Outcome::Uncharacterised(format!(
+                "{name} with a Mix other than 0, 1 or 2"
+            ))),
+        };
+    }
+    reads(&[])?;
+    let shown = Shown::PLAIN
+        .into_iter()
+        .find(|shown| names(shown.source()))
+        .unwrap_or(Shown::Preview);
+    Ok(Some(shown))
 }
 
 /// `SetVolumeFade`, whose level and duration share `Value`, as `50,200`.
@@ -1152,10 +1363,11 @@ fn volume_fade(
     })
 }
 
-/// Run the configured GT `Stinger1` of `source` into `input`: its phases,
-/// the bus swap and the source's stop. Only the synthetic title fixture is
-/// characterised, one stinger at a time.
-fn gt_stinger(state: &mut State, source: u32, input: u32) -> Outcome {
+/// Run the configured GT `Stinger1` of `source` into `input`, from the
+/// buses as `swap` has them: its phases, the bus swap and the source's
+/// stop. Only the synthetic title fixture is characterised, one stinger at
+/// a time.
+fn gt_stinger(state: &mut State, source: u32, input: u32, swap: Swap) -> Outcome {
     let captured = xml::input(&state.xml, source).is_some_and(|header| {
         attr(&header, "type").as_deref() == Some("GT")
             && attr(&header, "title").as_deref() == Some(GT_FIXTURE_TITLE)
@@ -1167,8 +1379,7 @@ fn gt_stinger(state: &mut State, source: u32, input: u32) -> Outcome {
         return Outcome::Uncharacterised("Stinger1 during a running GT stinger".to_owned());
     }
     let generation = state.next_cut_generation();
-    let original = xml::program(&state.xml).unwrap_or(0);
-    let stage_preview = xml::preview(&state.xml) != Some(input);
+    let stage_preview = swap.preview != input;
     let mut steps = Vec::new();
     if stage_preview {
         steps.push((Duration::ZERO, Action::Preview { input }));
@@ -1192,12 +1403,12 @@ fn gt_stinger(state: &mut State, source: u32, input: u32) -> Outcome {
         };
         steps.push((delay, action));
     }
-    let swap = Action::Transition {
+    let complete = Action::Transition {
         input,
-        original,
+        original: swap.program,
         generation,
     };
-    steps.push((GT_STINGER_SWAP, swap));
+    steps.push((GT_STINGER_SWAP, complete));
     let stop = Action::GtStinger {
         source,
         phase: GtStingerPhase::Stopped,
@@ -1213,8 +1424,8 @@ mod tests {
 
     use super::*;
     use crate::sim::{
-        BASELINE_XML, EffectKind, OperatorAction, StartedTransitionTallies, command::Command,
-        observation::Push,
+        BASELINE_XML, Document, EffectKind, OperatorAction, StartedTransitionTallies,
+        command::Command, observation::Push,
     };
 
     /// Two NDI inputs with audio: Program 1, Preview 2.
@@ -1310,6 +1521,106 @@ mod tests {
         // Too large for the type.
         assert_eq!(number::<u8>("256"), None);
         assert_eq!(number::<u64>("18446744073709551616"), None);
+    }
+
+    #[test]
+    fn an_input_is_captured_as_a_plain_number_from_1_a_key_or_a_title() {
+        for value in [
+            "",
+            " ",
+            "\t",
+            "0",
+            "00",
+            "-0",
+            "+0",
+            "-1",
+            "+1",
+            "01",
+            "007",
+            " 1",
+            "1 ",
+            " 1 ",
+            " -1",
+            "-22",
+            "+99999999999",
+        ] {
+            assert!(uncaptured_input(value), "{value:?}");
+        }
+        for value in [
+            "1",
+            "22",
+            "99",
+            "99999999999",
+            "4d08c3c4-dfd4-49db-9cf0-6712760c87f8",
+            "NDI Camera1 (Chan 1)",
+            "ndi cAMERA1 (cHAN 1)",
+            " A ",
+            "-",
+            "+",
+            "- 1",
+            "1.0",
+            "1e3",
+            "1x",
+            "\u{662}",
+        ] {
+            assert!(!uncaptured_input(value), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn an_input_written_as_no_capture_writes_one_names_no_input_by_title() {
+        // Titles only a built or hand-written document holds: each reads as
+        // a number, and no input has the number 9.
+        let xml = Document::new()
+            .input("Colour", "A")
+            .input("Colour", "B")
+            .input("Colour", "007")
+            .input("Colour", "0")
+            .input("Colour", "9")
+            .to_xml();
+        let mut state = State::new(xml.clone());
+        for command in [
+            "FUNCTION PreviewInput Input=007",
+            "FUNCTION PreviewInput Input=0",
+            "FUNCTION SetOutput2 Value=Input&Input=007",
+            "FUNCTION SetOutput2 Value=Input&Input=0",
+        ] {
+            assert_eq!(acknowledged(&mut state, command), COMPLETED, "{command}");
+            assert_eq!(state.xml, xml, "{command}");
+        }
+        assert!(state.applied.is_empty());
+        let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+        assert_eq!(
+            recorded,
+            [
+                "PreviewInput with an Input that is empty, 0 or not a plain number",
+                "SetOutput2 with an Input that is empty, 0 or not a plain number",
+            ]
+        );
+
+        // A title that is a plain number names its input, as any title
+        // does, and the inputs titled otherwise answer to their numbers.
+        for (command, input) in [
+            ("FUNCTION PreviewInput Input=9", 5),
+            ("FUNCTION PreviewInput Input=3", 3),
+            ("FUNCTION PreviewInput Input=4", 4),
+        ] {
+            assert_eq!(acknowledged(&mut state, command), COMPLETED, "{command}");
+            assert_eq!(xml::preview(&state.xml), Some(input), "{command}");
+        }
+        for (command, input) in [
+            ("FUNCTION SetOutput2 Value=Input&Input=9", 5),
+            ("FUNCTION SetOutput2 Value=Input&Input=3", 3),
+        ] {
+            assert_eq!(acknowledged(&mut state, command), COMPLETED, "{command}");
+            let row = output_row(
+                "output",
+                2,
+                &format!("source=\"Input\" inputNumber=\"{input}\""),
+            );
+            assert!(state.xml.contains(&row), "{command}");
+        }
+        assert_eq!(state.uncharacterised_requests.len(), 2);
     }
 
     #[test]
@@ -1438,6 +1749,8 @@ mod tests {
             ),
             ("FUNCTION AddInput Value=Video|clip.mp4", COMPLETED),
             ("FUNCTION PTZMoveToVirtualInputPosition Input=1", COMPLETED),
+            ("FUNCTION SetOutput2", OBJECT_REFERENCE),
+            ("FUNCTION SetOutput2 Value=Preview", COMPLETED),
         ] {
             assert_eq!(prepared(&mut state, command), reply, "{command}");
         }
@@ -1449,6 +1762,8 @@ mod tests {
             "FUNCTION StopStreaming",
             // `to-current-200ms` in `volume-fades-20261206`.
             "FUNCTION SetVolumeFade Input=1&Value=100%2C200",
+            // `output2-input-unlisted` in `output-sources-20261207`.
+            "FUNCTION SetOutput2 Value=Input&Input=22",
         ] {
             assert_eq!(prepared(&mut state, command), COMPLETED, "{command}");
         }
@@ -1478,6 +1793,7 @@ mod tests {
                 "PTZMoveToVirtualInputPosition of an input that is not virtual",
                 "PreviewInput with a Mix other than 0 or 99",
                 "PreviewInput without Input",
+                "SetOutput2 without its output element",
                 "SetText of a field the input lacks",
                 "SetVolume with a Value other than a plain number from 0 to 100",
                 "SetVolumeFade over no time",
@@ -1494,10 +1810,10 @@ mod tests {
     /// Requests no capture sent, each with the record it makes on the
     /// baseline document, Program 1 and Preview 4: with a parameter no
     /// capture of the function used, with a query part that is not
-    /// `Key=Value`, or with a number spelt as no capture spells one. A
-    /// lenient reading performed most of them, as if the parameter were
-    /// absent or the number plain.
-    const UNCAPTURED_SHAPES: [(&str, &str); 33] = [
+    /// `Key=Value`, with a number spelt as no capture spells one, or with an
+    /// `Input` written as no capture writes one. A lenient reading performed
+    /// most of them, as if the parameter were absent or the number plain.
+    const UNCAPTURED_SHAPES: [(&str, &str); 47] = [
         // Parameters no capture used.
         (
             "FUNCTION CutDirect Input=3&Mix=1",
@@ -1600,6 +1916,66 @@ mod tests {
         ),
         ("FUNCTION OverlayInput9In Input=5", "OverlayInput9In"),
         ("FUNCTION OverlayInput16 Input=5", "OverlayInput16"),
+        // An `Input` written as no capture writes one: empty, blank, 0, or a
+        // number behind a sign, a leading zero or a space. vMix documents 0
+        // as Preview and -1 as the active input.
+        (
+            "FUNCTION PreviewInput Input=",
+            "PreviewInput with an Input that is empty, 0 or not a plain number",
+        ),
+        (
+            "FUNCTION PreviewInput Input=%20",
+            "PreviewInput with an Input that is empty, 0 or not a plain number",
+        ),
+        (
+            "FUNCTION PreviewInput Input=0",
+            "PreviewInput with an Input that is empty, 0 or not a plain number",
+        ),
+        (
+            "FUNCTION PreviewInput Input=-1",
+            "PreviewInput with an Input that is empty, 0 or not a plain number",
+        ),
+        (
+            "FUNCTION PreviewInput Input=%2B1",
+            "PreviewInput with an Input that is empty, 0 or not a plain number",
+        ),
+        (
+            "FUNCTION PreviewInput Input=01",
+            "PreviewInput with an Input that is empty, 0 or not a plain number",
+        ),
+        (
+            "FUNCTION PreviewInput Input=%201",
+            "PreviewInput with an Input that is empty, 0 or not a plain number",
+        ),
+        // With the mix of `main-mix` and the missing one of `missing-mix`.
+        (
+            "FUNCTION PreviewInput Input=-1&Mix=0",
+            "PreviewInput with an Input that is empty, 0 or not a plain number",
+        ),
+        (
+            "FUNCTION PreviewInput Input=0&Mix=99",
+            "PreviewInput with an Input that is empty, 0 or not a plain number",
+        ),
+        (
+            "FUNCTION CutDirect Input=3+",
+            "CutDirect with an Input that is empty, 0 or not a plain number",
+        ),
+        (
+            "FUNCTION Fade Input=03&Duration=100",
+            "Fade with an Input that is empty, 0 or not a plain number",
+        ),
+        (
+            "FUNCTION OverlayInput1In Input=-5",
+            "OverlayInput1In with an Input that is empty, 0 or not a plain number",
+        ),
+        (
+            "FUNCTION SetVolume Input=01&Value=50",
+            "SetVolume with an Input that is empty, 0 or not a plain number",
+        ),
+        (
+            "FUNCTION RemoveInput Input=00",
+            "RemoveInput with an Input that is empty, 0 or not a plain number",
+        ),
     ];
 
     #[test]
@@ -1666,6 +2042,7 @@ mod tests {
         // replaces that text, then the command and what is recorded.
         let without_audio = |name: &str| format!("{name} of an input without audio");
         let without_buses = |name: &str| format!("{name} without a preview or active element");
+        let without_inputs = |name: &str| format!("{name} without Program and Preview");
         let without_master = |name: &str| format!("{name} without a master bus");
         let unrecorded = |change: &str| format!("{change} that the document cannot record");
         let cases = [
@@ -1728,6 +2105,49 @@ mod tests {
                 "",
                 "Stinger1 Input=2",
                 without_buses("Stinger1"),
+            ),
+            // A bus that holds no input, which no captured document has.
+            (
+                "<preview>2</preview>",
+                "<preview></preview>",
+                "PreviewInput Input=1",
+                "PreviewInput without Preview".to_owned(),
+            ),
+            (
+                "<active>1</active>",
+                "<active></active>",
+                "CutDirect Input=2",
+                "CutDirect without Program".to_owned(),
+            ),
+            (
+                "<preview>2</preview>",
+                "<preview></preview>",
+                "Cut Input=2",
+                without_inputs("Cut"),
+            ),
+            (
+                "<active>1</active>",
+                "<active></active>",
+                "Fade Input=2&Duration=500",
+                without_inputs("Fade"),
+            ),
+            (
+                "<preview>2</preview>",
+                "<preview></preview>",
+                "Merge Input=2",
+                without_inputs("Merge"),
+            ),
+            (
+                "<active>1</active>",
+                "<active></active>",
+                "Transition1",
+                without_inputs("Transition1"),
+            ),
+            (
+                "<active>1</active>",
+                "<active></active>",
+                "Stinger1 Input=2",
+                without_inputs("Stinger1"),
             ),
             (
                 "<overlay number=\"1\" />",
@@ -1909,6 +2329,504 @@ mod tests {
         assert!(state.uncharacterised_requests.is_empty());
     }
 
+    /// The six `SetOutput…` functions, each with the `type` and `number` of
+    /// the row it changes.
+    const OUTPUT_FUNCTIONS: [(&str, &str, u32); 6] = [
+        ("SetOutput2", "output", 2),
+        ("SetOutput3", "output", 3),
+        ("SetOutput4", "output", 4),
+        ("SetOutputExternal2", "output", 2),
+        ("SetOutputFullscreen", "fullscreen", 1),
+        ("SetOutputFullscreen2", "fullscreen", 2),
+    ];
+
+    /// The row of output `number` of type `kind` as the captures write it:
+    /// `source` is its `source` attribute and what follows it.
+    fn output_row(kind: &str, number: u32, source: &str) -> String {
+        format!("<output type=\"{kind}\" number=\"{number}\" {source} />")
+    }
+
+    /// The baseline document with the row of output `number` of type `kind`
+    /// showing `source`, written as in [`output_row`].
+    fn baseline_showing(kind: &str, number: u32, source: &str) -> String {
+        let baseline = output_row(kind, number, "source=\"Output\"");
+        assert!(BASELINE_XML.contains(&baseline), "{baseline}");
+        BASELINE_XML.replace(&baseline, &output_row(kind, number, source))
+    }
+
+    /// Prepare the FUNCTION line `command` and apply what is due at its
+    /// reply, as a connection does once it has written the reply.
+    fn acknowledged(state: &mut State, command: &str) -> &'static str {
+        let reply = prepared(state, command);
+        state.apply_due();
+        reply
+    }
+
+    #[test]
+    fn each_output_function_changes_its_own_row_at_the_reply() {
+        // The `…-preview` and `…-input` scenarios of
+        // `output-sources-20261207`, and the `Value=Output` that restores
+        // each.
+        for (name, kind, number) in OUTPUT_FUNCTIONS {
+            let mut state = State::new(BASELINE_XML.to_owned());
+            let mut receiver = state.signals.pushes.subscribe();
+            for (query, source) in [
+                ("Value=Preview", "source=\"Preview\""),
+                ("Value=Input&Input=1", "source=\"Input\" inputNumber=\"1\""),
+                ("Value=Output", "source=\"Output\""),
+            ] {
+                let command = format!("FUNCTION {name} {query}");
+                assert_eq!(prepared(&mut state, &command), COMPLETED, "{command}");
+                assert_eq!(state.pending.len(), 1, "{command}");
+                state.apply_due();
+                assert_eq!(
+                    state.xml,
+                    baseline_showing(kind, number, source),
+                    "{command}"
+                );
+            }
+            assert_eq!(state.xml, BASELINE_XML, "{name}");
+            let row = |source: &str, input| EffectKind::Output {
+                output_type: kind.to_owned(),
+                number,
+                source: source.to_owned(),
+                input,
+                mix: None,
+            };
+            let effects: Vec<_> = state
+                .applied
+                .iter()
+                .map(|effect| (effect.elapsed, effect.kind.clone()))
+                .collect();
+            assert_eq!(
+                effects,
+                [
+                    row("Preview", None),
+                    row("Input", Some(1)),
+                    row("Output", None)
+                ]
+                .map(|kind| (Duration::ZERO, kind)),
+                "{name}"
+            );
+            assert!(sent(&mut receiver).is_empty(), "{name}");
+            assert!(state.uncharacterised_requests.is_empty(), "{name}");
+        }
+    }
+
+    #[test]
+    fn an_output_shows_the_source_its_value_names() {
+        let mut state = State::new(BASELINE_XML.to_owned());
+        let mut receiver = state.signals.pushes.subscribe();
+        // The queries `output-sources-20261207` sent `SetOutput2`, each with
+        // the row its `XML` samples show.
+        let cases = [
+            // `output2-sequence`, in its order: no row keeps an attribute of
+            // the source before it.
+            ("Value=Preview", "source=\"Preview\""),
+            ("Value=Input&Input=1", "source=\"Input\" inputNumber=\"1\""),
+            ("Value=MultiView", "source=\"MultiView\""),
+            ("Value=Mix&Mix=1", "source=\"Mix\" mix=\"1\""),
+            ("Value=Replay", "source=\"Replay\""),
+            ("Value=Input&Input=1", "source=\"Input\" inputNumber=\"1\""),
+            ("Value=Output", "source=\"Output\""),
+            // `output2-mix-0` and `output2-mix-2`.
+            ("Value=Mix&Mix=0", "source=\"Mix\" mix=\"0\""),
+            ("Value=Mix&Mix=2", "source=\"Mix\" mix=\"2\""),
+            // `output2-value-other-case`.
+            ("Value=multiview", "source=\"MultiView\""),
+            // `output2-value-unknown-after-multiview`.
+            ("Value=CaptureProbe", "source=\"Preview\""),
+            ("Value=Output", "source=\"Output\""),
+            // `output2-value-unknown` and `output2-value-empty`.
+            ("Value=CaptureProbe", "source=\"Preview\""),
+            ("Value=Output", "source=\"Output\""),
+            ("Value=", "source=\"Preview\""),
+            // `output2-input-key`, `output2-input-key-other-case` and
+            // `output2-input-title`: the row holds the input's number.
+            (
+                "Value=Input&Input=4d08c3c4%2Ddfd4%2D49db%2D9cf0%2D6712760c87f8",
+                "source=\"Input\" inputNumber=\"1\"",
+            ),
+            ("Value=Output", "source=\"Output\""),
+            (
+                "Value=Input&Input=4D08C3C4%2DDFD4%2D49DB%2D9CF0%2D6712760C87F8",
+                "source=\"Input\" inputNumber=\"1\"",
+            ),
+            ("Value=Output", "source=\"Output\""),
+            (
+                "Value=Input&Input=NDI%20Camera1%20%28Chan%201%29",
+                "source=\"Input\" inputNumber=\"1\"",
+            ),
+            // Another input, by its key in upper case and by its title.
+            (
+                "Value=Input&Input=7C40A4D9%2DD8C2%2D4BDC%2DB349%2DB62C8B4EDCE3",
+                "source=\"Input\" inputNumber=\"2\"",
+            ),
+            (
+                "Value=Input&Input=NDI%20Camera5%20%28Chan%201%29",
+                "source=\"Input\" inputNumber=\"5\"",
+            ),
+            // The other spellings of each source's name.
+            ("Value=PREVIEW", "source=\"Preview\""),
+            ("Value=input&Input=3", "source=\"Input\" inputNumber=\"3\""),
+            ("Value=MIX&Mix=1", "source=\"Mix\" mix=\"1\""),
+            ("Value=replay", "source=\"Replay\""),
+            ("Value=output", "source=\"Output\""),
+        ];
+        for (index, (query, source)) in cases.into_iter().enumerate() {
+            let command = format!("FUNCTION SetOutput2 {query}");
+            assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
+            assert_eq!(
+                state.xml,
+                baseline_showing("output", 2, source),
+                "{command}"
+            );
+            assert_eq!(state.applied.len(), index + 1, "{command}");
+        }
+        assert_eq!(state.xml, BASELINE_XML);
+        assert!(sent(&mut receiver).is_empty());
+        assert!(state.uncharacterised_requests.is_empty());
+    }
+
+    #[test]
+    fn output_requests_that_change_nothing_as_captured_are_not_recorded() {
+        for (name, _, _) in OUTPUT_FUNCTIONS {
+            let mut state = State::new(BASELINE_XML.to_owned());
+            let mut receiver = state.signals.pushes.subscribe();
+            // `output2-value-missing`: the function without a query.
+            let bare = format!("FUNCTION {name}");
+            assert_eq!(acknowledged(&mut state, &bare), OBJECT_REFERENCE, "{name}");
+            for query in [
+                // `output2-output`: the source the output shows already.
+                "Value=Output",
+                // `output2-input-unlisted`: the baseline lists 21 inputs.
+                "Value=Input&Input=22",
+                // `output2-input-title-other-case`.
+                "Value=Input&Input=ndi%20cAMERA1%20%28cHAN%201%29",
+            ] {
+                let command = format!("FUNCTION {name} {query}");
+                assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
+            }
+            assert!(state.pending.is_empty(), "{name}");
+            assert_eq!(state.xml, BASELINE_XML, "{name}");
+            assert!(state.applied.is_empty(), "{name}");
+            assert!(sent(&mut receiver).is_empty(), "{name}");
+            assert!(state.uncharacterised_requests.is_empty(), "{name}");
+        }
+
+        // An output showing another source is asked for it again.
+        let mut state = State::new(BASELINE_XML.to_owned());
+        for query in ["Value=Mix&Mix=1", "Value=Mix&Mix=1", "Value=mix&Mix=1"] {
+            let command = format!("FUNCTION SetOutput3 {query}");
+            assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
+        }
+        assert_eq!(
+            state.xml,
+            baseline_showing("output", 3, "source=\"Mix\" mix=\"1\"")
+        );
+        assert_eq!(state.applied.len(), 1);
+        assert!(state.uncharacterised_requests.is_empty());
+    }
+
+    #[test]
+    fn output_requests_the_session_does_not_show_change_nothing() {
+        let unread = "with an Input or Mix its Value does not read";
+        let other_mix = "with a Mix other than 0, 1 or 2";
+        let uncaptured = "with an Input that is empty, 0 or not a plain number";
+        let shapes = [
+            // A query without `Value`.
+            ("SetOutput2 Input=1", "SetOutput2 without Value"),
+            ("SetOutput3 Mix=1", "SetOutput3 without Value"),
+            ("SetOutput4 Input=1&Mix=1", "SetOutput4 without Value"),
+            // A source without the parameter it reads.
+            (
+                "SetOutput2 Value=Input",
+                "SetOutput2 of an input without Input",
+            ),
+            (
+                "SetOutputFullscreen Value=input",
+                "SetOutputFullscreen of an input without Input",
+            ),
+            ("SetOutput2 Value=Mix", "SetOutput2 of a mix without Mix"),
+            (
+                "SetOutputExternal2 Value=mix",
+                "SetOutputExternal2 of a mix without Mix",
+            ),
+            // A mix the session did not send, or a number spelt as it spells
+            // none.
+            ("SetOutput2 Value=Mix&Mix=3", other_mix),
+            ("SetOutput2 Value=Mix&Mix=99", other_mix),
+            ("SetOutput2 Value=Mix&Mix=", other_mix),
+            ("SetOutput2 Value=Mix&Mix=01", other_mix),
+            ("SetOutput2 Value=Mix&Mix=%2B1", other_mix),
+            ("SetOutput2 Value=Mix&Mix=one", other_mix),
+            // A parameter the `Value` does not read, described before a
+            // missing one.
+            ("SetOutput2 Value=Preview&Input=1", unread),
+            ("SetOutput2 Value=Output&Mix=0", unread),
+            ("SetOutput2 Value=CaptureProbe&Input=1", unread),
+            ("SetOutput2 Value=&Mix=1", unread),
+            ("SetOutput2 Value=Input&Input=1&Mix=1", unread),
+            ("SetOutput2 Value=Input&Input=22&Mix=1", unread),
+            ("SetOutput2 Value=Mix&Mix=1&Input=1", unread),
+            ("SetOutput2 Value=Input&Mix=1", unread),
+            ("SetOutput2 Value=Mix&Input=1", unread),
+            // An `Input` written as no capture writes one: empty, blank, 0,
+            // or a number behind a sign, a leading zero or a space.
+            ("SetOutput2 Value=Input&Input=", uncaptured),
+            ("SetOutput2 Value=Input&Input=%20", uncaptured),
+            ("SetOutput2 Value=Input&Input=0", uncaptured),
+            ("SetOutput2 Value=Input&Input=-1", uncaptured),
+            ("SetOutput2 Value=Input&Input=%2B1", uncaptured),
+            ("SetOutput2 Value=Input&Input=01", uncaptured),
+            ("SetOutput2 Value=Input&Input=%201", uncaptured),
+            ("SetOutput2 Value=Input&Input=02", uncaptured),
+            ("SetOutput2 Value=Input&Input=2+", uncaptured),
+            ("SetOutput3 Value=Input&Input=0", uncaptured),
+            ("SetOutput4 Value=Input&Input=-1", uncaptured),
+            ("SetOutputExternal2 Value=input&Input=", uncaptured),
+            ("SetOutputFullscreen Value=Input&Input=00", uncaptured),
+            ("SetOutputFullscreen2 Value=Input&Input=%2B2", uncaptured),
+        ];
+        let named = shapes.map(|(command, record)| {
+            let name = command.split(' ').next().unwrap_or(command);
+            let record = if record.starts_with("with ") {
+                format!("{name} {record}")
+            } else {
+                record.to_owned()
+            };
+            (command, record)
+        });
+        // The query rules of every modelled function, and names no capture
+        // sent.
+        let further = [
+            (
+                "SetOutput2 value=Preview",
+                "SetOutput2 with parameters other than Value, Input and Mix",
+            ),
+            (
+                "SetOutput2 Value=Preview&Duration=500",
+                "SetOutput2 with parameters other than Value, Input and Mix",
+            ),
+            (
+                "SetOutput2 Value=Preview&Value=Output",
+                "SetOutput2 with a repeated parameter",
+            ),
+            (
+                "SetOutput2 Preview",
+                "SetOutput2 with a query part that is not Key=Value",
+            ),
+            ("SetOutput Value=Preview", "SetOutput"),
+            ("SetOutput1 Value=Preview", "SetOutput1"),
+            ("SetOutput5 Value=Preview", "SetOutput5"),
+            ("SetOutput02 Value=Preview", "SetOutput02"),
+            ("SetOutputExternal Value=Preview", "SetOutputExternal"),
+            ("SetOutputExternal3 Value=Preview", "SetOutputExternal3"),
+            ("SetOutputFullscreen1 Value=Preview", "SetOutputFullscreen1"),
+            ("SetOutputFullscreen3 Value=Preview", "SetOutputFullscreen3"),
+            ("setoutput2 Value=Preview", "setoutput2"),
+        ]
+        .map(|(command, record)| (command, record.to_owned()));
+        // Output 2 shows input 1, so that a request performed by a lenient
+        // reading would change the document.
+        let showing = baseline_showing("output", 2, "source=\"Input\" inputNumber=\"1\"");
+        for (command, record) in named.into_iter().chain(further) {
+            let mut state = State::new(showing.clone());
+            let mut receiver = state.signals.pushes.subscribe();
+            let command = format!("FUNCTION {command}");
+            assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
+            state.step_to(Duration::from_secs(10));
+            assert_eq!(state.xml, showing, "{command}");
+            assert!(state.applied.is_empty(), "{command}");
+            assert!(sent(&mut receiver).is_empty(), "{command}");
+            let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+            assert_eq!(recorded, [record], "{command}");
+        }
+    }
+
+    #[test]
+    fn an_output_request_for_a_virtual_input_is_uncharacterised() {
+        // Inputs 6 to 21 of the baseline are Virtual, each a view of one of
+        // the NDI cameras, inputs 1 to 5.
+        let named = [
+            "6",
+            "21",
+            // Input 6 by its key, in either case, and by its title, which
+            // inputs 7 and 17 share.
+            "226608ac%2D4e0b%2D4b18%2D8b1c%2D4a91e8004104",
+            "226608AC%2D4E0B%2D4B18%2D8B1C%2D4A91E8004104",
+            "PTZ%20%2D%20NDI%20Camera1%20%28Chan%201%29",
+        ];
+        for (name, _, _) in OUTPUT_FUNCTIONS {
+            for input in named {
+                let mut state = State::new(BASELINE_XML.to_owned());
+                let mut receiver = state.signals.pushes.subscribe();
+                let command = format!("FUNCTION {name} Value=Input&Input={input}");
+                assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
+                state.step_to(Duration::from_secs(10));
+                assert_eq!(state.xml, BASELINE_XML, "{command}");
+                assert!(state.applied.is_empty(), "{command}");
+                assert!(sent(&mut receiver).is_empty(), "{command}");
+                let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+                assert_eq!(
+                    recorded,
+                    [format!("{name} of a Virtual input")],
+                    "{command}"
+                );
+            }
+        }
+
+        // An output that shows an input keeps it.
+        let showing = baseline_showing("output", 2, "source=\"Input\" inputNumber=\"1\"");
+        let mut state = State::new(showing.clone());
+        let command = "FUNCTION SetOutput2 Value=Input&Input=6";
+        assert_eq!(acknowledged(&mut state, command), COMPLETED);
+        assert_eq!(state.xml, showing);
+        assert_eq!(state.uncharacterised_requests.len(), 1);
+
+        // Each NDI camera is shown as `output-sources-20261207` shows the
+        // first.
+        let mut state = State::new(BASELINE_XML.to_owned());
+        for input in 1..=5 {
+            let command = format!("FUNCTION SetOutput2 Value=Input&Input={input}");
+            assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
+            let source = format!("source=\"Input\" inputNumber=\"{input}\"");
+            assert_eq!(
+                state.xml,
+                baseline_showing("output", 2, &source),
+                "{command}"
+            );
+        }
+        assert_eq!(state.applied.len(), 5);
+        assert!(state.uncharacterised_requests.is_empty());
+    }
+
+    #[test]
+    fn add_input_in_place_of_a_blank_input_an_output_shows_is_uncharacterised() {
+        // A built document: a Colour input and the Blank placeholder, which
+        // a new Colour input replaces as input 2.
+        let xml = Document::new().input("Colour", "A").to_xml();
+        let kind = |state: &State| xml::input_attr(&state.xml, 2, "type");
+        let mut state = State::new(xml);
+        let add = "FUNCTION AddInput Value=Colour|Red";
+        let show = "FUNCTION SetOutput2 Value=Input&Input=2";
+        assert_eq!(acknowledged(&mut state, show), COMPLETED);
+        let shown = state.xml.clone();
+        assert_eq!(prepared(&mut state, add), COMPLETED);
+        assert!(state.pending.is_empty(), "nothing queued");
+        state.step_to(Duration::from_secs(1));
+        assert_eq!(state.xml, shown);
+        let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+        assert_eq!(
+            recorded,
+            ["AddInput replacing a Blank input an output shows"]
+        );
+
+        // An output starts showing the Blank input after the request, before
+        // the input is added.
+        let restore = "FUNCTION SetOutput2 Value=Output";
+        assert_eq!(acknowledged(&mut state, restore), COMPLETED);
+        state.uncharacterised_requests.clear();
+        assert_eq!(prepared(&mut state, add), COMPLETED);
+        assert_eq!(state.pending.len(), 1);
+        let show = "FUNCTION SetOutputFullscreen Value=Input&Input=2";
+        assert_eq!(acknowledged(&mut state, show), COMPLETED);
+        let shown = state.xml.clone();
+        state.step_to(Duration::from_secs(2));
+        assert!(state.pending.is_empty());
+        assert_eq!(state.xml, shown);
+        assert_eq!(kind(&state).as_deref(), Some("Blank"));
+        let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+        assert_eq!(
+            recorded,
+            ["AddInput replacing a Blank input an output shows"]
+        );
+
+        // Once no output shows it, the Blank input is replaced.
+        let restore = "FUNCTION SetOutputFullscreen Value=Output";
+        assert_eq!(acknowledged(&mut state, restore), COMPLETED);
+        assert_eq!(prepared(&mut state, add), COMPLETED);
+        state.step_to(Duration::from_secs(3));
+        assert_eq!(kind(&state).as_deref(), Some("Colour"));
+        assert_eq!(xml::inputs(&state.xml).len(), 2);
+        assert!(matches!(
+            state.applied.last().map(|effect| &effect.kind),
+            Some(EffectKind::AddColour { input: 2 })
+        ));
+        assert_eq!(state.uncharacterised_requests.len(), 1);
+    }
+
+    #[test]
+    fn an_output_function_changes_only_a_row_in_the_captured_shape() {
+        let row = output_row("output", 2, "source=\"Output\"");
+        let without_row = BASELINE_XML.replace(&row, "");
+        let without_outputs = BASELINE_XML
+            .find("<outputs>")
+            .zip(BASELINE_XML.find("</outputs>"))
+            .map(|(start, end)| {
+                let mut xml = BASELINE_XML.to_owned();
+                xml.replace_range(start..end + "</outputs>".len(), "");
+                xml
+            })
+            .expect("the outputs element");
+        let missing = "SetOutput2 without its output element";
+        let unlike = "SetOutput2 of an output row unlike the captured ones";
+        let cases = [
+            (without_row, missing),
+            (without_outputs, missing),
+            // The attribute the first output's row carries in every captured
+            // document, and rows no capture shows.
+            (
+                baseline_showing("output", 2, "source=\"Output\" ndi=\"True\""),
+                unlike,
+            ),
+            (
+                baseline_showing("output", 2, "source=\"Preview\" inputNumber=\"1\""),
+                unlike,
+            ),
+            (baseline_showing("output", 2, "source=\"Input\""), unlike),
+            (baseline_showing("output", 2, "source=\"Virtual\""), unlike),
+        ];
+        for (xml, record) in cases {
+            assert_ne!(xml, BASELINE_XML, "{record}");
+            for query in ["Value=Preview", "Value=Input&Input=1", "Value=Output"] {
+                let mut state = State::new(xml.clone());
+                let command = format!("FUNCTION SetOutput2 {query}");
+                assert_eq!(acknowledged(&mut state, &command), COMPLETED, "{command}");
+                state.step_to(Duration::from_secs(10));
+                assert_eq!(state.xml, xml, "{command}");
+                assert!(state.applied.is_empty(), "{command}");
+                let recorded: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+                assert_eq!(recorded, [record], "{command}");
+            }
+            // The requests that reach no output are answered as captured.
+            let mut state = State::new(xml.clone());
+            assert_eq!(
+                acknowledged(&mut state, "FUNCTION SetOutput2"),
+                OBJECT_REFERENCE
+            );
+            let unlisted = "FUNCTION SetOutput2 Value=Input&Input=22";
+            assert_eq!(acknowledged(&mut state, unlisted), COMPLETED);
+            assert_eq!(state.xml, xml);
+            assert!(state.uncharacterised_requests.is_empty(), "{record}");
+        }
+
+        // The other outputs' rows are as captured, and change.
+        let mut state = State::new(baseline_showing(
+            "output",
+            2,
+            "source=\"Output\" ndi=\"True\"",
+        ));
+        let command = "FUNCTION SetOutput3 Value=Preview";
+        assert_eq!(acknowledged(&mut state, command), COMPLETED);
+        assert!(
+            state
+                .xml
+                .contains(&output_row("output", 3, "source=\"Preview\""))
+        );
+        assert!(state.uncharacterised_requests.is_empty());
+    }
+
     /// The pushes `receiver` has been sent, in order.
     fn sent(receiver: &mut broadcast::Receiver<Push>) -> Vec<String> {
         std::iter::from_fn(|| receiver.try_recv().ok())
@@ -2007,10 +2925,10 @@ mod tests {
         assert_eq!(
             recorded,
             [
-                "RemoveInput of a fading input or one before it",
+                "RemoveInput of a fading input or one whose removal renumbers it",
                 "SetVolume of an input during a SetVolumeFade",
                 "SetVolumeFade of an input during a SetVolumeFade",
-                "an operator's removal of a fading input or one before it",
+                "an operator's removal of a fading input or one whose removal renumbers it",
                 "an operator's volume change during a SetVolumeFade",
             ]
         );

@@ -76,7 +76,9 @@ pub enum OutputSlot {
     Output3,
     /// Output 4 (`SetOutput4`).
     Output4,
-    /// The External2 output (`SetOutputExternal2`).
+    /// The External2 output (`SetOutputExternal2`). In the
+    /// `output-sources-20261207` capture vMix 29.0.0.47 changed the row of
+    /// Output 2 for it, as for `SetOutput2`.
     External2,
     /// The fullscreen output (`SetOutputFullscreen`).
     Fullscreen,
@@ -116,8 +118,11 @@ pub enum OutputSource {
     /// One input (`Input`, with an `Input` parameter).
     Input(InputRef),
     /// One mix (`Mix`, with a `Mix` parameter). The number is passed through
-    /// as vMix's `Mix` parameter unchanged; this crate has no capture showing
-    /// how vMix numbers its mixes in that parameter.
+    /// as vMix's `Mix` parameter unchanged. The `output-sources-20261207`
+    /// capture sent `SetOutput2` the numbers 0, 1 and 2, to a project whose
+    /// state document lists no `<mix>`, and vMix 29.0.0.47 wrote each back
+    /// as the output's `mix`, beside `source="Mix"`. No capture shows which
+    /// mix a number selects, or what vMix does with a higher one.
     Mix(u32),
 }
 

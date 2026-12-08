@@ -20,7 +20,8 @@ use super::{
 /// and is listed by
 /// [`SimServer::uncharacterised`](super::SimServer::uncharacterised), so no
 /// bus or overlay ever names an unlisted input. So is an action whose element
-/// or attribute the document lacks.
+/// or attribute the document lacks, and a preview, cut or transition onto a
+/// bus that holds no input, which no captured document has.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -40,8 +41,9 @@ pub enum OperatorAction {
     Cut(u32),
     /// Transition `input` to Program. It stages `input` on Preview, and when
     /// `duration` has passed on the simulator's clock swaps Program and
-    /// Preview. No capture shows a transition to the input on Program: that
-    /// changes nothing and is listed by
+    /// Preview. No capture shows a transition to the input on Program, or
+    /// one while Program or Preview holds no input: that changes nothing and
+    /// is listed by
     /// [`SimServer::uncharacterised`](super::SimServer::uncharacterised).
     Transition {
         /// Input to take to Program.
@@ -55,7 +57,9 @@ pub enum OperatorAction {
     /// Add a Colour input. As vMix does, it takes the number of the first
     /// Blank input, which it replaces, or else the number after the highest;
     /// [`EffectKind::AddColour`](super::EffectKind::AddColour) records the
-    /// number.
+    /// number. No capture shows a Blank input replaced while an output
+    /// shows it: that changes nothing and is listed by
+    /// [`SimServer::uncharacterised`](super::SimServer::uncharacterised).
     AddColour,
     /// Remove this input. Later inputs are renumbered, and Blank
     /// placeholders keep at least two inputs listed.
@@ -147,21 +151,25 @@ impl State {
             self.uncharacterised(request);
             return;
         }
-        // No capture shows a fader moved, or an input removed, while a
-        // `SetVolumeFade` runs on it or, removed, renumbers it.
         match action {
+            // No capture shows a fader moved while a `SetVolumeFade` runs on
+            // it.
             OperatorAction::Volume { input, .. } if self.fading(input) => {
                 self.uncharacterised("an operator's volume change during a SetVolumeFade");
                 return;
             }
-            OperatorAction::Remove(input) if self.fading_from(input) => {
-                self.uncharacterised("an operator's removal of a fading input or one before it");
-                return;
-            }
-            // Only the captured removal of an input on a bus is modelled.
+            // Only a removal the captures cover is modelled.
             OperatorAction::Remove(input) => {
                 if let Some(gap) = self.removal_gap(input) {
                     self.uncharacterised(format!("an operator's removal of {gap}"));
+                    return;
+                }
+            }
+            // No capture shows an input added in place of a Blank input an
+            // output shows.
+            OperatorAction::AddColour => {
+                if let Some(gap) = self.addition_gap() {
+                    self.uncharacterised(format!("an operator's added input {gap}"));
                     return;
                 }
             }
@@ -189,7 +197,13 @@ impl State {
                 generation: self.next_cut_generation(),
             },
             OperatorAction::Transition { input, duration } => {
-                let steps = self.transition(input, duration);
+                // Every captured document has an input on Program and one
+                // on Preview.
+                let Some(swap) = self.swap() else {
+                    self.uncharacterised("an operator's transition without Program and Preview");
+                    return;
+                };
+                let steps = self.transition(input, swap, duration);
                 self.queue_steps(steps, &EffectOrigin::Console, schedule);
                 return;
             }

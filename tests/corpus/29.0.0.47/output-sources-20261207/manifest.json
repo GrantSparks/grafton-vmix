@@ -1,0 +1,2167 @@
+{
+  "schemaVersion": 1,
+  "mode": "driveOutputSources",
+  "host": "vmix.example",
+  "port": 8099,
+  "subscriptions": [
+    "TALLY",
+    "ACTS"
+  ],
+  "input": {
+    "number": 1,
+    "key": "4d08c3c4-dfd4-49db-9cf0-6712760c87f8",
+    "title": "NDI Camera1 (Chan 1)"
+  },
+  "sampleOffsetsMs": [
+    0,
+    25,
+    100,
+    250,
+    650,
+    1150
+  ],
+  "baselineOutputs": [
+    {
+      "type": "fullscreen",
+      "number": "1",
+      "source": "Output"
+    },
+    {
+      "type": "fullscreen",
+      "number": "2",
+      "source": "Output"
+    },
+    {
+      "type": "output",
+      "number": "1",
+      "source": "Output",
+      "ndi": "True"
+    },
+    {
+      "type": "output",
+      "number": "2",
+      "source": "Output"
+    },
+    {
+      "type": "output",
+      "number": "3",
+      "source": "Output"
+    },
+    {
+      "type": "output",
+      "number": "4",
+      "source": "Output"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "output2-preview",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Preview",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1913746,
+              "transcriptRow": 13
+            },
+            {
+              "elapsedNs": 26609690,
+              "transcriptRow": 16
+            },
+            {
+              "elapsedNs": 101606607,
+              "transcriptRow": 19
+            },
+            {
+              "elapsedNs": 251840142,
+              "transcriptRow": 22
+            },
+            {
+              "elapsedNs": 651861759,
+              "transcriptRow": 25
+            },
+            {
+              "elapsedNs": 1151983524,
+              "transcriptRow": 28
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Preview"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 9,
+      "restoreStart": 29,
+      "transcriptEnd": 37,
+      "restored": true
+    },
+    {
+      "name": "output3-preview",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput3 Value=Preview",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1606422,
+              "transcriptRow": 41
+            },
+            {
+              "elapsedNs": 26565895,
+              "transcriptRow": 44
+            },
+            {
+              "elapsedNs": 101581838,
+              "transcriptRow": 47
+            },
+            {
+              "elapsedNs": 251681896,
+              "transcriptRow": 50
+            },
+            {
+              "elapsedNs": 651611836,
+              "transcriptRow": 53
+            },
+            {
+              "elapsedNs": 1151682294,
+              "transcriptRow": 56
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "3",
+              "was": {
+                "type": "output",
+                "number": "3",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "3",
+                "source": "Preview"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput3 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 37,
+      "restoreStart": 57,
+      "transcriptEnd": 65,
+      "restored": true
+    },
+    {
+      "name": "output4-preview",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput4 Value=Preview",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1404759,
+              "transcriptRow": 69
+            },
+            {
+              "elapsedNs": 26518530,
+              "transcriptRow": 72
+            },
+            {
+              "elapsedNs": 101557579,
+              "transcriptRow": 75
+            },
+            {
+              "elapsedNs": 251654809,
+              "transcriptRow": 78
+            },
+            {
+              "elapsedNs": 652986845,
+              "transcriptRow": 81
+            },
+            {
+              "elapsedNs": 1151797409,
+              "transcriptRow": 84
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "4",
+              "was": {
+                "type": "output",
+                "number": "4",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "4",
+                "source": "Preview"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput4 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 65,
+      "restoreStart": 85,
+      "transcriptEnd": 93,
+      "restored": true
+    },
+    {
+      "name": "external2-preview",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutputExternal2 Value=Preview",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1289257,
+              "transcriptRow": 97
+            },
+            {
+              "elapsedNs": 28852590,
+              "transcriptRow": 100
+            },
+            {
+              "elapsedNs": 101755001,
+              "transcriptRow": 103
+            },
+            {
+              "elapsedNs": 251917031,
+              "transcriptRow": 106
+            },
+            {
+              "elapsedNs": 651899454,
+              "transcriptRow": 109
+            },
+            {
+              "elapsedNs": 1151912138,
+              "transcriptRow": 112
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Preview"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutputExternal2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 93,
+      "restoreStart": 113,
+      "transcriptEnd": 121,
+      "restored": true
+    },
+    {
+      "name": "fullscreen-preview",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutputFullscreen Value=Preview",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1375130,
+              "transcriptRow": 125
+            },
+            {
+              "elapsedNs": 26409796,
+              "transcriptRow": 128
+            },
+            {
+              "elapsedNs": 101711559,
+              "transcriptRow": 131
+            },
+            {
+              "elapsedNs": 251735188,
+              "transcriptRow": 134
+            },
+            {
+              "elapsedNs": 651752774,
+              "transcriptRow": 137
+            },
+            {
+              "elapsedNs": 1151613684,
+              "transcriptRow": 140
+            }
+          ],
+          "changes": [
+            {
+              "type": "fullscreen",
+              "number": "1",
+              "was": {
+                "type": "fullscreen",
+                "number": "1",
+                "source": "Output"
+              },
+              "now": {
+                "type": "fullscreen",
+                "number": "1",
+                "source": "Preview"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutputFullscreen Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 121,
+      "restoreStart": 141,
+      "transcriptEnd": 149,
+      "restored": true
+    },
+    {
+      "name": "fullscreen2-preview",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutputFullscreen2 Value=Preview",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1663949,
+              "transcriptRow": 153
+            },
+            {
+              "elapsedNs": 26581034,
+              "transcriptRow": 156
+            },
+            {
+              "elapsedNs": 101696313,
+              "transcriptRow": 159
+            },
+            {
+              "elapsedNs": 251637216,
+              "transcriptRow": 162
+            },
+            {
+              "elapsedNs": 651733065,
+              "transcriptRow": 165
+            },
+            {
+              "elapsedNs": 1151782896,
+              "transcriptRow": 168
+            }
+          ],
+          "changes": [
+            {
+              "type": "fullscreen",
+              "number": "2",
+              "was": {
+                "type": "fullscreen",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "fullscreen",
+                "number": "2",
+                "source": "Preview"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutputFullscreen2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 149,
+      "restoreStart": 169,
+      "transcriptEnd": 177,
+      "restored": true
+    },
+    {
+      "name": "output2-input",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=1",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1485264,
+              "transcriptRow": 181
+            },
+            {
+              "elapsedNs": 26529336,
+              "transcriptRow": 184
+            },
+            {
+              "elapsedNs": 102079830,
+              "transcriptRow": 187
+            },
+            {
+              "elapsedNs": 251781511,
+              "transcriptRow": 190
+            },
+            {
+              "elapsedNs": 651714247,
+              "transcriptRow": 193
+            },
+            {
+              "elapsedNs": 1151870149,
+              "transcriptRow": 196
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "1"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 177,
+      "restoreStart": 197,
+      "transcriptEnd": 205,
+      "restored": true
+    },
+    {
+      "name": "output3-input",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput3 Value=Input&Input=1",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1430858,
+              "transcriptRow": 209
+            },
+            {
+              "elapsedNs": 26455801,
+              "transcriptRow": 212
+            },
+            {
+              "elapsedNs": 104708342,
+              "transcriptRow": 215
+            },
+            {
+              "elapsedNs": 251483525,
+              "transcriptRow": 218
+            },
+            {
+              "elapsedNs": 651801075,
+              "transcriptRow": 221
+            },
+            {
+              "elapsedNs": 1151854959,
+              "transcriptRow": 224
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "3",
+              "was": {
+                "type": "output",
+                "number": "3",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "3",
+                "source": "Input",
+                "inputNumber": "1"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput3 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 205,
+      "restoreStart": 225,
+      "transcriptEnd": 233,
+      "restored": true
+    },
+    {
+      "name": "output4-input",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput4 Value=Input&Input=1",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1593300,
+              "transcriptRow": 237
+            },
+            {
+              "elapsedNs": 26583258,
+              "transcriptRow": 240
+            },
+            {
+              "elapsedNs": 101558580,
+              "transcriptRow": 243
+            },
+            {
+              "elapsedNs": 251906869,
+              "transcriptRow": 246
+            },
+            {
+              "elapsedNs": 652808131,
+              "transcriptRow": 249
+            },
+            {
+              "elapsedNs": 1151631137,
+              "transcriptRow": 252
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "4",
+              "was": {
+                "type": "output",
+                "number": "4",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "4",
+                "source": "Input",
+                "inputNumber": "1"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput4 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 233,
+      "restoreStart": 253,
+      "transcriptEnd": 261,
+      "restored": true
+    },
+    {
+      "name": "external2-input",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutputExternal2 Value=Input&Input=1",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1409262,
+              "transcriptRow": 265
+            },
+            {
+              "elapsedNs": 26664935,
+              "transcriptRow": 268
+            },
+            {
+              "elapsedNs": 101427678,
+              "transcriptRow": 271
+            },
+            {
+              "elapsedNs": 251715383,
+              "transcriptRow": 274
+            },
+            {
+              "elapsedNs": 651696265,
+              "transcriptRow": 277
+            },
+            {
+              "elapsedNs": 1151742589,
+              "transcriptRow": 280
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "1"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutputExternal2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 261,
+      "restoreStart": 281,
+      "transcriptEnd": 289,
+      "restored": true
+    },
+    {
+      "name": "fullscreen-input",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutputFullscreen Value=Input&Input=1",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1713920,
+              "transcriptRow": 293
+            },
+            {
+              "elapsedNs": 26510137,
+              "transcriptRow": 296
+            },
+            {
+              "elapsedNs": 101594017,
+              "transcriptRow": 299
+            },
+            {
+              "elapsedNs": 251798687,
+              "transcriptRow": 302
+            },
+            {
+              "elapsedNs": 651807057,
+              "transcriptRow": 305
+            },
+            {
+              "elapsedNs": 1151747566,
+              "transcriptRow": 308
+            }
+          ],
+          "changes": [
+            {
+              "type": "fullscreen",
+              "number": "1",
+              "was": {
+                "type": "fullscreen",
+                "number": "1",
+                "source": "Output"
+              },
+              "now": {
+                "type": "fullscreen",
+                "number": "1",
+                "source": "Input",
+                "inputNumber": "1"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutputFullscreen Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 289,
+      "restoreStart": 309,
+      "transcriptEnd": 317,
+      "restored": true
+    },
+    {
+      "name": "fullscreen2-input",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutputFullscreen2 Value=Input&Input=1",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1445044,
+              "transcriptRow": 321
+            },
+            {
+              "elapsedNs": 26976081,
+              "transcriptRow": 324
+            },
+            {
+              "elapsedNs": 101731047,
+              "transcriptRow": 327
+            },
+            {
+              "elapsedNs": 252894918,
+              "transcriptRow": 330
+            },
+            {
+              "elapsedNs": 651601379,
+              "transcriptRow": 333
+            },
+            {
+              "elapsedNs": 1152104683,
+              "transcriptRow": 336
+            }
+          ],
+          "changes": [
+            {
+              "type": "fullscreen",
+              "number": "2",
+              "was": {
+                "type": "fullscreen",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "fullscreen",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "1"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutputFullscreen2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 317,
+      "restoreStart": 337,
+      "transcriptEnd": 345,
+      "restored": true
+    },
+    {
+      "name": "output2-multiview",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput2 Value=MultiView",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1402293,
+              "transcriptRow": 349
+            },
+            {
+              "elapsedNs": 26809737,
+              "transcriptRow": 352
+            },
+            {
+              "elapsedNs": 101732672,
+              "transcriptRow": 355
+            },
+            {
+              "elapsedNs": 251307341,
+              "transcriptRow": 358
+            },
+            {
+              "elapsedNs": 651890500,
+              "transcriptRow": 361
+            },
+            {
+              "elapsedNs": 1151785894,
+              "transcriptRow": 364
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "MultiView"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 345,
+      "restoreStart": 365,
+      "transcriptEnd": 373,
+      "restored": true
+    },
+    {
+      "name": "output2-replay",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Replay",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1409126,
+              "transcriptRow": 377
+            },
+            {
+              "elapsedNs": 26554205,
+              "transcriptRow": 380
+            },
+            {
+              "elapsedNs": 101679461,
+              "transcriptRow": 383
+            },
+            {
+              "elapsedNs": 251631442,
+              "transcriptRow": 386
+            },
+            {
+              "elapsedNs": 651606360,
+              "transcriptRow": 389
+            },
+            {
+              "elapsedNs": 1151760210,
+              "transcriptRow": 392
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Replay"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 373,
+      "restoreStart": 393,
+      "transcriptEnd": 401,
+      "restored": true
+    },
+    {
+      "name": "output2-mix-0",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Mix&Mix=0",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1375131,
+              "transcriptRow": 405
+            },
+            {
+              "elapsedNs": 26464748,
+              "transcriptRow": 408
+            },
+            {
+              "elapsedNs": 101698600,
+              "transcriptRow": 411
+            },
+            {
+              "elapsedNs": 251782833,
+              "transcriptRow": 414
+            },
+            {
+              "elapsedNs": 651788826,
+              "transcriptRow": 417
+            },
+            {
+              "elapsedNs": 1152730368,
+              "transcriptRow": 420
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Mix",
+                "mix": "0"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 401,
+      "restoreStart": 421,
+      "transcriptEnd": 429,
+      "restored": true
+    },
+    {
+      "name": "output2-mix-1",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Mix&Mix=1",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1517148,
+              "transcriptRow": 433
+            },
+            {
+              "elapsedNs": 26489117,
+              "transcriptRow": 436
+            },
+            {
+              "elapsedNs": 103071976,
+              "transcriptRow": 439
+            },
+            {
+              "elapsedNs": 253339603,
+              "transcriptRow": 442
+            },
+            {
+              "elapsedNs": 651655602,
+              "transcriptRow": 445
+            },
+            {
+              "elapsedNs": 1152184644,
+              "transcriptRow": 448
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Mix",
+                "mix": "1"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 429,
+      "restoreStart": 449,
+      "transcriptEnd": 457,
+      "restored": true
+    },
+    {
+      "name": "output2-mix-2",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Mix&Mix=2",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1365331,
+              "transcriptRow": 461
+            },
+            {
+              "elapsedNs": 26547793,
+              "transcriptRow": 464
+            },
+            {
+              "elapsedNs": 101890237,
+              "transcriptRow": 467
+            },
+            {
+              "elapsedNs": 251476884,
+              "transcriptRow": 470
+            },
+            {
+              "elapsedNs": 651931692,
+              "transcriptRow": 473
+            },
+            {
+              "elapsedNs": 1151842632,
+              "transcriptRow": 476
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Mix",
+                "mix": "2"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 457,
+      "restoreStart": 477,
+      "transcriptEnd": 485,
+      "restored": true
+    },
+    {
+      "name": "output2-output",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1484179,
+              "transcriptRow": 489
+            },
+            {
+              "elapsedNs": 26539008,
+              "transcriptRow": 492
+            },
+            {
+              "elapsedNs": 101510520,
+              "transcriptRow": 495
+            },
+            {
+              "elapsedNs": 251871985,
+              "transcriptRow": 498
+            },
+            {
+              "elapsedNs": 651501007,
+              "transcriptRow": 501
+            },
+            {
+              "elapsedNs": 1152009757,
+              "transcriptRow": 504
+            }
+          ],
+          "changes": [],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [],
+      "events": [],
+      "transcriptStart": 485,
+      "restoreStart": 505,
+      "transcriptEnd": 508,
+      "restored": true
+    },
+    {
+      "name": "output2-input-key",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=4d08c3c4%2Ddfd4%2D49db%2D9cf0%2D6712760c87f8",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1336456,
+              "transcriptRow": 512
+            },
+            {
+              "elapsedNs": 26636045,
+              "transcriptRow": 515
+            },
+            {
+              "elapsedNs": 101511010,
+              "transcriptRow": 518
+            },
+            {
+              "elapsedNs": 251764380,
+              "transcriptRow": 521
+            },
+            {
+              "elapsedNs": 651562417,
+              "transcriptRow": 524
+            },
+            {
+              "elapsedNs": 1151788176,
+              "transcriptRow": 527
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "1"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 508,
+      "restoreStart": 528,
+      "transcriptEnd": 536,
+      "restored": true
+    },
+    {
+      "name": "output2-input-key-other-case",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=4D08C3C4%2DDFD4%2D49DB%2D9CF0%2D6712760C87F8",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1561757,
+              "transcriptRow": 540
+            },
+            {
+              "elapsedNs": 27235242,
+              "transcriptRow": 543
+            },
+            {
+              "elapsedNs": 101555234,
+              "transcriptRow": 546
+            },
+            {
+              "elapsedNs": 251611401,
+              "transcriptRow": 549
+            },
+            {
+              "elapsedNs": 651651989,
+              "transcriptRow": 552
+            },
+            {
+              "elapsedNs": 1152336071,
+              "transcriptRow": 555
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "1"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 536,
+      "restoreStart": 556,
+      "transcriptEnd": 564,
+      "restored": true
+    },
+    {
+      "name": "output2-input-title",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=NDI%20Camera1%20%28Chan%201%29",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1377545,
+              "transcriptRow": 568
+            },
+            {
+              "elapsedNs": 26630940,
+              "transcriptRow": 571
+            },
+            {
+              "elapsedNs": 101739288,
+              "transcriptRow": 574
+            },
+            {
+              "elapsedNs": 251519692,
+              "transcriptRow": 577
+            },
+            {
+              "elapsedNs": 651517065,
+              "transcriptRow": 580
+            },
+            {
+              "elapsedNs": 1152114229,
+              "transcriptRow": 583
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "1"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 564,
+      "restoreStart": 584,
+      "transcriptEnd": 592,
+      "restored": true
+    },
+    {
+      "name": "output2-input-title-other-case",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=ndi%20cAMERA1%20%28cHAN%201%29",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1280118,
+              "transcriptRow": 596
+            },
+            {
+              "elapsedNs": 26465892,
+              "transcriptRow": 599
+            },
+            {
+              "elapsedNs": 101458117,
+              "transcriptRow": 602
+            },
+            {
+              "elapsedNs": 251624895,
+              "transcriptRow": 605
+            },
+            {
+              "elapsedNs": 651564032,
+              "transcriptRow": 608
+            },
+            {
+              "elapsedNs": 1152467292,
+              "transcriptRow": 611
+            }
+          ],
+          "changes": [],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [],
+      "events": [],
+      "transcriptStart": 592,
+      "restoreStart": 612,
+      "transcriptEnd": 615,
+      "restored": true
+    },
+    {
+      "name": "output2-sequence",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Preview",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1602439,
+              "transcriptRow": 619
+            },
+            {
+              "elapsedNs": 26842050,
+              "transcriptRow": 622
+            },
+            {
+              "elapsedNs": 101835445,
+              "transcriptRow": 625
+            },
+            {
+              "elapsedNs": 251659052,
+              "transcriptRow": 628
+            },
+            {
+              "elapsedNs": 651506689,
+              "transcriptRow": 631
+            },
+            {
+              "elapsedNs": 1151631640,
+              "transcriptRow": 634
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Preview"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=1",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1365625,
+              "transcriptRow": 639
+            },
+            {
+              "elapsedNs": 26435156,
+              "transcriptRow": 642
+            },
+            {
+              "elapsedNs": 101322112,
+              "transcriptRow": 645
+            },
+            {
+              "elapsedNs": 252227778,
+              "transcriptRow": 648
+            },
+            {
+              "elapsedNs": 652535045,
+              "transcriptRow": 651
+            },
+            {
+              "elapsedNs": 1151700665,
+              "transcriptRow": 654
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "1"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=MultiView",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1287233,
+              "transcriptRow": 659
+            },
+            {
+              "elapsedNs": 28004856,
+              "transcriptRow": 662
+            },
+            {
+              "elapsedNs": 101719696,
+              "transcriptRow": 665
+            },
+            {
+              "elapsedNs": 253203430,
+              "transcriptRow": 668
+            },
+            {
+              "elapsedNs": 652442103,
+              "transcriptRow": 671
+            },
+            {
+              "elapsedNs": 1151729253,
+              "transcriptRow": 674
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "MultiView"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=Mix&Mix=1",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1464881,
+              "transcriptRow": 679
+            },
+            {
+              "elapsedNs": 26866688,
+              "transcriptRow": 682
+            },
+            {
+              "elapsedNs": 101692269,
+              "transcriptRow": 685
+            },
+            {
+              "elapsedNs": 251540987,
+              "transcriptRow": 688
+            },
+            {
+              "elapsedNs": 651746181,
+              "transcriptRow": 691
+            },
+            {
+              "elapsedNs": 1152356846,
+              "transcriptRow": 694
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Mix",
+                "mix": "1"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=Replay",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1389791,
+              "transcriptRow": 699
+            },
+            {
+              "elapsedNs": 26788090,
+              "transcriptRow": 702
+            },
+            {
+              "elapsedNs": 101445017,
+              "transcriptRow": 705
+            },
+            {
+              "elapsedNs": 251609422,
+              "transcriptRow": 708
+            },
+            {
+              "elapsedNs": 651585747,
+              "transcriptRow": 711
+            },
+            {
+              "elapsedNs": 1151611094,
+              "transcriptRow": 714
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Replay"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=1",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 2405693,
+              "transcriptRow": 719
+            },
+            {
+              "elapsedNs": 26550525,
+              "transcriptRow": 722
+            },
+            {
+              "elapsedNs": 102034429,
+              "transcriptRow": 725
+            },
+            {
+              "elapsedNs": 251583275,
+              "transcriptRow": 728
+            },
+            {
+              "elapsedNs": 651867730,
+              "transcriptRow": 731
+            },
+            {
+              "elapsedNs": 1151699690,
+              "transcriptRow": 734
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Input",
+                "inputNumber": "1"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1339929,
+              "transcriptRow": 739
+            },
+            {
+              "elapsedNs": 26642519,
+              "transcriptRow": 742
+            },
+            {
+              "elapsedNs": 101647454,
+              "transcriptRow": 745
+            },
+            {
+              "elapsedNs": 252193081,
+              "transcriptRow": 748
+            },
+            {
+              "elapsedNs": 653634083,
+              "transcriptRow": 751
+            },
+            {
+              "elapsedNs": 1152020466,
+              "transcriptRow": 754
+            }
+          ],
+          "changes": [],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [],
+      "events": [],
+      "transcriptStart": 615,
+      "restoreStart": 755,
+      "transcriptEnd": 758,
+      "restored": true
+    },
+    {
+      "name": "output2-input-unlisted",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Input&Input=22",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1326293,
+              "transcriptRow": 762
+            },
+            {
+              "elapsedNs": 26598788,
+              "transcriptRow": 765
+            },
+            {
+              "elapsedNs": 101430811,
+              "transcriptRow": 768
+            },
+            {
+              "elapsedNs": 251556095,
+              "transcriptRow": 771
+            },
+            {
+              "elapsedNs": 652650605,
+              "transcriptRow": 774
+            },
+            {
+              "elapsedNs": 1151996095,
+              "transcriptRow": 777
+            }
+          ],
+          "changes": [],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [],
+      "events": [],
+      "transcriptStart": 758,
+      "restoreStart": 778,
+      "transcriptEnd": 781,
+      "restored": true
+    },
+    {
+      "name": "output2-value-other-case",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput2 Value=multiview",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1335917,
+              "transcriptRow": 785
+            },
+            {
+              "elapsedNs": 26490008,
+              "transcriptRow": 788
+            },
+            {
+              "elapsedNs": 101671718,
+              "transcriptRow": 791
+            },
+            {
+              "elapsedNs": 251598839,
+              "transcriptRow": 794
+            },
+            {
+              "elapsedNs": 651665913,
+              "transcriptRow": 797
+            },
+            {
+              "elapsedNs": 1151564335,
+              "transcriptRow": 800
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "MultiView"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 781,
+      "restoreStart": 801,
+      "transcriptEnd": 809,
+      "restored": true
+    },
+    {
+      "name": "output2-value-unknown",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput2 Value=CaptureProbe",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1825477,
+              "transcriptRow": 813
+            },
+            {
+              "elapsedNs": 27136646,
+              "transcriptRow": 816
+            },
+            {
+              "elapsedNs": 102166375,
+              "transcriptRow": 819
+            },
+            {
+              "elapsedNs": 251570696,
+              "transcriptRow": 822
+            },
+            {
+              "elapsedNs": 651746777,
+              "transcriptRow": 825
+            },
+            {
+              "elapsedNs": 1151717999,
+              "transcriptRow": 828
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Preview"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 809,
+      "restoreStart": 829,
+      "transcriptEnd": 837,
+      "restored": true
+    },
+    {
+      "name": "output2-value-unknown-after-multiview",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput2 Value=MultiView",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 2514131,
+              "transcriptRow": 841
+            },
+            {
+              "elapsedNs": 26527879,
+              "transcriptRow": 844
+            },
+            {
+              "elapsedNs": 101669801,
+              "transcriptRow": 847
+            },
+            {
+              "elapsedNs": 251575793,
+              "transcriptRow": 850
+            },
+            {
+              "elapsedNs": 651611983,
+              "transcriptRow": 853
+            },
+            {
+              "elapsedNs": 1151734578,
+              "transcriptRow": 856
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "MultiView"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        },
+        {
+          "command": "FUNCTION SetOutput2 Value=CaptureProbe",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1920411,
+              "transcriptRow": 861
+            },
+            {
+              "elapsedNs": 26534938,
+              "transcriptRow": 864
+            },
+            {
+              "elapsedNs": 101544224,
+              "transcriptRow": 867
+            },
+            {
+              "elapsedNs": 251896937,
+              "transcriptRow": 870
+            },
+            {
+              "elapsedNs": 651704546,
+              "transcriptRow": 873
+            },
+            {
+              "elapsedNs": 1151640062,
+              "transcriptRow": 876
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Preview"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 837,
+      "restoreStart": 877,
+      "transcriptEnd": 885,
+      "restored": true
+    },
+    {
+      "name": "output2-value-empty",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput2 Value=",
+          "reply": "FUNCTION OK Completed",
+          "samples": [
+            {
+              "elapsedNs": 1577762,
+              "transcriptRow": 889
+            },
+            {
+              "elapsedNs": 32799263,
+              "transcriptRow": 892
+            },
+            {
+              "elapsedNs": 101681021,
+              "transcriptRow": 895
+            },
+            {
+              "elapsedNs": 251903063,
+              "transcriptRow": 898
+            },
+            {
+              "elapsedNs": 653873109,
+              "transcriptRow": 901
+            },
+            {
+              "elapsedNs": 1151665775,
+              "transcriptRow": 904
+            }
+          ],
+          "changes": [
+            {
+              "type": "output",
+              "number": "2",
+              "was": {
+                "type": "output",
+                "number": "2",
+                "source": "Output"
+              },
+              "now": {
+                "type": "output",
+                "number": "2",
+                "source": "Preview"
+              }
+            }
+          ],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [
+        {
+          "command": "FUNCTION SetOutput2 Value=Output",
+          "reply": "FUNCTION OK Completed"
+        }
+      ],
+      "events": [],
+      "transcriptStart": 885,
+      "restoreStart": 905,
+      "transcriptEnd": 913,
+      "restored": true
+    },
+    {
+      "name": "output2-value-missing",
+      "steps": [
+        {
+          "command": "FUNCTION SetOutput2",
+          "reply": "FUNCTION ER Object reference not set to an instance of an object.",
+          "samples": [
+            {
+              "elapsedNs": 1581054,
+              "transcriptRow": 917
+            },
+            {
+              "elapsedNs": 27504892,
+              "transcriptRow": 920
+            },
+            {
+              "elapsedNs": 101801583,
+              "transcriptRow": 923
+            },
+            {
+              "elapsedNs": 251646465,
+              "transcriptRow": 926
+            },
+            {
+              "elapsedNs": 652101740,
+              "transcriptRow": 929
+            },
+            {
+              "elapsedNs": 1151586124,
+              "transcriptRow": 932
+            }
+          ],
+          "changes": [],
+          "settledBySample": 0,
+          "outsideOutputs": false
+        }
+      ],
+      "restoredBy": [],
+      "events": [],
+      "transcriptStart": 913,
+      "restoreStart": 933,
+      "transcriptEnd": 936,
+      "restored": true
+    }
+  ],
+  "completed": true,
+  "restored": true
+}

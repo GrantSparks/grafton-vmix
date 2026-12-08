@@ -161,6 +161,9 @@ mod tests {
     const XML: &str = "<vmix><inputs>\
         <input key=\"a\" number=\"1\" type=\"Colour\" title=\"A\" />\
         <input key=\"b\" number=\"2\" type=\"Colour\" title=\"B\" />\
+        <input key=\"c\" number=\"3\" type=\"Colour\" title=\"C\" />\
+        <input key=\"d\" number=\"4\" type=\"Colour\" title=\"D\" />\
+        <input key=\"e\" number=\"5\" type=\"Colour\" title=\"E\" />\
         </inputs><overlays /><preview>2</preview><active>1</active></vmix>\r\n";
 
     fn ms(milliseconds: u64) -> Duration {

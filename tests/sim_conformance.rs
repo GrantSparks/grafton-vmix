@@ -170,7 +170,7 @@ async fn every_captured_document_names_listed_inputs_and_the_gate_accepts_it() {
 }
 
 #[tokio::test]
-async fn a_document_with_a_bus_or_overlay_on_an_unlisted_input_is_refused() {
+async fn a_document_with_a_bus_overlay_or_output_on_an_unlisted_input_is_refused() {
     let two = grafton_vmix::sim::Document::new()
         .input("Colour", "A")
         .input("Colour", "B");
@@ -187,20 +187,54 @@ async fn a_document_with_a_bus_or_overlay_on_an_unlisted_input_is_refused() {
         "<overlay number=\"3\">9</overlay>",
     );
     assert_ne!(overlay, served);
-    for rejected in [bus, overlay] {
+    let showing = |input: u32| {
+        served.replace(
+            "<output type=\"output\" number=\"2\" source=\"Output\" />",
+            &format!(
+                "<output type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"{input}\" />"
+            ),
+        )
+    };
+    let output = showing(3);
+    assert_ne!(output, served);
+    for (rejected, named) in [
+        (bus, "<active> names input 5"),
+        (overlay, "overlay 3 names input 9"),
+        (output, "output 2 names input 3"),
+    ] {
+        let message = format!(
+            "expected a vMix state document whose buses, overlays and outputs name listed \
+             inputs: {named}"
+        );
         let error = SimServer::builder()
             .xml(rejected.as_str())
             .start()
             .await
             .expect_err("start refuses");
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(error.to_string(), message);
         let error = simulator
             .replace_document(rejected)
             .await
             .expect_err("replace refuses");
         assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(error.to_string(), message);
         assert_eq!(simulator.xml().await, served);
     }
+    // An output on a listed input is accepted, at the start and later.
+    let listed = showing(2);
+    let started = SimServer::builder()
+        .xml(listed.as_str())
+        .clock(ClockMode::Manual)
+        .start()
+        .await
+        .expect("an output on a listed input");
+    assert_eq!(started.xml().await, listed);
+    simulator
+        .replace_document(listed.as_str())
+        .await
+        .expect("an output on a listed input");
+    assert_eq!(simulator.xml().await, listed);
 }
 
 #[tokio::test]
@@ -715,16 +749,230 @@ async fn assert_fenced_directory(directory: &std::path::Path) {
     );
 }
 
-/// Replay the restore steps of a scenario of the events capture: the
-/// commands the capture tool sent after the scenario's last snapshot, with
-/// what vMix answered and pushed. `rows` start at that snapshot's own row;
-/// `simulator` and `stream` carry on from the scenario.
+#[tokio::test]
+async fn captured_output_sources_match() {
+    assert_output_sources_directory(&corpus_root().join("output-sources-20261207")).await;
+}
+
+/// Replay each scenario of a `--drive-output-sources` capture on a
+/// simulator started from its baseline, subscribed as the capture was. Each
+/// step's command must get the captured reply, and each `XML` the capture
+/// sent after it, the first as it read the reply and the last 1150 ms
+/// later, the captured document, meters aside. The rows that restored the
+/// outputs are replayed with their replies and documents, and must leave
+/// the baseline, byte for byte. vMix pushed no line in the session, so none
+/// may reach the replay, and the simulator must record each change of a row,
+/// and nothing else, as the effect that carries the row the capture read.
+///
+/// vMix sent its reply 47 ms to 58 ms after a command that reached an
+/// output, and the simulator replies at once: the replay reads each document
+/// as long after the reply as the capture asked for it.
+async fn assert_output_sources_directory(directory: &std::path::Path) {
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(directory.join("manifest.json")).expect("output source manifest"),
+    )
+    .expect("output source JSON");
+    assert_eq!(manifest["mode"], "driveOutputSources");
+    assert_eq!(
+        manifest["subscriptions"],
+        serde_json::json!(["TALLY", "ACTS"])
+    );
+    assert_eq!(manifest["completed"], true);
+    assert_eq!(manifest["restored"], true);
+    let transcript = captured_transcript(directory);
+    let baseline =
+        std::fs::read_to_string(directory.join("baseline.xml")).expect("output source baseline");
+    let row = |value: &serde_json::Value| value.as_u64().expect("transcript row") as usize;
+    let at = |index: usize| transcript[index]["elapsedNs"].as_u64().expect("row time");
+    let text =
+        |row: &serde_json::Value| String::from_utf8(captured_bytes(row)).expect("captured UTF-8");
+    // The effect that records an `<output>` row, as the manifest lists its
+    // attributes.
+    let effect = |output: &serde_json::Value| {
+        let attribute = |key: &str| output[key].as_str();
+        let number = |key: &str| attribute(key).map(|value| value.parse().expect("a row number"));
+        EffectKind::Output {
+            output_type: attribute("type").expect("row type").to_owned(),
+            number: number("number").expect("row number"),
+            source: attribute("source").expect("row source").to_owned(),
+            input: number("inputNumber"),
+            mix: number("mix"),
+        }
+    };
+    let subscribed_tally = transcript
+        .iter()
+        .find(|row| row["connection"] == 1 && row["kind"] == "event")
+        .map(text)
+        .expect("the subscription's tally");
+    let mut mismatches = Vec::new();
+    for scenario in manifest["scenarios"].as_array().expect("output scenarios") {
+        let name = scenario["name"].as_str().expect("scenario name");
+        assert_eq!(scenario["restored"], true, "{name}");
+        // vMix pushed nothing during the case or the quiet time after it.
+        assert_eq!(scenario["events"], serde_json::json!([]), "{name}");
+        let simulator = SimServer::builder()
+            .xml(&baseline)
+            .clock(ClockMode::Manual)
+            .start()
+            .await
+            .expect("output source simulator");
+        let mut stream = connect(simulator.local_addr())
+            .await
+            .expect("output source stream");
+        assert_eq!(
+            command(&mut stream, "SUBSCRIBE TALLY")
+                .await
+                .expect("subscribe tally"),
+            b"SUBSCRIBE OK TALLY Subscribed\r\n"
+        );
+        let tally = line(&mut stream).await;
+        if tally != subscribed_tally {
+            mismatches.push(format!("{name}: subscribed tally {tally:?}"));
+        }
+        subscribe_acts(&mut stream).await;
+        let mut pushed = Vec::new();
+        // The change of the scenario's output from the baseline, as the
+        // capture last read it: `None` while its row is the baseline's.
+        let mut shown: Option<&serde_json::Value> = None;
+        let mut last_sample = row(&scenario["transcriptStart"]);
+        let steps = scenario["steps"].as_array().expect("steps");
+        for (index, step) in steps.iter().enumerate() {
+            let label = format!("{name} step {index}");
+            let samples = step["samples"].as_array().expect("samples");
+            // A step's rows: its command, its reply, and for each sample
+            // the query, the reply's header and the document.
+            let first = row(&samples[0]["transcriptRow"]);
+            let (sent, replied) = (first - 4, first - 3);
+            let request = format!("{}\r\n", step["command"].as_str().expect("command"));
+            let captured_reply = format!("{}\r\n", step["reply"].as_str().expect("reply"));
+            assert_eq!(text(&transcript[sent]), request, "{label}");
+            assert_eq!(text(&transcript[replied]), captured_reply, "{label}");
+            let recorded = simulator.applied_effects().await.len();
+            stream
+                .get_mut()
+                .write_all(request.as_bytes())
+                .await
+                .expect("step send");
+            let reply = receive_reply(&mut stream, "FUNCTION ", &mut pushed)
+                .await
+                .expect("step reply");
+            if reply != captured_reply.as_bytes() {
+                mismatches.push(format!(
+                    "{label}: reply {:?}",
+                    String::from_utf8_lossy(&reply)
+                ));
+            }
+            let mut elapsed = 0;
+            for (number, sample) in samples.iter().enumerate() {
+                let document = row(&sample["transcriptRow"]);
+                let asked = at(document - 2) - at(replied);
+                simulator
+                    .advance(Duration::from_nanos(asked - elapsed))
+                    .await;
+                elapsed = asked;
+                stream
+                    .get_mut()
+                    .write_all(b"XML\r\n")
+                    .await
+                    .expect("sample request");
+                let actual = receive_reply(&mut stream, "XML ", &mut pushed)
+                    .await
+                    .expect("sample reply");
+                let expected = text(&transcript[document]);
+                if normalise_meters(xml_body(&actual)) != normalise_meters(&expected) {
+                    mismatches.push(format!("{label}: sample {number} differs"));
+                }
+                last_sample = document;
+            }
+            // A case drives one output, so a step lists at most one row that
+            // differs from the baseline. The step changed that row exactly
+            // when the capture read another row after it than before it.
+            let changes = step["changes"].as_array().expect("changes");
+            assert!(changes.len() <= 1, "{label}");
+            let change = changes.first();
+            let expected = match (shown, change) {
+                (before, Some(change))
+                    if before.map(|before| &before["now"]) != Some(&change["now"]) =>
+                {
+                    vec![effect(&change["now"])]
+                }
+                (Some(before), None) => vec![effect(&before["was"])],
+                _ => Vec::new(),
+            };
+            shown = change;
+            let effects = simulator.applied_effects().await;
+            let applied: Vec<_> = effects[recorded..]
+                .iter()
+                .map(|effect| effect.kind.clone())
+                .collect();
+            if applied != expected {
+                mismatches.push(format!(
+                    "{label}: effects differ\nactual {applied:?}\nexpected {expected:?}"
+                ));
+            }
+        }
+        // The capture then read the document and, unless it was the
+        // baseline, set each function of the case to Output: replay those
+        // rows, which the manifest lists as the case's restoration.
+        let end = row(&scenario["transcriptEnd"]);
+        let restore = &transcript[last_sample..end];
+        let restoring: Vec<String> = restore[1..]
+            .iter()
+            .filter(|row| row["direction"] == "sent")
+            .map(text)
+            .filter(|sent| sent.starts_with("FUNCTION "))
+            .collect();
+        let restored_by: Vec<String> = scenario["restoredBy"]
+            .as_array()
+            .expect("restoration")
+            .iter()
+            .map(|step| format!("{}\r\n", step["command"].as_str().expect("command")))
+            .collect();
+        assert_eq!(restoring, restored_by, "{name}");
+        mismatches.extend(replay_restore(name, &simulator, &mut stream, restore).await);
+        // The next document, after the time the capture watched for a push
+        // and with no line before it, is the baseline.
+        simulator
+            .advance(Duration::from_nanos(at(end) - at(end - 1)))
+            .await;
+        stream
+            .get_mut()
+            .write_all(b"XML\r\n")
+            .await
+            .expect("closing XML");
+        let closing = receive_reply(&mut stream, "XML ", &mut pushed)
+            .await
+            .expect("closing document");
+        if !pushed.is_empty() {
+            mismatches.push(format!("{name}: pushed {pushed:?}"));
+        }
+        if xml_body(&closing) != baseline {
+            mismatches.push(format!("{name}: the outputs are not restored"));
+        }
+        let uncharacterised = simulator.uncharacterised().await;
+        if !uncharacterised.is_empty() {
+            mismatches.push(format!("{name}: uncharacterised {uncharacterised:?}"));
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "output source conformance failures\n{}",
+        mismatches.join("\n")
+    );
+}
+
+/// Replay the restore steps of a scenario of the events capture or of an
+/// output source capture: the commands the capture tool sent after the
+/// scenario's last snapshot, with what vMix answered and pushed. `rows`
+/// start at that snapshot's own row; `simulator` and `stream` carry on from
+/// the scenario.
 ///
 /// The simulator is advanced by the time the capture let pass before each
 /// command. The replies other than XML replies are compared, and so are the
 /// pushes, in order, with runs of identical TALLY lines collapsed: vMix
-/// repeats a TALLY push 0 to 9 times in these steps, and no model of the
-/// pushes reproduces that. Each XML poll is compared as the snapshots are.
+/// repeats a TALLY push 0 to 9 times in the restore steps of the events
+/// capture, and no model of the pushes reproduces that. Each XML poll is
+/// compared as the snapshots are.
 async fn replay_restore(
     name: &str,
     simulator: &SimServer,
@@ -2760,6 +3008,34 @@ fn built_documents_parse_with_the_state_model() {
     assert_eq!(state.transitions.len(), 4);
     assert_eq!(state.overlays.len(), 16);
     assert!(state.audio.master.is_some());
+    // The six outputs every captured document lists, each showing Output.
+    let baseline =
+        grafton_vmix::State::parse(grafton_vmix::sim::BASELINE_XML).expect("well-formed baseline");
+    assert_eq!(state.outputs, baseline.outputs);
+    let outputs: Vec<_> = state
+        .outputs
+        .iter()
+        .map(|output| {
+            (
+                output.output_type.as_str(),
+                output.number,
+                output.source.as_str(),
+                output.input,
+                output.mix,
+            )
+        })
+        .collect();
+    assert_eq!(
+        outputs,
+        [
+            ("fullscreen", 1, "Output", None, None),
+            ("fullscreen", 2, "Output", None, None),
+            ("output", 1, "Output", None, None),
+            ("output", 2, "Output", None, None),
+            ("output", 3, "Output", None, None),
+            ("output", 4, "Output", None, None),
+        ]
+    );
 }
 
 /// Every distinct XML document in the corpus, with the path of one capture

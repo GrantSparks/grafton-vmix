@@ -337,7 +337,9 @@ fn absent_values_are_null_and_match_the_schema() {
     assert_eq!(json["inputs"][0]["looping"], Value::Null);
     assert_eq!(json["inputs"][0]["audio"]["volume"], Value::Null);
     assert_eq!(json["transitions"][0].get("duration"), Some(&Value::Null));
-    assert_eq!(json["outputs"][0]["ndi"], Value::Null);
+    for key in ["input", "mix", "ndi"] {
+        assert_eq!(json["outputs"][0].get(key), Some(&Value::Null), "{key}");
+    }
     assert_eq!(json["audio"]["master"]["volume"], Value::Null);
     assert_eq!(json["audio"]["buses"][0]["muted"], Value::Null);
 
@@ -354,9 +356,41 @@ fn absent_values_are_null_and_match_the_schema() {
         .as_object_mut()
         .expect("a transition object")
         .remove("duration");
+    for key in ["input", "mix", "ndi"] {
+        trimmed["outputs"][0]
+            .as_object_mut()
+            .expect("an output object")
+            .remove(key);
+    }
     assert!(violations::<State>(&trimmed).is_empty());
     let back: State = serde_json::from_value(trimmed).expect("reads back");
     assert_eq!(back, state);
+}
+
+#[test]
+fn an_output_on_an_input_or_a_mix_matches_the_schema() {
+    // The rows the transcript of `output-sources-20261207` shows. That
+    // capture saved no `.xml` file with an output on an input or a mix, so
+    // `every_captured_state_document_matches_the_schema` does not reach one.
+    for (row, input, mix) in [
+        (
+            r#"<output type="output" number="2" source="Input" inputNumber="1" />"#,
+            json!(1),
+            Value::Null,
+        ),
+        (
+            r#"<output type="output" number="2" source="Mix" mix="1" />"#,
+            Value::Null,
+            json!(1),
+        ),
+    ] {
+        let state = State::parse(&format!("<vmix><outputs>{row}</outputs></vmix>"))
+            .expect("a state document");
+        check(&state);
+        let json = serde_json::to_value(&state).expect("serializes");
+        assert_eq!(json["outputs"][0]["input"], input, "{row}");
+        assert_eq!(json["outputs"][0]["mix"], mix, "{row}");
+    }
 }
 
 #[cfg(feature = "sim")]
@@ -394,6 +428,7 @@ mod sim {
             "FUNCTION PreviewInput Input=2",
             "FUNCTION Fade Input=3&Duration=500",
             "FUNCTION CutDirect Input=4",
+            "FUNCTION SetOutput2 Value=Input&Input=1",
             "XML",
         ] {
             stream
@@ -461,6 +496,21 @@ mod sim {
             effects
                 .iter()
                 .any(|effect| matches!(effect.kind, EffectKind::TransitionCompleted { .. }))
+        );
+        // The one effect with a field whose name has several words.
+        let output = effects
+            .iter()
+            .find(|effect| matches!(effect.kind, EffectKind::Output { .. }))
+            .expect("an output effect");
+        assert_eq!(
+            serde_json::to_value(&output.kind).expect("serializes"),
+            json!({ "output": {
+                "outputType": "output",
+                "number": 2,
+                "source": "Input",
+                "input": 1,
+                "mix": null
+            } })
         );
         for effect in &effects {
             check(effect);

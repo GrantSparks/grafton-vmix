@@ -533,10 +533,11 @@ fn bus(xml: &str, name: &str) -> Option<u32> {
     element(xml, name)?.parse().ok()
 }
 
-/// The first bus or overlay of the document that names an input it does not
-/// list, described for an error message: Program, Preview, then the overlay
-/// channels in order. A bus or overlay that is missing, empty or not a
-/// number names none.
+/// The first bus, overlay or output of the document that names an input it
+/// does not list, described for an error message: Program, Preview, the
+/// overlay channels in order, then the rows of `<outputs>` in document
+/// order. A bus or overlay that is missing, empty or not a number names
+/// none, and neither does a row whose `inputNumber` is.
 pub(super) fn unlisted_reference(xml: &str) -> Option<String> {
     let listed = |number: u32| input(xml, number).is_some();
     if let Some(number) = program(xml).filter(|&number| !listed(number)) {
@@ -545,10 +546,12 @@ pub(super) fn unlisted_reference(xml: &str) -> Option<String> {
     if let Some(number) = preview(xml).filter(|&number| !listed(number)) {
         return Some(format!("<preview> names input {number}"));
     }
-    (1..=OVERLAY_CHANNELS).find_map(|channel| {
-        let number = overlay(xml, channel).filter(|&number| !listed(number))?;
-        Some(format!("overlay {channel} names input {number}"))
-    })
+    (1..=OVERLAY_CHANNELS)
+        .find_map(|channel| {
+            let number = overlay(xml, channel).filter(|&number| !listed(number))?;
+            Some(format!("overlay {channel} names input {number}"))
+        })
+        .or_else(|| unlisted_output(xml))
 }
 
 /// Whether the root has both elements a take writes, `<active>` for
@@ -558,25 +561,36 @@ pub(super) fn has_buses(xml: &str) -> bool {
         .is_some_and(|scan| scan.find(&["active"]).is_some() && scan.find(&["preview"]).is_some())
 }
 
-/// Put `input` on Program. A document without `<active>` is left
-/// unchanged, and the result is false.
-pub(super) fn set_program(xml: &mut String, input: u32) -> bool {
-    put_element(xml, "active", &input.to_string())
+/// The edit that puts `input` on the bus the root's element `name` holds,
+/// `active` or `preview`: `None` for a document without the element, or one
+/// that does not list `input`. [`put_overlay`] and [`put_output`] refuse an
+/// unlisted input the same way, so that none of them writes a reference
+/// [`unlisted_reference`] would report.
+fn on_bus(scan: &Scan<'_>, name: &str, input: u32) -> Option<Edit> {
+    scan.input(input)?;
+    Some(fill(scan, scan.find(&[name])?, &input.to_string()))
 }
 
-/// Put `input` on Preview. A document without `<preview>` is left
-/// unchanged, and the result is false.
+/// Put `input` on Program. A document without `<active>`, or one that does
+/// not list `input`, is left unchanged, and the result is false.
+pub(super) fn set_program(xml: &mut String, input: u32) -> bool {
+    edit(xml, |scan| Some(vec![on_bus(scan, "active", input)?]))
+}
+
+/// Put `input` on Preview. A document without `<preview>`, or one that does
+/// not list `input`, is left unchanged, and the result is false.
 pub(super) fn set_preview(xml: &mut String, input: u32) -> bool {
-    put_element(xml, "preview", &input.to_string())
+    edit(xml, |scan| Some(vec![on_bus(scan, "preview", input)?]))
 }
 
 /// Put `program` on Program and `preview` on Preview. A document without
-/// either element is left unchanged, and the result is false.
+/// either element, or one that does not list both inputs, is left
+/// unchanged, and the result is false.
 pub(super) fn set_buses(xml: &mut String, program: u32, preview: u32) -> bool {
     edit(xml, |scan| {
         Some(vec![
-            fill(scan, scan.find(&["active"])?, &program.to_string()),
-            fill(scan, scan.find(&["preview"])?, &preview.to_string()),
+            on_bus(scan, "active", program)?,
+            on_bus(scan, "preview", preview)?,
         ])
     })
 }
@@ -677,9 +691,14 @@ pub(super) fn highest_number(inputs: &[String]) -> u32 {
         .unwrap_or(0)
 }
 
-/// The number of the input `value` names by number, key or title. An empty
-/// value names none, as the client's `State::find_input` documents, even when
-/// a title is empty.
+/// The number of the input `value` names by number, key or title: the first
+/// in document order whose number is `value`, whose key is `value` in either
+/// ASCII case, or whose title is `value` as written. In
+/// `output-sources-20261207` the key in upper case named its input
+/// (`output2-input-key-other-case`) and the title in the other case named
+/// none (`output2-input-title-other-case`). No capture sends a title that
+/// several inputs share. An empty value names none, even when a title is
+/// empty. The client's `State::find_input` documents the same rule.
 pub(super) fn resolve(xml: &str, value: &str) -> Option<u32> {
     if value.is_empty() {
         return None;
@@ -688,7 +707,7 @@ pub(super) fn resolve(xml: &str, value: &str) -> Option<u32> {
         .iter()
         .find(|input| {
             attr(input, "number").as_deref() == Some(value)
-                || attr(input, "key").as_deref() == Some(value)
+                || attr(input, "key").is_some_and(|key| key.eq_ignore_ascii_case(value))
                 || attr(input, "title").as_deref() == Some(value)
         })
         .and_then(|input| attr(input, "number"))
@@ -712,15 +731,20 @@ pub(super) fn input_element(key: &str, number: u32, kind: &str, title: &str) -> 
     )
 }
 
-/// The number a new Colour input takes: that of the first Blank input,
-/// which it replaces, or one more than the highest number.
-pub(super) fn next_colour_number(xml: &str) -> u32 {
-    let list = inputs(xml);
-    list.iter()
+/// The number of the first Blank input, which a new Colour input replaces.
+pub(super) fn first_blank(xml: &str) -> Option<u32> {
+    inputs(xml)
+        .iter()
         .find(|input| attr(input, "type").as_deref() == Some("Blank"))
         .and_then(|input| attr(input, "number"))
         .and_then(|number| number.parse().ok())
-        .unwrap_or_else(|| highest_number(&list) + 1)
+}
+
+/// The number a new Colour input takes: that of the [first Blank
+/// input](first_blank), which it replaces, or one more than the highest
+/// number.
+pub(super) fn next_colour_number(xml: &str) -> u32 {
+    first_blank(xml).unwrap_or_else(|| highest_number(&inputs(xml)) + 1)
 }
 
 /// Put the input element `element` in place of the input numbered
@@ -906,15 +930,211 @@ pub(super) fn overlay(xml: &str, channel: u32) -> Option<u32> {
 
 /// Put `input` on overlay `channel`, or clear the channel with `None`. An
 /// empty channel closes in its start tag, as vMix writes it. A document
-/// without the channel is left unchanged, and the result is false.
+/// without the channel, or one that does not list `input`, is left
+/// unchanged, and the result is false.
 pub(super) fn put_overlay(xml: &mut String, channel: u32, input: Option<u32>) -> bool {
     edit(xml, |scan| {
         let overlay = scan.overlay(channel)?;
         let edit = match input {
-            Some(input) => fill(scan, overlay, &input.to_string()),
+            Some(input) => {
+                scan.input(input)?;
+                fill(scan, overlay, &input.to_string())
+            }
             None => empty(scan, overlay),
         };
         Some(vec![edit])
+    })
+}
+
+// Outputs.
+
+/// The `<outputs>` element as every captured document lists it, between its
+/// inputs and its overlays: the two fullscreen outputs and outputs 1 to 4,
+/// each showing `Output`, the first output with its `ndi` attribute.
+pub(super) const OUTPUTS: &str = "<outputs>\
+    <output type=\"fullscreen\" number=\"1\" source=\"Output\" />\
+    <output type=\"fullscreen\" number=\"2\" source=\"Output\" />\
+    <output type=\"output\" number=\"1\" source=\"Output\" ndi=\"True\" />\
+    <output type=\"output\" number=\"2\" source=\"Output\" />\
+    <output type=\"output\" number=\"3\" source=\"Output\" />\
+    <output type=\"output\" number=\"4\" source=\"Output\" />\
+    </outputs>";
+
+/// What an output shows, as its row in `<outputs>` records it. Every row a
+/// function changed in `output-sources-20261207` carries `type`, `number`
+/// and `source`, in that order, and then `inputNumber` when the source is an
+/// input or `mix` when it is a mix, as in
+/// `<output type="output" number="2" source="Input" inputNumber="1" />`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Shown {
+    /// `Output`, which every captured baseline shows on every output.
+    Output,
+    /// `Preview`.
+    Preview,
+    /// `MultiView`.
+    MultiView,
+    /// `Replay`.
+    Replay,
+    /// `Input`, with the input's number in `inputNumber`.
+    Input(u32),
+    /// `Mix`, with the mix's number in `mix`.
+    Mix(u32),
+}
+
+impl Shown {
+    /// The sources that name neither an input nor a mix.
+    pub(super) const PLAIN: [Self; 4] =
+        [Self::Output, Self::Preview, Self::MultiView, Self::Replay];
+
+    /// The row's `source`, as vMix spells it.
+    pub(super) fn source(self) -> &'static str {
+        match self {
+            Self::Output => "Output",
+            Self::Preview => "Preview",
+            Self::MultiView => "MultiView",
+            Self::Replay => "Replay",
+            Self::Input(_) => "Input",
+            Self::Mix(_) => "Mix",
+        }
+    }
+
+    /// The attribute that follows `source` in the row, with its value: the
+    /// input or the mix the source names, when it names one.
+    fn names(self) -> Option<(&'static str, u32)> {
+        match self {
+            Self::Input(input) => Some(("inputNumber", input)),
+            Self::Mix(mix) => Some(("mix", mix)),
+            Self::Output | Self::Preview | Self::MultiView | Self::Replay => None,
+        }
+    }
+}
+
+/// How the document records an output.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum OutputRow {
+    /// It lists no such output.
+    Missing,
+    /// It lists the output in a row unlike the ones the captures change: one
+    /// with another attribute, such as the `ndi` of the first output's row,
+    /// or whose source and the attribute after it do not go together.
+    Unlike,
+    /// Its row shows this.
+    Shows(Shown),
+}
+
+impl Scan<'_> {
+    /// The rows of `<outputs>`, in document order.
+    fn outputs(&self) -> impl Iterator<Item = usize> + '_ {
+        self.children_named(self.find(&["outputs"]), "output")
+    }
+
+    /// The row for output `number` of type `kind`, `fullscreen` or `output`:
+    /// the first with that `type` and `number`.
+    fn output(&self, kind: &str, number: u32) -> Option<usize> {
+        let number = number.to_string();
+        self.outputs().find(|&row| {
+            self.attr(row, "type").as_deref() == Some(kind)
+                && self.attr(row, "number").as_deref() == Some(number.as_str())
+        })
+    }
+
+    /// What the `<output>` row `row` shows: `None` for a row unlike the ones
+    /// the captures change, whose attributes are those [`Shown`] describes,
+    /// in that order, and no other.
+    fn shown(&self, row: usize) -> Option<Shown> {
+        let attributes = self.attributes(row);
+        let mut names = pairs(attributes).map(|(name, _)| &attributes[name]);
+        let leading = ["type", "number", "source"];
+        if !leading.into_iter().all(|name| names.next() == Some(name)) {
+            return None;
+        }
+        let after = names.next();
+        if names.next().is_some() {
+            return None;
+        }
+        let source = self.attr(row, "source")?;
+        let number = after.and_then(|name| self.attr(row, name)?.parse().ok());
+        // The row shows the source of its name whose attribute, if it has
+        // one, is the row's own.
+        Shown::PLAIN
+            .into_iter()
+            .chain(number.map(Shown::Input))
+            .chain(number.map(Shown::Mix))
+            .find(|shown| shown.source() == source && shown.names().map(|(name, _)| name) == after)
+    }
+
+    /// The input the `<output>` row `row` names in `inputNumber`: none for a
+    /// row without the attribute, or with one that is empty or not a number.
+    fn output_input(&self, row: usize) -> Option<u32> {
+        self.attr(row, "inputNumber")?.parse().ok()
+    }
+}
+
+/// How the document records output `number` of type `kind`, `fullscreen` or
+/// `output`.
+pub(super) fn output(xml: &str, kind: &str, number: u32) -> OutputRow {
+    scan(xml)
+        .and_then(|scan| {
+            let row = scan.output(kind, number)?;
+            Some(scan.shown(row).map_or(OutputRow::Unlike, OutputRow::Shows))
+        })
+        .unwrap_or(OutputRow::Missing)
+}
+
+/// The inputs the rows of `<outputs>` name in `inputNumber`, in document
+/// order.
+pub(super) fn output_inputs(xml: &str) -> Vec<u32> {
+    scan(xml).map_or_else(Vec::new, |scan| {
+        scan.outputs()
+            .filter_map(|row| scan.output_input(row))
+            .collect()
+    })
+}
+
+/// The first row of `<outputs>` that names an input the document does not
+/// list, described for an error message by the row's `type` and `number`, as
+/// `output 2 names input 99`, or as `an output` when the row lacks either.
+fn unlisted_output(xml: &str) -> Option<String> {
+    let scan = scan(xml)?;
+    scan.outputs().find_map(|row| {
+        let input = scan
+            .output_input(row)
+            .filter(|&input| scan.input(input).is_none())?;
+        let output = match (scan.attr(row, "type"), scan.attr(row, "number")) {
+            (Some(kind), Some(number)) => format!("{kind} {number}"),
+            _ => "an output".to_owned(),
+        };
+        Some(format!("{output} names input {input}"))
+    })
+}
+
+/// The rows of `<outputs>` as the document writes them: `None` for a
+/// document without the element.
+pub(super) fn outputs(xml: &str) -> Option<String> {
+    element(xml, "outputs")
+}
+
+/// Make the row for output `number` of type `kind` show `shown`, as vMix
+/// writes it: the source, then the attribute that names its input or mix,
+/// and nothing of what the row showed before (`output2-sequence` in
+/// `output-sources-20261207`). A document without the row, whose row is
+/// unlike the ones the captures change, or that does not list the input
+/// `shown` names, is left unchanged, and the result is false.
+pub(super) fn put_output(xml: &mut String, kind: &str, number: u32, shown: Shown) -> bool {
+    edit(xml, |scan| {
+        let row = scan.output(kind, number)?;
+        scan.shown(row)?;
+        if let Shown::Input(input) = shown {
+            scan.input(input)?;
+        }
+        let source = scan.value_range(row, "source")?;
+        // Whatever follows the source's closing quote is the attribute the
+        // row no longer needs.
+        let after = source.end + 1..scan.opening_end(row);
+        let names = shown
+            .names()
+            .map_or_else(String::new, |(name, value)| format!(" {name}=\"{value}\""));
+        Some(vec![(source, shown.source().to_owned()), (after, names)])
     })
 }
 
@@ -964,7 +1184,9 @@ mod tests {
 
     #[test]
     fn an_overlay_channel_keeps_its_other_attributes() {
-        let mut xml = "<vmix><overlays><overlay number=\"1\" preview=\"True\">3</overlay>\
+        let mut xml = "<vmix><inputs><input key=\"b\" number=\"2\" title=\"B\" />\
+            <input key=\"c\" number=\"3\" title=\"C\" /></inputs>\
+            <overlays><overlay number=\"1\" preview=\"True\">3</overlay>\
             </overlays></vmix>"
             .to_owned();
         assert_eq!(overlay(&xml, 1), Some(3));
@@ -979,7 +1201,13 @@ mod tests {
         let mut xml = XML.to_owned();
         assert_eq!(resolve(&xml, "B"), Some(2));
         assert_eq!(resolve(&xml, "a"), Some(1));
+        // A new Colour input replaces the first Blank input, or follows
+        // the last input of a document without one.
+        assert_eq!(first_blank(&xml), Some(2));
         assert_eq!(next_colour_number(&xml), 2);
+        let coloured = xml.replace("type=\"Blank\"", "type=\"Colour\"");
+        assert_eq!(first_blank(&coloured), None);
+        assert_eq!(next_colour_number(&coloured), 3);
         assert!(set_attr(&mut xml, 1, "volume", "6.25"));
         assert!(rename_input(&mut xml, 1, "Renamed"));
         assert!(
@@ -1000,6 +1228,45 @@ mod tests {
         assert!(place_input(&mut xml, 1, "<input number=\"1\" />"));
         assert_eq!(inputs(&xml).len(), 2);
         assert_eq!(resolve(&xml, "B"), None);
+    }
+
+    #[test]
+    fn an_input_is_named_by_its_key_in_either_case_and_its_title_as_written() {
+        // Input 1 of `output-sources-20261207`, and a second input whose
+        // title is the first's in lower case.
+        let xml = "<vmix><inputs>\
+            <input key=\"4d08c3c4-dfd4-49db-9cf0-6712760c87f8\" number=\"1\" \
+            title=\"NDI Camera1 (Chan 1)\" />\
+            <input key=\"7C40A4D9-D8C2-4BDC-B349-B62C8B4EDCE3\" number=\"2\" \
+            title=\"ndi camera1 (chan 1)\" />\
+            </inputs></vmix>";
+        // `output2-input-key` and `output2-input-key-other-case`.
+        assert_eq!(
+            resolve(xml, "4d08c3c4-dfd4-49db-9cf0-6712760c87f8"),
+            Some(1)
+        );
+        assert_eq!(
+            resolve(xml, "4D08C3C4-DFD4-49DB-9CF0-6712760C87F8"),
+            Some(1)
+        );
+        assert_eq!(
+            resolve(xml, "7c40a4d9-d8c2-4bdc-b349-b62c8b4edce3"),
+            Some(2)
+        );
+        // `output2-input-title` and `output2-input-title-other-case`.
+        assert_eq!(resolve(xml, "NDI Camera1 (Chan 1)"), Some(1));
+        assert_eq!(resolve(xml, "ndi camera1 (chan 1)"), Some(2));
+        assert_eq!(resolve(xml, "ndi cAMERA1 (cHAN 1)"), None);
+
+        // Keys that differ only in case name the first input in document
+        // order, and only ASCII letters match in either case.
+        let alike = "<vmix><inputs><input key=\"Cam\" number=\"1\" title=\"A\" />\
+            <input key=\"cam\" number=\"2\" title=\"B\" />\
+            <input key=\"\u{e9}\" number=\"3\" title=\"C\" /></inputs></vmix>";
+        assert_eq!(resolve(alike, "cam"), Some(1));
+        assert_eq!(resolve(alike, "CAM"), Some(1));
+        assert_eq!(resolve(alike, "\u{e9}"), Some(3));
+        assert_eq!(resolve(alike, "\u{c9}"), None);
     }
 
     #[test]
@@ -1176,7 +1443,10 @@ mod tests {
             <audio><master volume=\"100\" /></audio></vmix>";
         let titled = "<vmix><inputs><input key=\"a\" number=\"1\" title=\"A\" />\
             <input key=\"b\" title=\"B\" /></inputs></vmix>";
-        let writes: [(&str, Write); 16] = [
+        let outputs = "<vmix><outputs>\
+            <output type=\"output\" number=\"1\" source=\"Output\" ndi=\"True\" />\
+            <output type=\"fullscreen\" number=\"2\" source=\"Output\" /></outputs></vmix>";
+        let writes: [(&str, Write); 19] = [
             (xml, |xml| put_element(xml, "streaming", "False")),
             (xml, |xml| set_program(xml, 1)),
             (xml, |xml| set_preview(xml, 1)),
@@ -1194,6 +1464,10 @@ mod tests {
             (xml, |xml| set_master_attr(xml, "muted", "True")),
             ("<vmix />", |xml| set_master_attr(xml, "volume", "1")),
             (xml, |xml| put_overlay(xml, 2, Some(1))),
+            (xml, |xml| put_output(xml, "output", 2, Shown::Preview)),
+            // The row is of the other type, or unlike the captured ones.
+            (outputs, |xml| put_output(xml, "output", 2, Shown::Preview)),
+            (outputs, |xml| put_output(xml, "output", 1, Shown::Preview)),
             ("<vmix><inputs><unclosed></inputs></vmix>", |xml| {
                 put_element(xml, "inputs", "")
             }),
@@ -1202,6 +1476,278 @@ mod tests {
             let mut edited = document.to_owned();
             assert!(!write(&mut edited), "write {index}");
             assert_eq!(edited, document, "write {index}");
+        }
+    }
+
+    /// One input, then the `<outputs>` of every captured document.
+    fn with_outputs() -> String {
+        format!(
+            "<vmix><inputs><input key=\"a\" number=\"1\" title=\"A\" /></inputs>{OUTPUTS}\
+             </vmix>\r\n"
+        )
+    }
+
+    #[test]
+    fn an_output_row_is_written_as_vmix_writes_it() {
+        // The rows `output2-sequence` of `output-sources-20261207` shows, in
+        // its order, and the mixes of `output2-mix-0` and `output2-mix-2`.
+        let baseline = "<output type=\"output\" number=\"2\" source=\"Output\" />";
+        // Inputs 1, 7 and 21, which the rows below name.
+        let document = with_outputs().replace(
+            "</inputs>",
+            "<input key=\"g\" number=\"7\" title=\"G\" />\
+             <input key=\"u\" number=\"21\" title=\"U\" /></inputs>",
+        );
+        let mut xml = document.clone();
+        for (shown, source) in [
+            (Shown::Preview, "source=\"Preview\""),
+            (Shown::Input(1), "source=\"Input\" inputNumber=\"1\""),
+            (Shown::MultiView, "source=\"MultiView\""),
+            (Shown::Mix(1), "source=\"Mix\" mix=\"1\""),
+            (Shown::Replay, "source=\"Replay\""),
+            (Shown::Input(1), "source=\"Input\" inputNumber=\"1\""),
+            (Shown::Mix(0), "source=\"Mix\" mix=\"0\""),
+            (Shown::Mix(2), "source=\"Mix\" mix=\"2\""),
+            (Shown::Input(21), "source=\"Input\" inputNumber=\"21\""),
+            (Shown::Output, "source=\"Output\""),
+        ] {
+            assert!(put_output(&mut xml, "output", 2, shown), "{shown:?}");
+            let row = format!("<output type=\"output\" number=\"2\" {source} />");
+            assert_eq!(xml, document.replace(baseline, &row), "{shown:?}");
+            assert_eq!(output(&xml, "output", 2), OutputRow::Shows(shown));
+        }
+        assert_eq!(xml, document);
+
+        // A row is found by its type and its number together.
+        assert!(put_output(&mut xml, "fullscreen", 2, Shown::Input(1)));
+        assert!(put_output(&mut xml, "output", 4, Shown::Mix(1)));
+        assert!(put_output(&mut xml, "output", 3, Shown::Input(7)));
+        assert!(xml.contains(
+            "<output type=\"fullscreen\" number=\"1\" source=\"Output\" />\
+             <output type=\"fullscreen\" number=\"2\" source=\"Input\" inputNumber=\"1\" />\
+             <output type=\"output\" number=\"1\" source=\"Output\" ndi=\"True\" />\
+             <output type=\"output\" number=\"2\" source=\"Output\" />\
+             <output type=\"output\" number=\"3\" source=\"Input\" inputNumber=\"7\" />\
+             <output type=\"output\" number=\"4\" source=\"Mix\" mix=\"1\" />"
+        ));
+        assert_eq!(output_inputs(&xml), [1, 7]);
+        assert!(output_inputs(&document).is_empty());
+    }
+
+    #[test]
+    fn an_output_on_an_unlisted_input_is_named_after_the_buses_and_overlays() {
+        let document = with_outputs();
+        assert_eq!(unlisted_reference(&document), None);
+        let row = |attributes: &str| {
+            let baseline = "<output type=\"output\" number=\"2\" source=\"Output\" />";
+            document.replace(baseline, &format!("<output {attributes} />"))
+        };
+        for (attributes, named) in [
+            (
+                "type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"99\"",
+                "output 2 names input 99",
+            ),
+            (
+                "type=\"fullscreen\" number=\"1\" source=\"Input\" inputNumber=\"99\"",
+                "fullscreen 1 names input 99",
+            ),
+            // A number no input has, as for a bus.
+            (
+                "type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"0\"",
+                "output 2 names input 0",
+            ),
+            // Whatever the row's source and its other attributes.
+            (
+                "type=\"output\" number=\"2\" source=\"Preview\" inputNumber=\"2\" ndi=\"True\"",
+                "output 2 names input 2",
+            ),
+            // A row without its type or its number.
+            (
+                "number=\"2\" source=\"Input\" inputNumber=\"99\"",
+                "an output names input 99",
+            ),
+            (
+                "type=\"output\" source=\"Input\" inputNumber=\"99\"",
+                "an output names input 99",
+            ),
+        ] {
+            let named = Some(named.to_owned());
+            assert_eq!(unlisted_reference(&row(attributes)), named, "{attributes}");
+        }
+        // The first such row in document order.
+        let two = row("type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"8\"").replace(
+            "<output type=\"fullscreen\" number=\"2\" source=\"Output\" />",
+            "<output type=\"fullscreen\" number=\"2\" source=\"Input\" inputNumber=\"9\" />",
+        );
+        assert_eq!(
+            unlisted_reference(&two).as_deref(),
+            Some("fullscreen 2 names input 9")
+        );
+        // A row names no input without `inputNumber`, or with one that is
+        // empty or not a number, as a bus does not.
+        for attributes in [
+            "type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"1\"",
+            "type=\"output\" number=\"2\" source=\"Input\"",
+            "type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"\"",
+            "type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"x\"",
+            "type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"-1\"",
+            "type=\"output\" number=\"2\" source=\"Mix\" mix=\"99\"",
+        ] {
+            assert_eq!(unlisted_reference(&row(attributes)), None, "{attributes}");
+        }
+        // Program, Preview and the overlays are named first.
+        let both = XML.replace(
+            "</inputs>",
+            "</inputs><outputs><output type=\"output\" number=\"2\" source=\"Input\" \
+             inputNumber=\"9\" /></outputs>",
+        );
+        assert_eq!(
+            unlisted_reference(&both).as_deref(),
+            Some("output 2 names input 9")
+        );
+        for (old, new, named) in [
+            (
+                "<active>1</active>",
+                "<active>5</active>",
+                "<active> names input 5",
+            ),
+            (
+                "<preview>2</preview>",
+                "<preview>6</preview>",
+                "<preview> names input 6",
+            ),
+            (
+                "<overlay number=\"1\" />",
+                "<overlay number=\"1\">7</overlay>",
+                "overlay 1 names input 7",
+            ),
+        ] {
+            let xml = both.replace(old, new);
+            assert_eq!(unlisted_reference(&xml).as_deref(), Some(named));
+        }
+    }
+
+    #[test]
+    fn no_write_puts_an_unlisted_input_on_a_bus_an_overlay_or_an_output() {
+        // Inputs 1 and 2, Program 1 and Preview 2, and the six outputs.
+        let document = XML.replace("</inputs>", &format!("</inputs>{OUTPUTS}"));
+        assert_eq!(unlisted_reference(&document), None);
+        let writes: [(&str, Write); 8] = [
+            ("Program", |xml| set_program(xml, 9)),
+            ("Preview", |xml| set_preview(xml, 9)),
+            ("Program of both buses", |xml| set_buses(xml, 9, 1)),
+            ("Preview of both buses", |xml| set_buses(xml, 2, 9)),
+            ("input 0 on Preview", |xml| set_preview(xml, 0)),
+            ("input 0 on both buses", |xml| set_buses(xml, 2, 0)),
+            ("an overlay", |xml| put_overlay(xml, 1, Some(9))),
+            ("an output", |xml| {
+                put_output(xml, "output", 2, Shown::Input(9))
+            }),
+        ];
+        for (what, write) in writes {
+            let mut xml = document.clone();
+            assert!(!write(&mut xml), "{what}");
+            assert_eq!(xml, document, "{what}");
+        }
+
+        // The same writes of a listed input apply, and each leaves a
+        // document the gate accepts.
+        let mut xml = document.clone();
+        let writes: [Write; 6] = [
+            |xml| set_program(xml, 2),
+            |xml| set_preview(xml, 1),
+            |xml| set_buses(xml, 1, 2),
+            |xml| put_overlay(xml, 1, Some(2)),
+            |xml| put_output(xml, "output", 2, Shown::Input(2)),
+            // Clearing a channel names no input.
+            |xml| put_overlay(xml, 2, None),
+        ];
+        for write in writes {
+            assert!(write(&mut xml));
+            assert_eq!(unlisted_reference(&xml), None);
+        }
+        assert_eq!(output_inputs(&xml), [2]);
+        assert_eq!(overlay(&xml, 1), Some(2));
+        assert_eq!(overlay(&xml, 2), None);
+    }
+
+    #[test]
+    fn an_output_row_keeps_its_own_quotes_and_spacing() {
+        let mut xml = "<vmix><outputs><output type='output'  number='2'\n\
+            source='Input' inputNumber='1'/></outputs></vmix>"
+            .to_owned();
+        assert_eq!(output(&xml, "output", 2), OutputRow::Shows(Shown::Input(1)));
+        assert!(put_output(&mut xml, "output", 2, Shown::Preview));
+        assert_eq!(
+            xml,
+            "<vmix><outputs><output type='output'  number='2'\nsource='Preview'/></outputs></vmix>"
+        );
+        assert!(put_output(&mut xml, "output", 2, Shown::Mix(2)));
+        assert_eq!(
+            xml,
+            "<vmix><outputs><output type='output'  number='2'\nsource='Mix' mix=\"2\"/></outputs>\
+             </vmix>"
+        );
+    }
+
+    #[test]
+    fn only_a_row_in_the_captured_shape_shows_a_source() {
+        let document = with_outputs();
+        assert_eq!(
+            output(&document, "output", 2),
+            OutputRow::Shows(Shown::Output)
+        );
+        assert_eq!(
+            output(&document, "fullscreen", 1),
+            OutputRow::Shows(Shown::Output)
+        );
+        // No such row: another number or type, a document without
+        // `<outputs>` or one the scanner refuses, and rows that are not the
+        // root's.
+        for (xml, kind, number) in [
+            (document.as_str(), "output", 5),
+            (document.as_str(), "fullscreen", 3),
+            (document.as_str(), "Output", 2),
+            ("<vmix />", "output", 2),
+            ("<vmix><outputs></vmix>", "output", 2),
+            (
+                "<vmix><mix><outputs><output type=\"output\" number=\"2\" source=\"Output\" />\
+                 </outputs></mix></vmix>",
+                "output",
+                2,
+            ),
+        ] {
+            assert_eq!(output(xml, kind, number), OutputRow::Missing, "{xml}");
+        }
+        // The first output's row carries `ndi` in every captured document.
+        assert_eq!(output(&document, "output", 1), OutputRow::Unlike);
+        for attributes in [
+            "type=\"output\" number=\"2\"",
+            "type=\"output\" number=\"2\" source=\"Other\"",
+            "type=\"output\" number=\"2\" source=\"output\"",
+            "type=\"output\" number=\"2\" source=\"Input\"",
+            "type=\"output\" number=\"2\" source=\"Mix\"",
+            "type=\"output\" number=\"2\" source=\"Preview\" inputNumber=\"1\"",
+            "type=\"output\" number=\"2\" source=\"Input\" mix=\"1\"",
+            "type=\"output\" number=\"2\" source=\"Mix\" inputNumber=\"1\"",
+            "type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"one\"",
+            "type=\"output\" number=\"2\" source=\"Input\" inputNumber=\"1\" mix=\"1\"",
+            "type=\"output\" number=\"2\" source=\"Output\" ndi=\"True\"",
+            "number=\"2\" type=\"output\" source=\"Output\"",
+            "type=\"output\" source=\"Output\" number=\"2\"",
+        ] {
+            let document = format!("<vmix><outputs><output {attributes} /></outputs></vmix>");
+            assert_eq!(
+                output(&document, "output", 2),
+                OutputRow::Unlike,
+                "{attributes}"
+            );
+            let mut edited = document.clone();
+            assert!(
+                !put_output(&mut edited, "output", 2, Shown::Preview),
+                "{attributes}"
+            );
+            assert_eq!(edited, document, "{attributes}");
         }
     }
 

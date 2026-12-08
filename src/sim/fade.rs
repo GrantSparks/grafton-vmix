@@ -68,12 +68,6 @@ impl State {
         self.volume_fades.contains_key(&input)
     }
 
-    /// Whether a `SetVolumeFade` is moving the fader of `input` or of an
-    /// input numbered after it, which removing `input` would renumber.
-    pub(super) fn fading_from(&self, input: u32) -> bool {
-        self.volume_fades.range(input..).next().is_some()
-    }
-
     /// Begin fading `input` from fader level `start` to `target`, `step` a
     /// frame, and return its first publish. `None` when the fader is at
     /// `target` already: such a fade publishes nothing and ends at once

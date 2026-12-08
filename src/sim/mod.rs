@@ -113,7 +113,10 @@
 //! its key matched exactly, case included. A number, in a function's name,
 //! a `Duration`, a fade time or a level, is plain, as every capture writes
 //! one: ASCII digits without a sign or a leading zero. `Input` names an
-//! input by number, key or title. The reply comes first; each effect
+//! input by its number, by its key in either ASCII case or by its title as
+//! written, and the first in document order that has one of them
+//! (`output2-input-key-other-case` and `output2-input-title-other-case` in
+//! `output-sources-20261207`). The reply comes first; each effect
 //! applies its delay after the reply, and pushes for it follow the reply. The audio
 //! functions but `SetVolumeFade` and `SoloAllOff` are the exception: as
 //! `gaps-20261206` shows, they change the switcher before the reply, and
@@ -149,11 +152,12 @@
 //! | `FadeToBlack` | toggles Fade to Black | on: 20 ms, or none with [`FadeToBlackOnTiming::Immediate`]; off: none | `fade-black-on`, `fade-black-off` in the `outputs-*` captures |
 //! | `StartStreaming` with streaming off and unconfigured | `ACTS OK Streaming 0`, or nothing with [`UnconfiguredStreamingNotification::Silent`] | 575 ms | `streaming-start-unconfigured` in the `outputs-*` captures |
 //! | `StopStreaming` with streaming off | nothing | | `streaming-stop-idle` in the `outputs-*` captures |
-//! | `AddInput Value=Colour\|<colour>` | adds a Colour input, replacing the first Blank input or after the last | 160 ms; in real time the reply waits 160 ms too | `catalog-20261123`, `disposable-catalog-20261123` |
+//! | `AddInput Value=Colour\|<colour>` | adds a Colour input, replacing the first Blank input or after the last; a Blank input an output shows is not replaced (see Uncharacterised requests) | 160 ms; in real time the reply waits 160 ms too | `catalog-20261123`, `disposable-catalog-20261123` |
 //! | `SetInputName Input=<i>&Value=<title>` | retitles `<i>` | 1 ms | `catalog-20261123` |
-//! | `RemoveInput Input=<i>` | removes `<i>`, renumbering later inputs; Program, Preview, the overlay channels and every other held input number follow their inputs; Blank inputs keep two listed; an input on a bus is removed only as `disposable-catalog-20261123` shows (see Uncharacterised requests) | 1 ms | `catalog-20261123`, `disposable-catalog-20261123` |
+//! | `RemoveInput Input=<i>` | removes `<i>`, renumbering later inputs; Program, Preview, the overlay channels and every other held input number follow their inputs; Blank inputs keep two listed; an input on a bus is removed only as `disposable-catalog-20261123` shows, and no removal takes away or renumbers an input an output shows or a `SetVolumeFade` is moving (see Uncharacterised requests) | 1 ms | `catalog-20261123`, `disposable-catalog-20261123` |
 //! | `SetText Input=<i>&SelectedName=<field>&Value=<text>` | sets a text field the input has | none | the `media-*` captures |
 //! | `SavePreset Value=<path>`, `OpenPreset Value=<path>` | saves the document; reopens a saved project | 1 ms | `project-20261123`, `project-colour-20261123`, the `media-*` captures |
+//! | `SetOutput2`, `SetOutput3`, `SetOutput4`, `SetOutputExternal2`, `SetOutputFullscreen`, `SetOutputFullscreen2` with `Value=<source>` | the output's row in `<outputs>` shows the source and nothing of the one before it: `Output`, `Preview`, `MultiView` or `Replay`; `Input`, with `Input=<i>` naming an input that is not Virtual, the row carrying `inputNumber="<i's number>"`; `Mix`, with `Mix=<0-2>`, the row carrying `mix`. `Value` names its source in either ASCII case, and any other `Value`, an empty one included, shows `Preview`. `SetOutput2` to `SetOutput4` set the rows of type `output` numbered 2 to 4, `SetOutputExternal2` the row `SetOutput2` sets, and the fullscreen functions the rows of type `fullscreen` numbered 1 and 2. No push | none | `output-sources-20261207`: Preview and an input, an NDI camera, for each function, every other source for `SetOutput2` |
 //!
 //! Gains are written as vMix writes single-precision numbers, to seven
 //! significant digits: `6.25`, `0.4822529`, `1E-05`.
@@ -164,13 +168,22 @@
 //! of `edges-20261123`), `CutDirect` naming the input already on Program
 //! (`pipeline-current-drop` in `events-20261123`), an
 //! [`OperatorAction::Cut`] of that input, `StopStreaming` while
-//! streaming is off. `PTZMoveToVirtualInputPosition` of a virtual input
+//! streaming is off, a `SetOutput…` function asked for the source its
+//! output shows (`output2-output` in `output-sources-20261207`) or for an
+//! `Input` that names no input (`output2-input-unlisted` and
+//! `output2-input-title-other-case` there). An `Input` names no input when
+//! it is a plain number no input has, as `99` and `22` are in those
+//! scenarios, or a text that is no input's key or title, as the title in
+//! the other case is. `PTZMoveToVirtualInputPosition` of a virtual input
 //! acknowledges with no XML change beyond meter fluctuations and no pushes in `gaps-20261206` and
 //! `contracts-ptz-20261206`. The latter independently measured the camera move
 //! and return. The simulator reproduces the vMix TCP behavior.
 //! vMix returns `FUNCTION ER Invalid Parameters.` for `SetVolumeFade` with a separate `Duration`
 //! (`volume-fade-invalid`), and a decimal level such as `Value=100.00000000`
-//! (the restoration commands of `drive-20261123`).
+//! (the restoration commands of `drive-20261123`). It returns
+//! `FUNCTION ER Object reference not set to an instance of an object.` for
+//! a `SetOutput…` function without a query (`output2-value-missing` in
+//! `output-sources-20261207`).
 //!
 //! # Uncharacterised requests
 //!
@@ -187,8 +200,9 @@
 //! - a modelled function with parameters or spellings no capture used: a
 //!   query part that is not `Key=Value`, a repeated parameter, a parameter
 //!   its captures never sent, such as `Mix` on any function but
-//!   `PreviewInput` or `input` for `Input`, a `Mix` other than the captured
-//!   0 and 99, or a `Duration` or fade time other than a plain number;
+//!   `PreviewInput` and the `SetOutput…` functions or `input` for `Input`,
+//!   a `PreviewInput` `Mix` other than the captured 0 and 99, or a
+//!   `Duration` or fade time other than a plain number;
 //! - `Merge`, `Zoom`, `Wipe` or `Slide` without `Input`, `Fade` without
 //!   `Input` or a Preview, `StingerN` without `Input`, `Cut` naming the
 //!   input on Program, and a transition to the input on Program: `Fade`,
@@ -201,27 +215,63 @@
 //!   soloed, `AudioBusOff`, and `AudioBusOn` or `AudioBus` of a bus the
 //!   document lists or with a `Value` other than a bus letter;
 //! - `PTZMoveToVirtualInputPosition` of an input that is not virtual;
-//! - a function whose `Input` names no input, other than `PreviewInput`;
+//! - a function whose `Input` names no input, other than `PreviewInput` and
+//!   the `SetOutput…` functions;
+//! - an `Input` that is empty or blank, or a number that is not a plain
+//!   number from 1 up: `0`, or digits with a sign, a leading zero or a space
+//!   around them, such as `-1`, `+1`, `01` or ` 1`. Every function that
+//!   reads its `Input` records one, `PreviewInput` and the `SetOutput…`
+//!   functions included: no capture sends one, and it names no input even
+//!   where a title is written that way. vMix's developer documentation
+//!   gives two of them a meaning no capture shows: "0 can be used for
+//!   Preview and -1 for Active";
+//! - a `SetOutput…` function with a query that has no `Value`, with
+//!   `Value=Input` and no `Input`, with `Value=Mix` and no `Mix` or a `Mix`
+//!   other than the captured 0, 1 and 2, or with an `Input` or `Mix` its
+//!   `Value` does not read; one whose `Input` names a Virtual input, since
+//!   `output-sources-20261207` routes one input, an NDI camera, and the
+//!   capture tool never names a Virtual input, which can move a camera
+//!   when it is selected, so no capture shows what an output does with
+//!   one; and one for an output whose row is unlike the rows
+//!   `output-sources-20261207` shows changing, which carry `type`,
+//!   `number` and `source`, in that order, and then only the `inputNumber`
+//!   or `mix` of their source: a row that also carries `ndi`, as the first
+//!   output's does in every captured document, is one no capture changes;
 //! - an operator's preview, cut, transition, removal, overlay, volume change
 //!   or mute of an input the document does not list, or of an overlay channel
-//!   it does not list: it changes nothing, and no bus or overlay ever names an
-//!   unlisted input. [`SimBuilder::start`] and [`SimServer::replace_document`]
-//!   refuse such a document too;
+//!   it does not list: it changes nothing, and no bus, overlay or output
+//!   ever names an unlisted input. [`SimBuilder::start`] and
+//!   [`SimServer::replace_document`] refuse a document whose bus, overlay or
+//!   output names one, a `SetOutput…` function shows only an input the
+//!   document lists, the removals and additions below leave an output the
+//!   input it shows, and a change still queued when
+//!   [`SimServer::replace_document`] serves a document that does not list
+//!   its input changes nothing when it falls due;
 //! - `OverlayInput` requests on a channel the document lacks, with a suffix
 //!   other than `In`, `Out` or `Off`, on an empty channel (`Out`, `Off`), on
 //!   a busy channel (`In`), or toggling a channel showing another input;
 //! - levels other than a plain number from 0 to 100;
 //! - `SetVolume`, `SetVolumeFade` or an operator's volume change for an
-//!   input a `SetVolumeFade` is moving, removing that input or one before
-//!   it, and `SetVolumeFade` over no time, of an input without audio, or
-//!   too slow ever to move a single-precision fader;
+//!   input a `SetVolumeFade` is moving, a removal that would remove that
+//!   input or give it another number, whether the fade began before the
+//!   removal was asked for or before it took effect, and `SetVolumeFade`
+//!   over no time, of an input without audio, or too slow ever to move a
+//!   single-precision fader;
 //! - `RemoveInput`, or an operator's removal, of an input on Program,
 //!   Preview or an overlay channel, other than the one removal captured: in
 //!   `disposable-catalog-20261123` the Program input, number 1 of two, with
 //!   the other input on Preview and none on an overlay, was removed, Program
 //!   stayed on 1 and Preview followed its input from 2 to 1. Any other such
 //!   removal, and one of an input that a queued change, a running
-//!   transition or a configured GT stinger source names, changes nothing;
+//!   transition or a configured GT stinger source names, changes nothing.
+//!   Nor does a removal that would remove an input an output shows or
+//!   give it another number: no capture shows what the output's row names
+//!   afterwards. In a document that numbers its inputs 1, 2, 3 in order,
+//!   that is the removal of the input shown or of one before it;
+//! - `AddInput`, or an operator's added input, that would replace a Blank
+//!   input an output shows. In `disposable-catalog-20261123` the new Colour
+//!   input took the first Blank input's place and number while every output
+//!   showed `Output`, so no capture shows what such a row names afterwards;
 //! - the notifications of a removal that moves Program, Preview or an
 //!   overlay channel to a new number, recorded while a connection is
 //!   subscribed: the simulator sends the captured `InputPlaying` event and
@@ -232,8 +282,10 @@
 //!   lacks, `SetStingerGTInput1` of an input that is not GT, a configured
 //!   stinger of any GT animation but the captured fixture or while one runs;
 //! - `StartStreaming` or `StopStreaming` while streaming is on;
-//! - `OpenPreset` of a project not saved in the session, or unlike the
-//!   captured ones;
+//! - `OpenPreset` of a project not saved in the session, unlike the
+//!   captured ones, or saved with `<outputs>` other than the document's:
+//!   every output showed `Output` throughout the project captures, so none
+//!   shows whether a project holds what its outputs show;
 //! - `SetInputName` with an empty `Value` or one with a control character, of
 //!   a Virtual input, or of the NDI input a Virtual input's short title
 //!   names: `catalog-20261123` renames a Colour input only, so these change
@@ -266,14 +318,26 @@
 //!   every captured document had: `PreviewInput` without `<preview>`,
 //!   `CutDirect` without `<active>`, the named transitions, the transition
 //!   buttons and the stingers without both, `AddInput` to a document that
-//!   lists no inputs, and `SetInputName` of an input without a title or a
-//!   short title;
+//!   lists no inputs, `SetInputName` of an input without a title or a
+//!   short title, and a `SetOutput…` function for an output `<outputs>`
+//!   does not list;
+//! - a take onto a bus that holds no input, which Program and Preview do in
+//!   every captured document: `PreviewInput` while Preview is empty,
+//!   `CutDirect` while Program is, and `Cut`, a named transition, a
+//!   transition button, a stinger or an [`OperatorAction::Transition`]
+//!   while either is. No capture shows what such a take pushes for the
+//!   input it replaces, and each changes nothing. An operator's preview or
+//!   cut of that kind is named as the change below;
 //! - a change whose element or attribute is missing when it applies, from a
 //!   function or the operator's console, such as `RemoveInput` while another
 //!   input has no number, or `SavePreset` to a document without `<preset>`
 //!   or `<inputs>`: it changes nothing, records no effect, and is named as
 //!   `an input removal that the document cannot record`, `a saved preset
-//!   that the document cannot record`, and so on.
+//!   that the document cannot record`, and so on. So is a queued change
+//!   that falls due after [`SimServer::replace_document`] served a document
+//!   that does not list its input, such as `a Program change that the
+//!   document cannot record` for a `CutDirect` or `a completed transition
+//!   that the document cannot record` for a `Fade`.
 //!
 //! # Pushes
 //!
@@ -297,6 +361,10 @@
 //! subscribed, and so could miss a push vMix would send, the change is
 //! recorded in [`SimServer::uncharacterised`] as its notifications.
 //!
+//! The `SetOutput…` functions push nothing, as captured:
+//! `output-sources-20261207` was subscribed to `TALLY` and `ACTS` and
+//! received no line for any of its changes.
+//!
 //! # Delays
 //!
 //! Each delay counts from the FUNCTION's reply and was measured in the named
@@ -318,7 +386,12 @@
 //! | GT stinger: source playing, running, on air (joins the Program tally), buses swap, source stops | 1, 10, 125, 400 and 1141 ms | the three `media-*` stinger captures |
 //!
 //! Changes without a measured delay apply at the reply, or 1 ms after it, so
-//! that they follow it; the audio functions apply before it. The three GT
+//! that they follow it; the audio functions apply before it. An output's
+//! row changes at the reply: every document `output-sources-20261207` asked
+//! for as it read a reply, and received 1 ms to 5 ms later, shows the row
+//! changed. vMix sent that reply 47 ms to 58 ms after each command that
+//! reached an output, and within 2 ms of the three that reached none; the
+//! simulator replies at once, as to every function but `AddInput`. The three GT
 //! traces place the source's stop between 1089.7 ms and 1190.2 ms; 1141 ms
 //! falls after the last sample showing it running and no later than the
 //! first showing it stopped in all three.

@@ -1202,6 +1202,200 @@ def drive_fenced_queries(host, port, output, timeout):
     return manifest
 
 
+# The functions that change what an output shows, in the order vMix lists them.
+OUTPUT_FUNCTIONS = ('SetOutput2', 'SetOutput3', 'SetOutput4', 'SetOutputExternal2',
+                    'SetOutputFullscreen', 'SetOutputFullscreen2')
+# Seconds after a SetOutput reply at which the output source capture reads XML.
+OUTPUT_SAMPLE_OFFSETS = (0, .025, .1, .25, .65, 1.15)
+OUTPUT_QUIET_SECONDS = .25
+OUTPUT_RESTORE_SECONDS = 4
+
+
+def wire_token(text):
+    """A parameter value as the crate's function encoding writes it: every
+    byte but an ASCII letter or digit is percent-escaped."""
+    return ''.join(chr(byte) if byte < 128 and chr(byte).isalnum() else f'%{byte:02X}'
+                   for byte in text.encode('utf-8'))
+
+
+def output_rows(state):
+    """The <output> rows of a document by type and number, each as its attributes."""
+    return {(row.get('type'), row.get('number')): dict(row.attrib) for row in state.findall('outputs/output')}
+
+
+def output_changes(before, after):
+    """The outputs whose rows differ between two output_rows, in document order."""
+    return [dict(type=output_type, number=number, was=before.get((output_type, number)),
+                 now=after.get((output_type, number)))
+            for output_type, number in dict.fromkeys([*before, *after])
+            if before.get((output_type, number)) != after.get((output_type, number))]
+
+
+def outside_outputs(body):
+    """A document without its <outputs> and its meters, for comparison."""
+    root = ET.fromstring(body)
+    for element in root.findall('outputs'):
+        root.remove(element)
+    return normalise_xml(ET.tostring(root))
+
+
+def routed_input(state):
+    """The input the output source capture routes: the first listed one that
+    is not a virtual input, is on neither Program nor Preview, has a letter
+    in its key and in its title, so that each can be sent in the other case,
+    and whose title no input listed before it has as its key, title or short
+    title in either case, so that the title can select no input but this
+    one. Virtual inputs are never named: selecting one can move a camera, and
+    no capture shows what an output does with one."""
+    buses = (state.findtext('active'), state.findtext('preview'))
+    earlier = set()
+    for item in state.findall('inputs/input'):
+        key, title = item.get('key') or '', item.get('title') or ''
+        if (item.get('type') != 'Virtual' and item.get('number') not in buses and key.swapcase() != key
+                and title.swapcase() != title and title.lower() not in earlier):
+            return item
+        earlier.update(name.lower() for name in (key, title, item.get('shortTitle') or ''))
+    return None
+
+
+def drive_output_sources(host, port, output, timeout):
+    """Capture what the SetOutput functions do to <outputs>, on a connection
+    subscribed to TALLY and ACTS: each function showing Preview and then one
+    input; SetOutput2 showing every other documented source, the input by its
+    key and by its title, each as written and in the other case, and a run of
+    sources with nothing restored between them; and SetOutput2 given an
+    unlisted input, a Value in the other case, an unknown Value while showing
+    Output and while showing MultiView, an empty Value and none. XML is read
+    at OUTPUT_SAMPLE_OFFSETS after each reply, and every case is restored and
+    verified before the next."""
+    def check(state):
+        require_scratch(state)
+        rows = state.findall('outputs/output')
+        strays = [f'{row.get("type")} {row.get("number")} shows {row.get("source")}' for row in rows
+                  if row.get('source') != 'Output']
+        if not rows or strays or len(output_rows(state)) != len(rows):
+            raise ValueError('capture refused: the document must list its outputs, each once and showing Output, '
+                             'which is what the capture restores; '
+                             + (', '.join(strays) or ('it lists none' if not rows else 'it lists one twice')))
+        if not all((item.get('number') or '').isascii() and (item.get('number') or '').isdigit()
+                   for item in state.findall('inputs/input')):
+            raise ValueError('capture refused: every input must carry its number')
+        if routed_input(state) is None:
+            raise ValueError('capture refused: the scratch preset needs an input that is not a virtual input, '
+                             'is on neither Program nor Preview, has a letter in its key and in its title, and '
+                             'whose title no input listed before it shares')
+
+    connection, transcript, baseline, root = start_session(host, port, output, timeout, check)
+    (output / 'baseline.xml').write_bytes(baseline)
+    routed = routed_input(root)
+    number, key, title = routed.get('number'), routed.get('key'), routed.get('title')
+    unlisted = max(int(item.get('number')) for item in root.findall('inputs/input')) + 1
+    before = output_rows(root)
+    scenarios = []
+    manifest = dict(schemaVersion=1, mode='driveOutputSources', host=MANIFEST_HOST, port=port,
+                    subscriptions=['TALLY', 'ACTS'], input=dict(number=int(number), key=key, title=title),
+                    sampleOffsetsMs=[round(offset * 1000) for offset in OUTPUT_SAMPLE_OFFSETS],
+                    baselineOutputs=list(before.values()), scenarios=scenarios, completed=False, restored=False)
+
+    def restore(link, functions=OUTPUT_FUNCTIONS):
+        """Unless the document already equals the baseline, meters aside, set
+        each of functions to Output on link and poll until it does. Return
+        the document with the commands sent and their replies."""
+        body, sent = link.command('XML'), []
+        if normalise_xml(body) == normalise_xml(baseline):
+            return body, sent
+        for name in functions:
+            command = f'FUNCTION {name} Value=Output'
+            sent.append(dict(command=command, reply=line_text(link.command(command))))
+        deadline = time.monotonic() + OUTPUT_RESTORE_SECONDS
+        while True:
+            body = link.command('XML')
+            if normalise_xml(body) == normalise_xml(baseline):
+                return body, sent
+            if time.monotonic() >= deadline:
+                (output / 'restore-mismatch.xml').write_bytes(body)
+                raise ValueError('output source capture did not restore the starting XML; '
+                                 'inspect restore-mismatch.xml')
+            time.sleep(.05)
+
+    def recover():
+        """Restore every output on the capture's connection or, when that
+        fails, on a new one, so that a lost reply or a closed connection
+        does not leave an output changed."""
+        try:
+            return restore(connection)[0]
+        except (OSError, ValueError, ET.ParseError):
+            second = Connection(host, port, timeout, transcript, 2, connection.origin)
+            try:
+                return restore(second)[0]
+            finally:
+                second.close()
+
+    def step(command):
+        """Send one function and read XML at OUTPUT_SAMPLE_OFFSETS after its reply."""
+        reply = connection.command('FUNCTION ' + command)
+        replied = time.monotonic_ns()
+        samples, seen = [], []
+        for offset in OUTPUT_SAMPLE_OFFSETS:
+            remaining = offset - (time.monotonic_ns() - replied) / 1_000_000_000
+            if remaining > 0:
+                time.sleep(remaining)
+            body = connection.command('XML')
+            samples.append(dict(elapsedNs=time.monotonic_ns() - replied, transcriptRow=len(transcript) - 1))
+            seen.append(output_rows(ET.fromstring(body)))
+        return dict(command='FUNCTION ' + command, reply=line_text(reply), samples=samples,
+                    changes=output_changes(before, seen[-1]), settledBySample=seen.index(seen[-1]),
+                    outsideOutputs=outside_outputs(body) != outside_outputs(baseline))
+
+    def case(name, *commands):
+        start = len(transcript)
+        steps = [step(command) for command in commands]
+        restoring = len(transcript)
+        sent = restore(connection, dict.fromkeys(command.partition(' ')[0] for command in commands))[1]
+        connection.observe(time.monotonic() + OUTPUT_QUIET_SECONDS)
+        events = [line_text(base64.b64decode(row['base64'])) for row in transcript[start:] if row['kind'] == 'event']
+        scenarios.append(dict(name=name, steps=steps, restoredBy=sent, events=events, transcriptStart=start,
+                              restoreStart=restoring, transcriptEnd=len(transcript), restored=True))
+
+    slots = ('output2', 'output3', 'output4', 'external2', 'fullscreen', 'fullscreen2')
+    shown = f'Value=Input&Input={number}'
+    cases = [(f'{slot}-preview', f'{name} Value=Preview') for slot, name in zip(slots, OUTPUT_FUNCTIONS)]
+    cases += [(f'{slot}-input', f'{name} {shown}') for slot, name in zip(slots, OUTPUT_FUNCTIONS)]
+    cases += [
+        ('output2-multiview', 'SetOutput2 Value=MultiView'),
+        ('output2-replay', 'SetOutput2 Value=Replay'),
+        ('output2-mix-0', 'SetOutput2 Value=Mix&Mix=0'),
+        ('output2-mix-1', 'SetOutput2 Value=Mix&Mix=1'),
+        ('output2-mix-2', 'SetOutput2 Value=Mix&Mix=2'),
+        ('output2-output', 'SetOutput2 Value=Output'),
+        ('output2-input-key', 'SetOutput2 Value=Input&Input=' + wire_token(key)),
+        ('output2-input-key-other-case', 'SetOutput2 Value=Input&Input=' + wire_token(key.swapcase())),
+        ('output2-input-title', 'SetOutput2 Value=Input&Input=' + wire_token(title)),
+        ('output2-input-title-other-case', 'SetOutput2 Value=Input&Input=' + wire_token(title.swapcase())),
+        ('output2-sequence', 'SetOutput2 Value=Preview', 'SetOutput2 ' + shown, 'SetOutput2 Value=MultiView',
+         'SetOutput2 Value=Mix&Mix=1', 'SetOutput2 Value=Replay', 'SetOutput2 ' + shown, 'SetOutput2 Value=Output'),
+        ('output2-input-unlisted', f'SetOutput2 Value=Input&Input={unlisted}'),
+        ('output2-value-other-case', 'SetOutput2 Value=multiview'),
+        ('output2-value-unknown', 'SetOutput2 Value=CaptureProbe'),
+        ('output2-value-unknown-after-multiview', 'SetOutput2 Value=MultiView', 'SetOutput2 Value=CaptureProbe'),
+        ('output2-value-empty', 'SetOutput2 Value='),
+        ('output2-value-missing', 'SetOutput2'),
+    ]
+    try:
+        connection.command('SUBSCRIBE TALLY')
+        connection.command('SUBSCRIBE ACTS')
+        connection.observe(time.monotonic() + OUTPUT_QUIET_SECONDS)
+        for scenario in cases:
+            case(*scenario)
+        connection.command('UNSUBSCRIBE TALLY')
+        connection.command('UNSUBSCRIBE ACTS')
+        manifest['completed'] = True
+    finally:
+        finish(output, connection, transcript, manifest,
+               lambda: (output / 'restored.xml').write_bytes(recover()))
+    return manifest
+
+
 class PtzHelper:
     """Read and move the scratch camera of the PTZ contract through an
     operator-supplied command, so the capture tool needs no camera protocol.
@@ -1350,9 +1544,10 @@ def capture_level(gain):
 
 
 def wire_guid(item):
-    # Only canonical validated GUIDs reach here. Escape the hyphens as the
-    # crate's function encoding does, keeping the catalog's hex spelling.
-    return item.get('key').replace('-', '%2D')
+    # Only canonical validated GUIDs reach here, so the hyphens are all that
+    # the crate's function encoding escapes, and the catalog's hex spelling
+    # is kept.
+    return wire_token(item.get('key'))
 
 
 def contract_audio_cases(audio, master):
@@ -2097,6 +2292,17 @@ def interlock_self_test():
         refused(document('C:\\Users\\User\\Desktop\\dev.vmix'), 'is not a saved scratch preset',
                 drive_configured_contracts)
         refused(document(scratch), 'scratch preset/version', drive_configured_contracts)
+    listed = (b'<outputs><output type="output" number="1" source="Output" />'
+              b'<output type="output" number="2" source="Output" /></outputs><overlays>')
+    refused(document('C:\\Users\\User\\Desktop\\dev.vmix'), 'is not a saved scratch preset', drive_output_sources)
+    refused(document(scratch), 'it lists none', drive_output_sources)
+    refused(document(scratch).replace(b'<overlays>', listed.replace(b'number="2" source="Output"',
+                                                                    b'number="2" source="Preview"')),
+            'output 2 shows Preview', drive_output_sources)
+    refused(document(scratch).replace(b'<overlays>', listed.replace(b'number="2"', b'number="1"')),
+            'it lists one twice', drive_output_sources)
+    refused(document(scratch, numbers=(1, 2)).replace(b'<overlays>', listed),
+            'needs an input that is not a virtual input', drive_output_sources)
     good = parse_state(document('C:\\scratch\\disposable-capture-a.vmix'))
     require_scratch(good, (1, 3))
     print('vMix capture interlock self-test passed')
@@ -2651,6 +2857,200 @@ def fenced_queries_self_test():
     print('vMix capture fenced query self-test passed')
 
 
+def output_sources_self_test():
+    """Drive --drive-output-sources against a scripted switcher on loopback:
+    a complete run; a run whose connection the switcher closes with an output
+    changed, which must restore it on a second connection; and a run in which
+    the switcher will not set one output back, which must report that the
+    state was not restored. The switcher writes a function's Value as its
+    output's source and pushes a TALLY line with every SetOutput4. Both stand
+    in for vMix only as far as the capture needs: neither says what vMix
+    does."""
+    import tempfile
+    import threading
+    from unittest.mock import patch
+
+    preset = r'C:\scratch\disposable-capture-outputs.vmix'
+    key = '0a1b2c3d-0000-4000-8000-00000000000e'
+    addressed = dict(SetOutput2=('output', '2'), SetOutput3=('output', '3'), SetOutput4=('output', '4'),
+                     SetOutputExternal2=('output', '2'), SetOutputFullscreen=('fullscreen', '1'),
+                     SetOutputFullscreen2=('fullscreen', '2'))
+
+    def run(fault):
+        lock = threading.Lock()
+        sources = {(kind, str(number)): 'Output' for kind, count in (('fullscreen', 2), ('output', 4))
+                   for number in range(1, count + 1)}
+        subscribed, functions, closed, errors, workers = {}, [], [], [], []
+        listener = socket.socket()
+        listener.bind(('127.0.0.1', 0))
+        listener.listen(2)
+        listener.settimeout(5)
+        port = listener.getsockname()[1]
+
+        def document():
+            # Input 1 is virtual, Inputs 2 and 3 are on the buses: Input 4 is
+            # the one the capture may name.
+            inputs = ('<input key="k1" number="1" type="Virtual" title="PTZ">PTZ</input>'
+                      + ''.join(f'<input key="k{n}" number="{n}" type="Colour" title="C{n}">C{n}</input>'
+                                for n in (2, 3))
+                      + f'<input key="{key}" number="4" type="Colour" title="C4">C4</input>')
+            outputs = ''.join(f'<output type="{kind}" number="{number}" source="{source}" />'
+                              for (kind, number), source in sources.items())
+            return (f'<vmix><version>29.0.0.47</version><preset>{preset}</preset><inputs>{inputs}</inputs>'
+                    f'<outputs>{outputs}</outputs><active>2</active><preview>3</preview>'
+                    '<recording>False</recording><streaming>False</streaming></vmix>\r\n').encode()
+
+        def respond(stream, command):
+            """The reply to command, or None to close the connection."""
+            verb, _, argument = command.partition(' ')
+            if command == 'XML':
+                body = document()
+                return f'XML {len(body)}\r\n'.encode() + body
+            if verb == 'SUBSCRIBE':
+                subscribed.setdefault(stream, set()).add(argument)
+                first = 'TALLY OK 0120\r\n' if argument == 'TALLY' else ''
+                return f'SUBSCRIBE OK {argument} Subscribed\r\n{first}'.encode()
+            if verb == 'UNSUBSCRIBE':
+                subscribed.setdefault(stream, set()).discard(argument)
+                return f'UNSUBSCRIBE OK {argument} Unsubscribed\r\n'.encode()
+            if verb != 'FUNCTION':
+                raise AssertionError(f'unexpected command {command!r}')
+            functions.append(argument)
+            name, _, query = argument.partition(' ')
+            value = dict(pair.partition('=')[::2] for pair in query.split('&')).get('Value')
+            if value is not None and not (fault == 'stuck' and argument == 'SetOutput3 Value=Output'):
+                sources[addressed[name]] = value
+            if name == 'SetOutput4':
+                if fault == 'closed' and not closed:
+                    closed.append(stream)
+                    return None
+                for other, topics in subscribed.items():
+                    if 'TALLY' in topics:
+                        other.sendall(b'TALLY OK 0120\r\n')
+            return b'FUNCTION OK Completed\r\n'
+
+        def serve(stream):
+            try:
+                with stream, stream.makefile('rb') as reader:
+                    stream.sendall(b'VERSION OK 29.0.0.47\r\n')
+                    for line in reader:
+                        with lock:
+                            reply = respond(stream, line.decode().rstrip('\r\n'))
+                            if reply is None:
+                                break
+                            stream.sendall(reply)
+            except ConnectionError as error:
+                # A capture that fails closes its subscribed connection with
+                # pushes unread, which resets it.
+                if fault is None:
+                    errors.append(error)
+            except Exception as error:
+                errors.append(error)
+            finally:
+                with lock:
+                    subscribed.pop(stream, None)
+
+        def accept():
+            try:
+                for _ in range(1 if fault is None else 2):
+                    stream, _ = listener.accept()
+                    stream.settimeout(10)
+                    worker = threading.Thread(target=serve, args=(stream,))
+                    worker.start()
+                    workers.append(worker)
+            except Exception as error:
+                errors.append(error)
+            finally:
+                listener.close()
+
+        acceptor = threading.Thread(target=accept)
+        acceptor.start()
+        with tempfile.TemporaryDirectory() as scratch:
+            output = Path(scratch) / 'capture'
+            failure = None
+            try:
+                drive_output_sources('127.0.0.1', port, output, 2)
+            except ValueError as error:
+                failure = error
+            finally:
+                acceptor.join(5)
+                for worker in workers:
+                    worker.join(5)
+            assert not errors, errors
+            assert not acceptor.is_alive() and not any(worker.is_alive() for worker in workers)
+            files = {path.name: path.read_bytes() for path in output.iterdir()}
+        return dict(failure=failure, functions=functions, files=files,
+                    manifest=json.loads(files['manifest.json']),
+                    rows=json.loads(gzip.decompress(files['transcript.json.gz'])))
+
+    module = sys.modules[__name__]
+    with patch.object(module, 'OUTPUT_SAMPLE_OFFSETS', (0, .01)), \
+            patch.object(module, 'OUTPUT_QUIET_SECONDS', .02), \
+            patch.object(module, 'OUTPUT_RESTORE_SECONDS', .3):
+        complete, closed, stuck = run(None), run('closed'), run('stuck')
+
+    manifest = complete['manifest']
+    assert complete['failure'] is None and manifest['completed'] and manifest['restored'], complete['failure']
+    assert manifest['mode'] == 'driveOutputSources', manifest
+    assert manifest['input'] == dict(number=4, key=key, title='C4'), manifest
+    assert complete['files']['restored.xml'] == complete['files']['baseline.xml']
+    scenarios = {scenario['name']: scenario for scenario in manifest['scenarios']}
+    slots = ('output2', 'output3', 'output4', 'external2', 'fullscreen', 'fullscreen2')
+    assert list(scenarios) == [f'{slot}-{source}' for source in ('preview', 'input') for slot in slots] + [
+        'output2-multiview', 'output2-replay', 'output2-mix-0', 'output2-mix-1', 'output2-mix-2', 'output2-output',
+        'output2-input-key', 'output2-input-key-other-case', 'output2-input-title',
+        'output2-input-title-other-case', 'output2-sequence', 'output2-input-unlisted', 'output2-value-other-case',
+        'output2-value-unknown', 'output2-value-unknown-after-multiview', 'output2-value-empty',
+        'output2-value-missing'], list(scenarios)
+    # Only the six functions go out, and the only inputs they name are Input
+    # 4, by number and by key and title in both cases, and the unlisted
+    # number.
+    assert {function.partition(' ')[0] for function in complete['functions']} == set(OUTPUT_FUNCTIONS)
+    named = {function.partition('Input=')[2] for function in complete['functions'] if 'Input=' in function}
+    assert named == {'4', '5', wire_token(key), wire_token(key.upper()), 'C4', 'c4'}, named
+    # A change is recorded against the baseline row and undone by the
+    # function that made it; a case that changes nothing sends nothing more.
+    row = dict(type='output', number='3', source='Output')
+    assert scenarios['output3-preview']['steps'][0]['changes'] == [
+        dict(type='output', number='3', was=row, now=dict(row, source='Preview'))], scenarios['output3-preview']
+    assert scenarios['output3-preview']['restoredBy'] == [
+        dict(command='FUNCTION SetOutput3 Value=Output', reply='FUNCTION OK Completed')]
+    for name in ('output2-output', 'output2-value-missing'):
+        assert scenarios[name]['steps'][0]['changes'] == [] and scenarios[name]['restoredBy'] == [], scenarios[name]
+    # Each step of the run is compared with the baseline, and its last step
+    # leaves nothing to restore.
+    run_of_sources = scenarios['output2-sequence']
+    assert [step['changes'][0]['now']['source'] if step['changes'] else None for step in run_of_sources['steps']] == [
+        'Preview', 'Input', 'MultiView', 'Mix', 'Replay', 'Input', None], run_of_sources
+    assert run_of_sources['restoredBy'] == []
+    # The push that follows SUBSCRIBE TALLY is read before the first case;
+    # a push is recorded with the case it arrives in.
+    assert scenarios['output2-preview']['events'] == [], scenarios['output2-preview']
+    assert scenarios['output4-preview']['events'] == ['TALLY OK 0120'] * 2, scenarios['output4-preview']
+    for scenario in scenarios.values():
+        assert scenario['transcriptStart'] < scenario['restoreStart'] < scenario['transcriptEnd'], scenario
+        for step in scenario['steps']:
+            assert step['reply'] == 'FUNCTION OK Completed' and not step['outsideOutputs'], step
+            assert [complete['rows'][sample['transcriptRow']]['kind'] for sample in step['samples']] == ['xmlBody'] * 2
+
+    # A closed connection: the capture fails, and the output is set back on
+    # a second connection.
+    manifest = closed['manifest']
+    assert isinstance(closed['failure'], ValueError) and not isinstance(closed['failure'], RestoreFailed), closed
+    assert not manifest['completed'] and manifest['restored'], manifest
+    assert {row['connection'] for row in closed['rows']} == {1, 2}
+    assert closed['functions'][-6:] == [f'{name} Value=Output' for name in OUTPUT_FUNCTIONS], closed['functions']
+    assert closed['files']['restored.xml'] == closed['files']['baseline.xml']
+
+    # An output that will not go back: the capture says so and keeps the
+    # document that differs.
+    manifest = stuck['manifest']
+    assert isinstance(stuck['failure'], RestoreFailed) and 'NOT restored' in str(stuck['failure']), stuck['failure']
+    assert not manifest['completed'] and not manifest['restored'], manifest
+    assert 'restore-mismatch.xml' in stuck['files'] and 'restored.xml' not in stuck['files'], list(stuck['files'])
+    print('vMix capture output source self-test passed')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--host')
@@ -2678,6 +3078,7 @@ def main():
     mode.add_argument('--drive-gaps', action='store_true', help='capture transitions without Duration, Cut with an Input and audio pushes')
     mode.add_argument('--drive-volume-fades', action='store_true', help='capture SetVolumeFade on Input 1 across durations, directions and targets')
     mode.add_argument('--drive-fenced-queries', action='store_true', help='capture TALLY and ACTS queries fenced by VERSION on a subscribed connection, unraced and raced by cuts to Inputs 4 and 5')
+    mode.add_argument('--drive-output-sources', action='store_true', help='capture what the SetOutput functions do to the outputs the state document lists')
     args = parser.parse_args()
     if args.self_test:
         self_test()
@@ -2688,6 +3089,7 @@ def main():
         contract_inventory_self_test()
         contract_capture_self_test()
         fenced_queries_self_test()
+        output_sources_self_test()
         return
     if not args.host or args.output is None:
         parser.error('--host and --output are required')
@@ -2724,6 +3126,9 @@ def main():
         parser.error('--streaming-unconfigured requires --drive-output-edges')
     if args.drive_fenced_queries:
         print(json.dumps(drive_fenced_queries(args.host, args.port, args.output, args.timeout)))
+        return
+    if args.drive_output_sources:
+        print(json.dumps(drive_output_sources(args.host, args.port, args.output, args.timeout)))
         return
     if args.connection_count is not None:
         print(json.dumps(observe_connections(args.host, args.port, args.output, args.timeout, args.connection_count, args.idle_seconds or 0)))

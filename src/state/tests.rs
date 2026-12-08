@@ -104,6 +104,51 @@ fn parses_overlays_transitions_outputs_audio_and_dynamic_slots() {
 }
 
 #[test]
+fn an_output_reads_the_input_or_the_mix_it_shows() {
+    let output = |row: &str| {
+        let state = State::parse(&format!("<vmix><outputs>{row}</outputs></vmix>")).unwrap();
+        state.outputs[0].clone()
+    };
+    // The rows `output-sources-20261207` shows after `SetOutput2` with
+    // `Value=Input&Input=1`, `Value=Mix&Mix=1` and `Value=Preview`.
+    let on_input = output(r#"<output type="output" number="2" source="Input" inputNumber="1" />"#);
+    assert_eq!(
+        (on_input.source.as_str(), on_input.input, on_input.mix),
+        ("Input", Some(1), None)
+    );
+    let on_mix = output(r#"<output type="output" number="2" source="Mix" mix="1" />"#);
+    assert_eq!(
+        (on_mix.source.as_str(), on_mix.input, on_mix.mix),
+        ("Mix", None, Some(1))
+    );
+    let plain = output(r#"<output type="output" number="2" source="Preview" />"#);
+    assert_eq!((plain.input, plain.mix), (None, None));
+    // Mix 0 is a mix, the one `Mix=0` sent, not the absence of one. Input 0
+    // is no input, as on a bus or an overlay channel; no capture writes it.
+    let main = output(r#"<output type="output" number="2" source="Mix" mix="0" />"#);
+    assert_eq!(main.mix, Some(0));
+    let none = output(r#"<output type="output" number="2" source="Input" inputNumber="0" />"#);
+    assert_eq!(none.input, None);
+
+    // Each number is read through surrounding whitespace, and one that does
+    // not read costs only itself.
+    let spaced =
+        output(r#"<output type="output" number="2" source="Input" inputNumber=" 3 " mix=" 2 " />"#);
+    assert_eq!((spaced.input, spaced.mix), (Some(3), Some(2)));
+    for value in ["", " ", "one", "-1", "1.5", "4294967296"] {
+        let odd = output(&format!(
+            r#"<output type="output" number="2" source="Input" inputNumber="{value}" mix="{value}" />"#
+        ));
+        assert_eq!((odd.input, odd.mix), (None, None), "{value:?}");
+        assert_eq!(
+            (odd.output_type.as_str(), odd.number, odd.source.as_str()),
+            ("output", 2, "Input"),
+            "{value:?}"
+        );
+    }
+}
+
+#[test]
 fn an_unreadable_value_never_fails_the_document() {
     let odd = SAMPLE
         .replace(
@@ -227,10 +272,43 @@ fn finds_inputs_the_way_an_input_parameter_selects_them() {
     assert_eq!(selected(&state, InputRef::Key("k3".into())), Some(3));
     assert_eq!(selected(&state, InputRef::Title("Black".into())), Some(2));
     assert_eq!(selected(&state, 9), None);
-    // Keys and titles match exactly.
-    assert_eq!(selected(&state, InputRef::Key("K3".into())), None);
+    // A key matches in either case, a title only as written.
+    assert_eq!(selected(&state, InputRef::Key("K3".into())), Some(3));
     assert_eq!(selected(&state, InputRef::Title("black".into())), None);
     assert_eq!(selected(&state, InputRef::Title(String::new())), None);
+}
+
+#[test]
+fn find_input_matches_a_key_in_either_case_and_a_title_as_written() {
+    // Inputs 1 and 2 of the `output-sources-20261207` capture, and a third
+    // whose title is the first's in lower case.
+    let state = State::parse(
+        r#"<vmix><inputs><input key="4d08c3c4-dfd4-49db-9cf0-6712760c87f8" number="1" title="NDI Camera1 (Chan 1)"/><input key="7c40a4d9-d8c2-4bdc-b349-b62c8b4edce3" number="2" title="NDI Camera2 (Chan 1)"/><input key="É" number="3" title="ndi camera1 (chan 1)"/></inputs></vmix>"#,
+    )
+    .unwrap();
+    let key = |key: &str| InputRef::Key(key.into());
+    let title = |title: &str| InputRef::Title(title.into());
+    // `output2-input-key` and `output2-input-key-other-case`.
+    let lower = "4d08c3c4-dfd4-49db-9cf0-6712760c87f8";
+    assert_eq!(selected(&state, key(lower)), Some(1));
+    assert_eq!(selected(&state, key(&lower.to_ascii_uppercase())), Some(1));
+    assert_eq!(
+        selected(&state, key("7C40A4D9-d8c2-4BDC-b349-B62C8B4EDCE3")),
+        Some(2)
+    );
+    // `output2-input-title` and `output2-input-title-other-case`.
+    assert_eq!(selected(&state, title("NDI Camera1 (Chan 1)")), Some(1));
+    assert_eq!(selected(&state, title("ndi cAMERA1 (cHAN 1)")), None);
+    assert_eq!(selected(&state, title("ndi camera1 (chan 1)")), Some(3));
+    // The variant does not matter: a key in another case selects its input
+    // whichever variant renders it.
+    assert_eq!(
+        selected(&state, title(&lower.to_ascii_uppercase())),
+        Some(1)
+    );
+    // Only ASCII letters match in either case.
+    assert_eq!(selected(&state, key("É")), Some(3));
+    assert_eq!(selected(&state, key("é")), None);
 }
 
 #[test]
@@ -250,6 +328,25 @@ fn find_input_matches_one_namespace_and_takes_the_first_match() {
     assert_eq!(selected(&state, InputRef::Title("01".into())), None);
     assert_eq!(selected(&state, InputRef::Title("+1".into())), None);
     assert_eq!(selected(&state, 0), None);
+}
+
+#[test]
+fn find_input_selects_by_zero_or_minus_one_only_as_a_key_or_a_title() {
+    // No capture sends `Input=0` or `Input=-1`, which vMix documents as
+    // Preview and the active input: here neither selects a bus.
+    let state = State::parse(
+        r#"<vmix><inputs><input key="k1" number="1" title="A"/><input key="k2" number="2" title="B"/></inputs><preview>2</preview><active>1</active></vmix>"#,
+    )
+    .unwrap();
+    assert_eq!(selected(&state, 0), None);
+    assert_eq!(selected(&state, InputRef::Title("-1".into())), None);
+    // Each selects the input it is the key or the title of.
+    let state = State::parse(
+        r#"<vmix><inputs><input key="k1" number="1" title="A"/><input key="-1" number="2" title="0"/></inputs><preview>1</preview><active>1</active></vmix>"#,
+    )
+    .unwrap();
+    assert_eq!(selected(&state, 0), Some(2));
+    assert_eq!(selected(&state, InputRef::Key("-1".into())), Some(2));
 }
 
 #[test]
@@ -684,7 +781,7 @@ fn unique_state_rejects_adjacent_and_separated_duplicate_numbers() {
 fn unique_state_rejects_duplicate_input_keys_but_accepts_repeated_titles() {
     let rows = [
         r#"<input number="1" key="Cam-1" title="Camera"/>"#,
-        r#"<input number="2" key="cam-1" title="Camera"/>"#,
+        r#"<input number="2" key="Cam-2" title="Camera"/>"#,
     ];
     let make_document = |entries| format!("<vmix><inputs>{entries}</inputs></vmix>");
     let document = make_document(rows.concat());
@@ -692,17 +789,42 @@ fn unique_state_rejects_duplicate_input_keys_but_accepts_repeated_titles() {
     assert_eq!(state, State::parse(&document).unwrap());
     assert_eq!(selected(&state, InputRef::Title("Camera".into())), Some(1));
     assert_eq!(selected(&state, InputRef::Key("Cam-1".into())), Some(1));
-    assert_eq!(selected(&state, InputRef::Key("cam-1".into())), Some(2));
+    assert_eq!(selected(&state, InputRef::Key("cam-2".into())), Some(2));
 
-    let repeated = r#"<input number="3" key=" Cam-1 " title="Different camera"/>"#;
-    for between in ["", rows[1]] {
-        let document = make_document(format!("{}{between}{repeated}", rows[0]));
-        assert!(State::parse(&document).is_ok());
-        assert_eq!(
-            State::parse_unique(&document).unwrap_err().message(),
-            r#"duplicate vMix state input key "Cam-1""#
-        );
+    // A key repeats when `find_input` could not tell the two inputs apart
+    // by it: as written, through surrounding whitespace, or in another
+    // ASCII case. The error names the key as its first input spells it.
+    for key in ["Cam-1", " Cam-1 ", "cam-1", "CAM-1"] {
+        let repeated = format!(r#"<input number="3" key="{key}" title="Different camera"/>"#);
+        for between in ["", rows[1]] {
+            let document = make_document(format!("{}{between}{repeated}", rows[0]));
+            let lenient = State::parse(&document).unwrap();
+            assert_eq!(
+                selected(&lenient, InputRef::Key(key.trim().into())),
+                Some(1),
+                "{key:?}"
+            );
+            assert_eq!(
+                State::parse_unique(&document).unwrap_err().message(),
+                r#"duplicate vMix state input key "Cam-1""#,
+                "{key:?}"
+            );
+        }
     }
+    let lower_first = make_document(format!(
+        r#"<input number="1" key="cam-1"/>{}"#,
+        rows[0].replace(r#"number="1""#, r#"number="2""#)
+    ));
+    assert_eq!(
+        State::parse_unique(&lower_first).unwrap_err().message(),
+        r#"duplicate vMix state input key "cam-1""#
+    );
+
+    // Only ASCII letters match in either case, as in `find_input`.
+    let accented =
+        make_document(r#"<input number="1" key="É"/><input number="2" key="é"/>"#.to_owned());
+    let state = State::parse_unique(&accented).unwrap();
+    assert_eq!(selected(&state, InputRef::Key("é".into())), Some(2));
 }
 
 #[test]
@@ -1265,7 +1387,8 @@ fn constructors_start_with_every_value_absent() {
         (TitleFieldKind::Image, 0, "", "")
     );
     assert_eq!(Master::default().muted, None);
-    assert_eq!(Output::default().ndi, None);
+    let output = Output::default();
+    assert_eq!((output.input, output.mix, output.ndi), (None, None, None));
     assert_eq!(Transition::default().duration, None);
     let input = Input::default();
     assert_eq!(
@@ -1312,7 +1435,9 @@ fn absent_values_serialize_as_null() {
         assert_eq!(input["audio"].get(key), Some(&null), "{key}");
     }
     assert_eq!(json["transitions"][0].get("duration"), Some(&null));
-    assert_eq!(json["outputs"][0].get("ndi"), Some(&null));
+    for key in ["input", "mix", "ndi"] {
+        assert_eq!(json["outputs"][0].get(key), Some(&null), "{key}");
+    }
     for key in [
         "volume",
         "muted",
@@ -1344,6 +1469,9 @@ fn absent_values_serialize_as_null() {
         .as_object_mut()
         .unwrap()
         .remove("duration");
+    for key in ["input", "mix", "ndi"] {
+        trimmed["outputs"][0].as_object_mut().unwrap().remove(key);
+    }
     let back: State = serde_json::from_value(trimmed).unwrap();
     assert_eq!(back, state);
 }
@@ -1445,7 +1573,7 @@ fn serde_field_names_are_camel_case() {
     assert_eq!(json["audio"]["buses"][0]["bus"], "B");
     assert_eq!(
         keys(&json["outputs"][0]),
-        ["ndi", "number", "outputType", "source"]
+        ["input", "mix", "ndi", "number", "outputType", "source"]
     );
     assert_eq!(keys(&json["mixes"][0]), ["number", "preview", "program"]);
     assert_eq!(json["inputs"][2]["fields"][1]["kind"], "color");

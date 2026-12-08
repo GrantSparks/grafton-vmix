@@ -11,17 +11,22 @@ use super::{
 ///
 /// The document follows the element order and attributes of
 /// [`BASELINE_XML`](super::BASELINE_XML): version `29.0.0.47`, edition
-/// `Max`, the inputs, sixteen empty overlays, the buses, the four default
-/// transition buttons (Fade 500 ms, Merge, Wipe and CubeZoom 1000 ms), and a
-/// master audio bus. Inputs are numbered from 1 in the order they are added,
-/// written as the simulator writes inputs it adds, with GUID-shaped keys.
-/// Program defaults to input 1 and Preview to input 2.
+/// `Max`, the inputs, the six outputs, sixteen empty overlays, the buses,
+/// the four default transition buttons (Fade 500 ms, Merge, Wipe and
+/// CubeZoom 1000 ms), and a master audio bus. Inputs are numbered from 1 in
+/// the order they are added, written as the simulator writes inputs it adds,
+/// with GUID-shaped keys. Program defaults to input 1 and Preview to input 2.
+///
+/// The outputs are the rows every captured document lists, the two
+/// fullscreen outputs and outputs 1 to 4, each showing `Output`, so the
+/// `SetOutput…` functions change a built document as they change a captured
+/// one.
 ///
 /// As vMix keeps two inputs listed, a document with fewer than two inputs is
 /// written with Blank placeholders, numbered after the inputs added, so the
 /// default buses always name listed inputs. The simulator refuses a document
-/// whose Program, Preview or an overlay names an input the document does not
-/// list, so [`program`](Document::program) and
+/// whose Program, Preview, an overlay or an output names an input the
+/// document does not list, so [`program`](Document::program) and
 /// [`preview`](Document::preview) must name a listed input or a placeholder.
 ///
 /// ```
@@ -102,7 +107,9 @@ impl Document {
             let key = xml::generated_key(number.into());
             document.push_str(&xml::input_element(&key, number, "Blank", "Blank"));
         }
-        document.push_str("</inputs><overlays>");
+        document.push_str("</inputs>");
+        document.push_str(xml::OUTPUTS);
+        document.push_str("<overlays>");
         for number in 1..=OVERLAY_CHANNELS {
             let _ = write!(document, "<overlay number=\"{number}\" />");
         }
