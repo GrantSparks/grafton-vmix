@@ -324,7 +324,7 @@ async fn pushes_of_an_effect_follow_the_reply_of_its_command() {
 }
 
 #[tokio::test]
-async fn raw_replies_replace_replies_and_the_server_drop_closes_connections() {
+async fn next_raw_replies_replace_replies_and_the_server_drop_closes_connections() {
     let sim = manual(XML).await;
     let mut stream = connect(&sim).await;
     sim.update_faults(|faults| {
