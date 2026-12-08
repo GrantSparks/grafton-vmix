@@ -74,6 +74,27 @@ impl Function {
         Self::known("RemoveInput").param("Input", input.into())
     }
 
+    /// `CreateVirtualInput`: add a virtual input that shows `input`.
+    ///
+    /// vMix lists the new input after every other, with the type
+    /// `Virtual`, and titles it `Virtual - ` and the title of `input`, with
+    /// that title alone as its short title (see [`Function::set_input_name`]
+    /// for how its name changes later).
+    ///
+    /// Wire: `FUNCTION CreateVirtualInput Input=3`
+    ///
+    /// # Evidence
+    ///
+    /// In `virtual-created` of `added-inputs-20261208`,
+    /// `CreateVirtualInput Input=<key>` of input 23, a Colour input titled
+    /// `Capture Source`, was answered `FUNCTION OK Completed` and added
+    /// input 25 of type `Virtual`, titled `Virtual - Capture Source` with
+    /// the short title `Capture Source`.
+    #[must_use]
+    pub fn create_virtual_input(input: impl Into<InputRef>) -> Self {
+        Self::known("CreateVirtualInput").param("Input", input.into())
+    }
+
     /// `SetInputName`: rename an input, changing its title.
     ///
     /// vMix 29.0.0.47 reads two names apart from the rest, as
@@ -206,6 +227,21 @@ mod tests {
         assert_wire(
             Function::remove_input(InputRef::Key("a1b2-c3".into())),
             "FUNCTION RemoveInput Input=a1b2%2Dc3\r\n",
+        );
+    }
+
+    #[test]
+    fn create_virtual_input_line() {
+        assert_wire(
+            Function::create_virtual_input(3),
+            "FUNCTION CreateVirtualInput Input=3\r\n",
+        );
+        // The request of `virtual-created` in `added-inputs-20261208`.
+        assert_wire(
+            Function::create_virtual_input(InputRef::Key(
+                "1a58b4f4-b0c0-4818-ac1c-b358679833bb".into(),
+            )),
+            "FUNCTION CreateVirtualInput Input=1a58b4f4%2Db0c0%2D4818%2Dac1c%2Db358679833bb\r\n",
         );
     }
 

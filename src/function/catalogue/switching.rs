@@ -368,6 +368,24 @@ impl Function {
     pub fn stinger(stinger: Stinger) -> Take {
         Take::new(format!("Stinger{}", stinger.number()), None)
     }
+
+    /// `SetStingerGTInput1` to `SetStingerGTInput8`: make a GT title input
+    /// the source of a stinger, which [`Function::stinger`] then runs.
+    ///
+    /// Wire: `FUNCTION SetStingerGTInput1 Input=3`
+    ///
+    /// # Evidence
+    ///
+    /// In `media-title-setup-20261123`, `SetStingerGTInput1 Input=<key>` of
+    /// the GT title input it had just added was answered
+    /// `FUNCTION OK Completed`, and `Stinger1` then ran the title's stinger in
+    /// `media-title-stinger-20261123`, `media-title-stinger-repeat-20261123`
+    /// and `media-stinger-target-20261123`. The captures configure stinger
+    /// 1 only.
+    #[must_use]
+    pub fn set_stinger_gt_input(stinger: Stinger, input: impl Into<InputRef>) -> Self {
+        Self::known(format!("SetStingerGTInput{}", stinger.number())).param("Input", input.into())
+    }
 }
 
 #[cfg(test)]
@@ -566,6 +584,18 @@ mod tests {
                 format!("FUNCTION {name} Input=3\r\n"),
             );
             assert_wire(Function::stinger(stinger), format!("FUNCTION {name}\r\n"));
+            assert_wire(
+                Function::set_stinger_gt_input(stinger, 3),
+                format!("FUNCTION SetStingerGTInput{} Input=3\r\n", stinger.number()),
+            );
         }
+        // The request of `media-title-setup-20261123`.
+        assert_wire(
+            Function::set_stinger_gt_input(
+                Stinger::One,
+                InputRef::Key("4411201f-2ab1-4ec0-ac2d-827df2b09c0f".into()),
+            ),
+            "FUNCTION SetStingerGTInput1 Input=4411201f%2D2ab1%2D4ec0%2Dac2d%2D827df2b09c0f\r\n",
+        );
     }
 }

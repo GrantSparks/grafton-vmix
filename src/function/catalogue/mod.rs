@@ -74,6 +74,7 @@ mod audio;
 mod inputs;
 mod outputs;
 mod overlays;
+mod presets;
 mod ptz;
 mod replay;
 mod switching;
