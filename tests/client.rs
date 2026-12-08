@@ -1233,6 +1233,34 @@ async fn pushes_between_the_xml_header_and_the_document_are_delivered() {
 }
 
 #[tokio::test]
+async fn a_late_greeting_between_the_xml_header_and_the_document_is_dropped() {
+    let sim = sim().await;
+    sim.update_accept_faults(|faults| faults.banner = Banner::Omitted)
+        .await;
+    let client = builder().greeting_timeout(ms(50)).build();
+    let mut events = client.events();
+    let info = client.connect(sim.local_addr()).await.unwrap();
+    assert_eq!(info.version, None);
+    let document = sim.xml().await;
+    let reply = |between: &str| format!("XML {}\r\n{between}{document}", document.len());
+    reply_next_with(&sim, reply("TALLY OK 0210\r\nVERSION OK 29.0.0.47\r\n")).await;
+    assert_eq!(
+        client.xml().await.unwrap(),
+        document.strip_suffix("\r\n").unwrap()
+    );
+    assert_eq!(next_tally(&mut events).await, "0210");
+    assert_eq!(client.connection(), Some(info));
+    assert_eq!(client.version().await.unwrap(), "29.0.0.47");
+    // Once the greeting has come, no later line is taken for it.
+    reply_next_with(&sim, reply("VERSION OK 29.0.0.47\r\n")).await;
+    let error = failure(lost(client.xml().await));
+    assert!(
+        matches!(&*error, ConnectionError::UnexpectedLine(line) if line == "VERSION OK 29.0.0.47"),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_truncated_body_loses_the_connection() {
     let (sim, client, mut events) = connected(builder()).await;
     sim.update_faults(|faults| faults.xml_body_limit = Some(100))

@@ -15,7 +15,7 @@ use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
-use super::protocol::{self, Answer, Command, Fence, Push, Reading, Step, Topics};
+use super::protocol::{self, Answer, Command, Fence, Reading, Step, Topics, Unsolicited};
 use super::{
     ConnectionId, DisconnectReason, MAX_BODY, MAX_LINE, Shared, Subscription, deadline_after,
 };
@@ -134,18 +134,6 @@ impl Socket {
         String::from_utf8(body)
             .map(|body| Some(Framed::Body(body)))
             .map_err(|_| ConnectionError::NotUtf8)
-    }
-
-    /// Whether `line` is a late greeting, to be dropped: a `VERSION OK` line
-    /// after a missed greeting. While a `VERSION` command is pending, such a
-    /// line is its reply instead and the greeting may still come; once a
-    /// greeting has been dropped, no later line is taken for one.
-    fn is_late_greeting(&mut self, line: &str, version_pending: bool) -> bool {
-        if !self.late_greeting || version_pending || protocol::after(line, "VERSION OK").is_none() {
-            return false;
-        }
-        self.late_greeting = false;
-        true
     }
 }
 
@@ -562,16 +550,19 @@ impl Task {
             Err(error) => return Err(DisconnectReason::failed(error)),
         };
         self.idle_reads = self.idle_reads.saturating_add(1);
-        if self.socket.is_late_greeting(&line, false) {
-            return Ok(());
+        self.unsolicited(line)
+    }
+
+    /// Take `line`, which answers no command, as [`protocol::unsolicited`]
+    /// reads it: drop the late greeting, after which no line is taken for
+    /// one, deliver a push, or end the connection.
+    fn unsolicited(&mut self, line: String) -> Result<(), DisconnectReason> {
+        match protocol::unsolicited(&line, self.socket.late_greeting) {
+            Unsolicited::Greeting => self.socket.late_greeting = false,
+            Unsolicited::Push(pushed) => self.shared.push(self.id, pushed),
+            Unsolicited::Unexpected => return Err(unexpected(line)),
         }
-        match protocol::push(&line).and_then(Push::payload) {
-            Some(pushed) => {
-                self.shared.push(self.id, pushed);
-                Ok(())
-            }
-            None => Err(unexpected(line)),
-        }
+        Ok(())
     }
 
     /// Wait for the front gate without taking any later job. Socket reads
@@ -719,19 +710,18 @@ impl Task {
         }
     }
 
-    /// Read the answer to `command`, written alone, by `deadline`. Pushes
-    /// that arrive first are delivered.
+    /// Read the answer to `command`, written alone, by `deadline`. A line
+    /// read first that answers no command is taken as
+    /// [`Task::unsolicited`] takes it. A pending `VERSION` takes a
+    /// `VERSION OK` line as its reply, never as the greeting, which may
+    /// still come after it.
     async fn answer(
         &mut self,
         command: &Command,
         deadline: Deadline,
     ) -> Result<Answer, DisconnectReason> {
-        let version = matches!(command, Command::Version);
         loop {
             let line = within(&mut self.stop, deadline, self.socket.read_line()).await?;
-            if self.socket.is_late_greeting(&line, version) {
-                continue;
-            }
             match protocol::read(command, self.socket.topics, &line) {
                 Reading::Reply(reply) => {
                     self.socket.topics.acknowledged(command);
@@ -744,24 +734,17 @@ impl Task {
                         let read = self.socket.read_framed(length, document);
                         match within(&mut self.stop, deadline, read).await? {
                             Framed::Body(body) => return Ok(Answer::Reply(body)),
-                            // A line between the header and the document
-                            // is a push, or the reply is not one to read on.
-                            Framed::Line(line) => {
-                                match protocol::push(&line).and_then(Push::payload) {
-                                    Some(pushed) => self.shared.push(self.id, pushed),
-                                    None => return Err(unexpected(line)),
-                                }
-                            }
+                            // The header counts the document alone, so a
+                            // line before it answers no command.
+                            Framed::Line(line) => self.unsolicited(line)?,
                         }
                     }
                 }
-                // A line that may be a push is delivered as one. Only a
-                // fenced query reads a line that may also be its reply.
-                Reading::Push(push) | Reading::Ambiguous(push) => match push.payload() {
-                    Some(pushed) => self.shared.push(self.id, pushed),
-                    None => return Err(unexpected(line)),
-                },
-                Reading::Unexpected => return Err(unexpected(line)),
+                // The line answers no command: only a fenced query reads a
+                // push that may also be its reply.
+                Reading::Push(_) | Reading::Ambiguous(_) | Reading::Unexpected => {
+                    self.unsolicited(line)?;
+                }
             }
         }
     }
@@ -779,12 +762,8 @@ impl Task {
         loop {
             let line = within(&mut self.stop, deadline, self.socket.read_line()).await?;
             match fence.read(self.socket.late_greeting, &line) {
-                Step::Push(push) => match push.payload() {
-                    Some(pushed) => self.shared.push(self.id, pushed),
-                    None => return Err(unexpected(line)),
-                },
+                Step::Push(_) | Step::Greeting => self.unsolicited(line)?,
                 Step::Refused => {}
-                Step::Greeting => self.socket.late_greeting = false,
                 Step::Refence => {
                     self.write(&Fence::fence_line()).await?;
                     deadline = Deadline::after(self.shared.command_timeout);
