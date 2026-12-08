@@ -1374,9 +1374,9 @@ async fn preview_and_active_input_move_the_buses_of_a_listed_mix() {
     let client = builder().build();
     client.connect(sim.local_addr()).await.unwrap();
     let before = client.state().await.unwrap();
-    let mix = before.mix(2).expect("the mix");
-    assert_eq!((mix.preview, mix.program), (Some(1), Some(2)));
     let second = MixNumber::try_from(2).unwrap();
+    let mix = before.mix(second).expect("the mix");
+    assert_eq!((mix.preview, mix.program), (Some(1), Some(2)));
     for function in [
         Function::preview_input(4).mix(second),
         Function::active_input(5).mix(second),
@@ -1384,7 +1384,7 @@ async fn preview_and_active_input_move_the_buses_of_a_listed_mix() {
         assert_eq!(client.function(function).await.unwrap(), "Completed");
     }
     let after = client.state().await.unwrap();
-    let mix = after.mix(2).expect("the mix");
+    let mix = after.mix(second).expect("the mix");
     assert_eq!((mix.preview, mix.program), (Some(4), Some(5)));
     assert_eq!(
         (after.program, after.preview),
@@ -1393,13 +1393,13 @@ async fn preview_and_active_input_move_the_buses_of_a_listed_mix() {
     assert!(sim.uncharacterised().await.is_empty());
 }
 
-/// The simulator and [`State::find_input`] read an `Input` by the same
+/// The simulator and [`State::input`] read an `Input` by the same
 /// rules, each in code of its own. For every token here, the row
-/// `SetOutput2 Value=Input` leaves in the simulator shows what `find_input`
+/// `SetOutput2 Value=Input` leaves in the simulator shows what `State::input`
 /// selects in the document the simulator serves: that input, the bus where
 /// the token names one, or the row as it was where it names none.
 #[tokio::test]
-async fn the_simulator_and_find_input_read_an_input_alike() {
+async fn the_simulator_and_state_input_read_an_input_alike() {
     use grafton_vmix::function::{OutputSlot, OutputSource};
     use grafton_vmix::{InputRef, State};
 
@@ -1505,7 +1505,7 @@ async fn the_simulator_and_find_input_read_an_input_alike() {
     let mut rows = std::collections::BTreeMap::new();
     for token in numbers.into_iter().chain(texts).chain(keys) {
         let named = InputRef::Title(token.to_owned());
-        let selected = |state: &State| state.find_input(&named).map(|input| input.number);
+        let selected = |state: &State| state.input(named.clone()).map(|input| input.number);
         let expected = match (selected(&state), selected(&moved)) {
             (here, there) if here == there => match here {
                 Some(input) => OutputSource::Input(InputRef::from(input)),

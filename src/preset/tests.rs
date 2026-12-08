@@ -49,14 +49,14 @@ fn reads_every_top_level_input_in_order() {
 #[test]
 fn a_child_elements_key_is_not_the_inputs_key() {
     let preset = sample();
-    assert!(preset.input_by_key("source-1").is_some());
-    assert!(preset.input_by_key("0").is_none());
+    assert!(preset.input("source-1").is_some());
+    assert!(preset.input("0").is_none());
 }
 
 #[test]
 fn reads_the_structured_fields_of_a_source_input() {
     let preset = sample();
-    let source = preset.input_by_key("source-1").unwrap();
+    let source = preset.input("source-1").unwrap();
     assert!(
         matches!(&source.kind, Some(InputKind::Other(code)) if code.as_str() == "4000"),
         "{:?}",
@@ -75,7 +75,7 @@ fn reads_the_structured_fields_of_a_source_input() {
 #[test]
 fn the_null_key_is_no_reference() {
     let preset = sample();
-    let source = preset.input_by_key("source-1").unwrap();
+    let source = preset.input("source-1").unwrap();
     assert_eq!(source.shader_source, None);
     assert_eq!(source.source_reference(), None);
     assert!(preset.source_of(source).is_none());
@@ -84,7 +84,7 @@ fn the_null_key_is_no_reference() {
 #[test]
 fn a_virtual_input_references_its_source_by_virtual_input_key() {
     let preset = sample();
-    let wide = preset.input_by_key("virtual-wide").unwrap();
+    let wide = preset.input("virtual-wide").unwrap();
     assert_eq!(wide.kind, Some(InputKind::Virtual));
     assert_eq!(
         wide.source_reference(),
@@ -100,7 +100,7 @@ fn a_virtual_input_references_its_source_by_virtual_input_key() {
 #[test]
 fn a_null_virtual_input_key_falls_back_to_shader_source() {
     let preset = sample();
-    let close = preset.input_by_key("virtual-close").unwrap();
+    let close = preset.input("virtual-close").unwrap();
     assert_eq!(close.virtual_input_key, None);
     assert_eq!(
         close.source_reference(),
@@ -126,12 +126,12 @@ fn virtual_input_key_takes_precedence_over_shader_source() {
 fn source_of_follows_the_reference_to_another_input() {
     let preset = sample();
     for key in ["virtual-wide", "virtual-close"] {
-        let virtual_input = preset.input_by_key(key).unwrap();
+        let virtual_input = preset.input(key).unwrap();
         let source = preset.source_of(virtual_input).unwrap();
         assert_eq!(source.key, "source-1");
         assert_eq!(source.ptz_connection.as_deref(), Some("192.0.2.21"));
     }
-    let lower_third = preset.input_by_key("lower-third").unwrap();
+    let lower_third = preset.input("lower-third").unwrap();
     assert!(preset.source_of(lower_third).is_none());
 }
 
@@ -156,7 +156,7 @@ fn source_of_matches_keys_ignoring_ascii_case() {
     let source = preset.source_of(&preset.inputs[1]).unwrap();
     assert_eq!(source.key, "ABCDEF-01");
     assert_eq!(
-        preset.input_by_key("Abcdef-01").map(|i| i.key.as_str()),
+        preset.input("Abcdef-01").map(|i| i.key.as_str()),
         Some("ABCDEF-01")
     );
 }
@@ -170,7 +170,7 @@ fn titles_do_not_affect_references() {
            </XML>"#,
     )
     .unwrap();
-    let virtual_input = preset.input_by_key("v").unwrap();
+    let virtual_input = preset.input("v").unwrap();
     assert_eq!(virtual_input.title.as_deref(), Some("Not Feed 1 At All"));
     assert_eq!(
         preset.source_of(virtual_input).map(|i| i.key.as_str()),
@@ -222,7 +222,7 @@ fn duplicate_keys_are_counted_in_first_seen_order() {
     .unwrap();
     assert_eq!(preset.duplicate_keys(), vec![("b", 3), ("a", 2)]);
     assert_eq!(
-        preset.input_by_key("b").unwrap().ptz_connection.as_deref(),
+        preset.input("b").unwrap().ptz_connection.as_deref(),
         Some("192.0.2.1")
     );
 }
@@ -235,7 +235,7 @@ fn an_input_without_a_key_is_kept_but_never_looked_up() {
     assert_eq!(preset.inputs[0].key, "");
     assert_eq!(preset.inputs[0].title.as_deref(), Some("No Key"));
     assert_eq!(preset.inputs[1].kind, None);
-    assert!(preset.input_by_key("").is_none());
+    assert!(preset.input("").is_none());
     assert!(preset.duplicate_keys().is_empty());
 }
 

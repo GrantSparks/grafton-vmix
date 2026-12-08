@@ -209,7 +209,7 @@ fn decode_parameter(text: &str) -> Result<String, CommandError> {
 /// holds then. [`InputRef::Preview`] and [`InputRef::Program`] name the
 /// two buses directly.
 ///
-/// [`State::find_input`](crate::State::find_input) resolves a value against
+/// [`State::input`](crate::State::input) resolves a value against
 /// a state document by the same rules. Its documentation says which tokens
 /// are numbers and which are GUIDs, and lists the captures behind each rule.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

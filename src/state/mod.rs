@@ -235,7 +235,7 @@ impl State {
     ///
     /// Collections retain their document order. Inputs may not repeat a
     /// number or key, and overlays, transitions and mixes may not repeat a
-    /// number. Two keys repeat a key when [`State::find_input`] matches
+    /// number. Two keys repeat a key when [`State::input`] matches
     /// them alike, so that it could never select the second of them by its
     /// key: two that spell one GUID, in whichever form and case each is
     /// written, and two that are no GUID and differ only in ASCII case. An
@@ -262,59 +262,58 @@ impl State {
         Ok(Self::from(raw))
     }
 
-    /// The input with this number.
-    #[must_use]
-    pub fn input(&self, number: u32) -> Option<&Input> {
-        self.inputs.iter().find(|input| input.number == number)
-    }
-
-    /// The first input with this nonempty key. Equivalent GUID spellings
-    /// match, and other keys are compared ignoring ASCII case.
-    #[must_use]
-    pub fn input_by_key(&self, key: &str) -> Option<&Input> {
-        self.find_key(InputKey::new(key)?)
-    }
-
-    fn find_key(&self, key: InputKey<'_>) -> Option<&Input> {
-        self.inputs.iter().find(|input| key.matches(&input.key))
-    }
-
-    /// The input an `Input` parameter would select.
+    /// The input an `Input` parameter naming `input` would select, `None`
+    /// when it selects none. A number, a key or a title converts with
+    /// `.into()`, as does an [`Input`] (see [`InputRef`]).
     ///
     /// vMix 29.0.0.47 reads the parameter by what it spells, whichever
-    /// [`InputRef`] variant rendered it. The first of these rules that fits
-    /// the token decides:
+    /// [`InputRef`] variant rendered it, and so does this. The first rule
+    /// that fits the token decides:
     ///
     /// 1. An empty token selects no input.
-    /// 2. A token that is a number selects by number alone. 0 is the input
-    ///    on Preview and -1 the input on Program, as vMix's developer
-    ///    documentation says: "0 can be used for Preview and -1 for Active".
-    ///    Any other number is the input with that number, or none.
-    /// 3. A token that is a GUID selects the input with that key, or none.
-    /// 4. Any other token selects the first input in document order whose
-    ///    title or short title it is, exactly as written: case and white
-    ///    space count.
+    /// 2. A number selects by number alone: 0 is the input on Preview, -1
+    ///    the input on Program, and any other number the input with that
+    ///    number.
+    /// 3. A GUID selects the input with that key.
+    /// 4. Any other token selects the input whose key it is in either ASCII
+    ///    case, and otherwise the first input in document order whose title
+    ///    or short title it is exactly, case and white space included.
     ///
     /// So a title that is a number or a GUID never selects its input.
     ///
-    /// vMix writes every key as a GUID. A document can hold a key that is
-    /// none, as a hand-written one may: a token that is neither a number nor
-    /// a GUID selects the input whose key it is in either ASCII case, and
-    /// goes on to the titles only when no key matches.
-    ///
-    /// # Numbers
-    ///
     /// A token is a number when it is ASCII digits behind a plus sign, a
     /// minus sign or neither, with or without white space before and after,
-    /// and its value fits a signed 32-bit integer. White space is a tab, a
-    /// line feed, a vertical tab, a form feed, a carriage return or a space.
-    /// This is how .NET's `int.TryParse` reads an integer, and every
-    /// captured spelling agrees with it.
+    /// and its value fits a signed 32-bit integer: how .NET's `int.TryParse`
+    /// reads an integer. White space is a tab, a line feed, a vertical tab,
+    /// a form feed, a carriage return or a space.
     ///
-    /// `output-parameters-20261208` sent each spelling as the `Input` of
-    /// `SetOutput2 Value=Input`, whose row in the state document then names
-    /// the input vMix selected. The row showed input 1 for `1`, `+1` and
-    /// `01` (`output2-input`, `output2-input-plus`,
+    /// A token is a GUID when, without any Unicode white space around it, it
+    /// is 32 hexadecimal digits in either case, in one of the five forms
+    /// .NET writes a GUID in. vMix writes a key in the second form, in lower
+    /// case:
+    ///
+    /// ```text
+    /// 4d08c3c4dfd449db9cf06712760c87f8
+    /// 4d08c3c4-dfd4-49db-9cf0-6712760c87f8
+    /// {4d08c3c4-dfd4-49db-9cf0-6712760c87f8}
+    /// (4d08c3c4-dfd4-49db-9cf0-6712760c87f8)
+    /// {0x4d08c3c4,0xdfd4,0x49db,{0x9c,0xf0,0x67,0x12,0x76,0x0c,0x87,0xf8}}
+    /// ```
+    ///
+    /// Spellings no capture sent follow these rules as stated: `+01` between
+    /// spaces is 1, a key in upper case and braces is that key, and a bus
+    /// that holds no input selects none. The .NET parsers may read
+    /// spellings that no capture sent, such as a number followed by NUL
+    /// characters, or the hexadecimal fields of a GUID behind `0X`, in fewer
+    /// digits than a field holds, or with white space among them; each is
+    /// no number and no GUID here, and is read as a title.
+    ///
+    /// # Evidence
+    ///
+    /// Numbers: `output-parameters-20261208` sent each spelling as the
+    /// `Input` of `SetOutput2 Value=Input`, whose row in the state document
+    /// then names the input vMix selected. The row showed input 1 for `1`,
+    /// `+1` and `01` (`output2-input`, `output2-input-plus`,
     /// `output2-input-leading-zero`), for `1` behind a space, a tab, a line
     /// feed, a vertical tab, a form feed or a carriage return
     /// (`output2-input-leading-space`, `output2-input-leading-tab`,
@@ -329,17 +328,18 @@ impl State {
     /// for `-1`, `-01` and `-1` between spaces (`output2-input-minus-one`,
     /// `output2-input-minus-zero-one`, `output2-input-minus-one-in-spaces`):
     /// that function shows the bus itself for the two numbers (see
-    /// [`OutputSource::Input`]). The
-    /// row stayed as it was for `23` among 22 inputs and for `-3`
-    /// (`output2-input-unlisted`, `output2-input-negative`), and for each
-    /// spelling vMix does not read as a number: `1` behind a no-break
-    /// space, `1.0`, `1.5`, `2.5`, `1e0`, `0x1`, `&H1`, `(1)`, `1x` and the
-    /// full-width digit U+FF11 (`output2-input-leading-no-break-space`,
-    /// `output2-input-fraction`, `output2-input-half`,
-    /// `output2-input-next-half`, `output2-input-exponent`,
-    /// `output2-input-hexadecimal`, `output2-input-basic-hexadecimal`,
-    /// `output2-input-parenthesised`, `output2-input-trailing-letter`,
-    /// `output2-input-full-width`).
+    /// [`OutputSource::Input`]). The row stayed as it was for `23` among 22
+    /// inputs and for `-3` (`output2-input-unlisted`,
+    /// `output2-input-negative`), and for each spelling vMix does not read
+    /// as a number: `1` behind a no-break space, `1.0`, `1.5`, `2.5`, `1e0`,
+    /// `0x1`, `&H1`, `(1)`, `1x` and the full-width digit U+FF11
+    /// (`output2-input-leading-no-break-space`, `output2-input-fraction`,
+    /// `output2-input-half`, `output2-input-next-half`,
+    /// `output2-input-exponent`, `output2-input-hexadecimal`,
+    /// `output2-input-basic-hexadecimal`, `output2-input-parenthesised`,
+    /// `output2-input-trailing-letter`, `output2-input-full-width`).
+    /// vMix's developer documentation says of the buses: "0 can be used for
+    /// Preview and -1 for Active".
     ///
     /// `bus-inputs-20261208` shows which inputs 0 and -1 are. With input 3
     /// on Program and input 2 on Preview, `SetVolume` set the level of
@@ -352,7 +352,6 @@ impl State {
     /// changed nothing in any of the six (`volume-input-empty`,
     /// `preview-input-empty`, `cut-direct-input-empty`,
     /// `active-input-empty`, `audio-input-empty`, `overlay-input-empty`).
-    ///
     /// 0 and -1 are the buses of the main mix whichever mix a function
     /// addresses. With input 1 on the Preview of `<mix number="2">` and
     /// input 2 on its Program, `PreviewInput` with `Mix=1` put input 2 on
@@ -371,27 +370,8 @@ impl State {
     /// past the largest 32-bit integer and so no number: with input 23
     /// titled that, it showed input 23 (`title-past-largest-number`).
     ///
-    /// # Keys
-    ///
-    /// A token is a GUID when, without the white space around it, it is 32
-    /// hexadecimal digits in either case, in one of the five forms .NET
-    /// writes a GUID in:
-    ///
-    /// ```text
-    /// 4d08c3c4dfd449db9cf06712760c87f8
-    /// 4d08c3c4-dfd4-49db-9cf0-6712760c87f8
-    /// {4d08c3c4-dfd4-49db-9cf0-6712760c87f8}
-    /// (4d08c3c4-dfd4-49db-9cf0-6712760c87f8)
-    /// {0x4d08c3c4,0xdfd4,0x49db,{0x9c,0xf0,0x67,0x12,0x76,0x0c,0x87,0xf8}}
-    /// ```
-    ///
-    /// White space around a GUID is any Unicode white space, a wider set
-    /// than around a number: a no-break space before a key is dropped, where
-    /// before digits it leaves no number. vMix writes a key in the second
-    /// form, in lower case.
-    ///
-    /// `output-parameters-20261208` sent the key of input 1 in each of the
-    /// five forms, and the row showed input 1 each time
+    /// Keys: `output-parameters-20261208` sent the key of input 1 in each
+    /// of the five forms, and the row showed input 1 each time
     /// (`output2-input-key-without-hyphens`, `output2-input-key`,
     /// `output2-input-key-in-braces`, `output2-input-key-in-parentheses`,
     /// `output2-input-key-hexadecimal-fields`). It showed input 1 too for
@@ -399,21 +379,22 @@ impl State {
     /// space, a tab or a no-break space (`output2-input-key-leading-space`,
     /// `output2-input-key-leading-tab`,
     /// `output2-input-key-leading-no-break-space`) and before a space
-    /// (`output2-input-key-trailing-space`).
+    /// (`output2-input-key-trailing-space`): around a GUID, a no-break space
+    /// is white space, where before digits it leaves no number.
     ///
     /// `added-inputs-20261208` shows that a GUID is never read as a title.
     /// With input 23 titled with the key of input 24, that key showed input
     /// 24, and with input 24 titled with the key of input 23, input 23
     /// (`title-later-key`, `title-earlier-key`). With input 23 titled with
     /// a GUID that is no input's key, the GUID changed nothing
-    /// (`title-unlisted-key`).
+    /// (`title-unlisted-key`). vMix writes every key as a GUID; a key that
+    /// is none, as a hand-written document may hold, is matched before the
+    /// titles by rule 4.
     ///
-    /// # Titles
-    ///
-    /// In `output-parameters-20261208` the title of input 1 showed input 1,
-    /// though it is also the short title of the virtual inputs 6, 7 and 17
-    /// (`output2-input-title`). The same title in the other case, or with a
-    /// space before or after it, changed nothing
+    /// Titles: in `output-parameters-20261208` the title of input 1 showed
+    /// input 1, though it is also the short title of the virtual inputs 6,
+    /// 7 and 17 (`output2-input-title`). The same title in the other case,
+    /// or with a space before or after it, changed nothing
     /// (`output2-input-title-other-case`,
     /// `output2-input-title-leading-space`,
     /// `output2-input-title-trailing-space`), and neither did an empty
@@ -437,33 +418,23 @@ impl State {
     /// (`title-earlier-long-title`). So the earlier input wins, by its title
     /// or by its short title.
     ///
-    /// # What no capture shows
-    ///
     /// No capture combines the spellings of a number or of a key, puts white
     /// space other than a space or a tab after a number, or sends 0 or -1
-    /// while that bus holds no input. For those this follows the rules as
-    /// stated: `+01` between spaces is 1, a key in upper case and braces is
-    /// that key, and a bus that holds no input selects none.
-    ///
-    /// The .NET parsers may read spellings that no capture sent: a number
-    /// followed by NUL characters, or the hexadecimal fields of a GUID
-    /// behind `0X`, in fewer digits than a field holds, or with white space
-    /// among them. Each is no number and no GUID here, and is read as a
-    /// title.
+    /// while that bus holds no input.
     #[must_use]
-    pub fn find_input(&self, input: &InputRef) -> Option<&Input> {
-        let token = input.to_string();
+    pub fn input(&self, input: impl Into<InputRef>) -> Option<&Input> {
+        let token = input.into().to_string();
         if let Some(number) = input_number(&token) {
             return match number {
                 0 => self.preview_input(),
                 -1 => self.program_input(),
                 number => u32::try_from(number)
                     .ok()
-                    .and_then(|number| self.input(number)),
+                    .and_then(|number| self.numbered(number)),
             };
         }
         let key = InputKey::new(&token)?;
-        let matched = self.find_key(key);
+        let matched = self.inputs.iter().find(|input| key.matches(&input.key));
         if key.is_guid() {
             return matched;
         }
@@ -474,32 +445,43 @@ impl State {
         })
     }
 
+    /// The input with this number.
+    fn numbered(&self, number: u32) -> Option<&Input> {
+        self.inputs.iter().find(|input| input.number == number)
+    }
+
     /// The input on Program.
     #[must_use]
     pub fn program_input(&self) -> Option<&Input> {
-        self.program.and_then(|number| self.input(number))
+        self.program.and_then(|number| self.numbered(number))
     }
 
     /// The input on Preview.
     #[must_use]
     pub fn preview_input(&self) -> Option<&Input> {
-        self.preview.and_then(|number| self.input(number))
+        self.preview.and_then(|number| self.numbered(number))
     }
 
-    /// A transition button.
+    /// Transition button `number`, 1 to 4. A
+    /// [`TransitionButton`](crate::function::TransitionButton) converts with
+    /// `.into()`.
     #[must_use]
-    pub fn transition(&self, number: u32) -> Option<&Transition> {
+    pub fn transition(&self, number: impl Into<u32>) -> Option<&Transition> {
+        let number = number.into();
         self.transitions
             .iter()
             .find(|transition| transition.number == number)
     }
 
-    /// The output row for this routable slot.
+    /// The output row with this type and number. An [`OutputSlot`] converts
+    /// with `.into()`; so does an [`OutputId`] built for a row no slot
+    /// routes, such as Output 1.
     #[must_use]
-    pub fn output(&self, slot: OutputSlot) -> Option<&Output> {
+    pub fn output(&self, id: impl Into<OutputId>) -> Option<&Output> {
+        let id = id.into();
         self.outputs
             .iter()
-            .find(|output| output.slot() == Some(slot))
+            .find(|output| output.id().as_ref() == Some(&id))
     }
 
     /// Overlay channel `number`. An
@@ -507,18 +489,19 @@ impl State {
     /// `.into()`; the documents also list channels past 8 (see
     /// [`Overlay::number`]).
     #[must_use]
-    pub fn overlay(&self, number: u32) -> Option<&Overlay> {
+    pub fn overlay(&self, number: impl Into<u32>) -> Option<&Overlay> {
+        let number = number.into();
         self.overlays
             .iter()
             .find(|overlay| overlay.number == number)
     }
 
-    /// The mix the document numbers `number`, one of [`State::mixes`]. The
-    /// main mix is [`State::program`] and [`State::preview`]. A function's
-    /// `Mix` parameter counts from 0, the main mix, so the mix it addresses
-    /// has that parameter plus one for its `number` (see [`Mix::number`]).
+    /// The mix the document numbers `number`, one of [`State::mixes`]. A
+    /// [`MixNumber`] converts with `.into()`. The main mix, number 1, is
+    /// [`State::program`] and [`State::preview`], and is not listed.
     #[must_use]
-    pub fn mix(&self, number: u32) -> Option<&Mix> {
+    pub fn mix(&self, number: impl Into<u32>) -> Option<&Mix> {
+        let number = number.into();
         self.mixes.iter().find(|mix| mix.number == number)
     }
 

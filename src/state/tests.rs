@@ -84,9 +84,12 @@ fn keeps_title_fields_in_document_order_and_the_element_text() {
 #[test]
 fn parses_overlays_transitions_outputs_audio_and_dynamic_slots() {
     let state = State::parse(SAMPLE).unwrap();
-    assert_eq!(state.overlay(1).map(|overlay| overlay.input), Some(None));
-    assert_eq!(state.overlay(2).map(|overlay| overlay.input), Some(Some(3)));
-    let cube = state.transition(2).unwrap();
+    assert_eq!(state.overlay(1u32).map(|overlay| overlay.input), Some(None));
+    assert_eq!(
+        state.overlay(2u32).map(|overlay| overlay.input),
+        Some(Some(3))
+    );
+    let cube = state.transition(2u32).unwrap();
     assert_eq!(cube.effect, Some(TransitionEffect::CubeZoom));
     assert_eq!(cube.duration, Some(Duration::from_secs(1)));
     assert_eq!(state.outputs.len(), 2);
@@ -212,9 +215,9 @@ fn an_unreadable_value_never_fails_the_document() {
     // The input's other values still read.
     assert_eq!(audio.balance, Some(0.0));
     assert_eq!(audio.gain_db, Some(3.0));
-    assert_eq!(state.transition(1).unwrap().duration, None);
+    assert_eq!(state.transition(1u32).unwrap().duration, None);
     assert_eq!(
-        state.transition(2).unwrap().duration,
+        state.transition(2u32).unwrap().duration,
         Some(Duration::from_secs(1))
     );
 }
@@ -296,12 +299,12 @@ fn parses_through_from_str() {
     );
 }
 
-/// The number of the input `find_input` selects for `input`.
+/// The number of the input [`State::input`] selects for `input`.
 fn selected(state: &State, input: impl Into<InputRef>) -> Option<u32> {
-    state.find_input(&input.into()).map(|input| input.number)
+    state.input(input).map(|input| input.number)
 }
 
-/// The number of the input `find_input` selects for `token`, which is the
+/// The number of the input [`State::input`] selects for `token`, which is the
 /// same whichever variant renders the token.
 fn named(state: &State, token: &str) -> Option<u32> {
     let as_title = selected(state, InputRef::Title(token.to_owned()));
@@ -383,11 +386,53 @@ fn titled(title: &str) -> State {
 }
 
 #[test]
+fn lookups_take_the_selectors_functions_take() {
+    use crate::function::{OverlayChannel, TransitionButton};
+
+    let state = State::parse(&SAMPLE.replace(
+        "</vmix>",
+        r#"<mix number="2"><preview>3</preview><active>2</active></mix></vmix>"#,
+    ))
+    .unwrap();
+    assert_eq!(state.input(1).map(|input| input.key.as_str()), Some("k1"));
+    assert_eq!(
+        state.input(&state.inputs[2]).map(|input| input.number),
+        Some(3)
+    );
+    assert_eq!(
+        state
+            .overlay(OverlayChannel::Two)
+            .and_then(|overlay| overlay.input),
+        Some(3)
+    );
+    assert_eq!(
+        state
+            .transition(TransitionButton::Two)
+            .and_then(|button| button.effect.clone()),
+        Some(TransitionEffect::CubeZoom)
+    );
+    let second = MixNumber::try_from(2).unwrap();
+    assert_eq!(state.mix(second).and_then(|mix| mix.preview), Some(3));
+    assert_eq!(state.mix(MixNumber::MAIN), None);
+    // Output 1 has no slot, and its id finds it.
+    let output1 = OutputId {
+        kind: OutputKind::Output,
+        number: 1,
+    };
+    assert_eq!(state.output(output1), Some(&state.outputs[1]));
+    assert_eq!(
+        state.output(OutputSlot::Fullscreen),
+        Some(&state.outputs[0])
+    );
+    assert_eq!(state.output(OutputSlot::Output2), None);
+}
+
+#[test]
 fn finds_inputs_the_way_an_input_parameter_selects_them() {
     let state = State::parse(SAMPLE).unwrap();
     assert_eq!(
         state
-            .find_input(&InputRef::Number(2))
+            .input(InputRef::Number(2))
             .map(|input| input.key.as_str()),
         Some("k2")
     );
@@ -401,7 +446,7 @@ fn finds_inputs_the_way_an_input_parameter_selects_them() {
 }
 
 #[test]
-fn find_input_selects_none_for_an_empty_token() {
+fn input_lookup_selects_none_for_an_empty_token() {
     // `output2-input-empty` in `output-parameters-20261208`, and in
     // `bus-inputs-20261208` `volume-input-empty`, `preview-input-empty`,
     // `cut-direct-input-empty`, `active-input-empty`, `audio-input-empty`
@@ -412,7 +457,7 @@ fn find_input_selects_none_for_an_empty_token() {
 }
 
 #[test]
-fn find_input_reads_a_number_as_vmix_reads_one() {
+fn input_lookup_reads_a_number_as_vmix_reads_one() {
     let state = listing(&[]);
     // In `output-parameters-20261208`: `output2-input`, `output2-input-plus`
     // and `output2-input-leading-zero`; `1` behind a space, a tab, a line
@@ -452,7 +497,7 @@ fn find_input_reads_a_number_as_vmix_reads_one() {
 }
 
 #[test]
-fn find_input_selects_the_buses_by_zero_and_minus_one() {
+fn input_lookup_selects_the_buses_by_zero_and_minus_one() {
     // `volume-input-zero` and `volume-input-minus-one` in
     // `bus-inputs-20261208`, with input 3 on Program and input 2 on Preview:
     // 0 is the input on Preview and -1 the input on Program.
@@ -497,7 +542,7 @@ fn find_input_selects_the_buses_by_zero_and_minus_one() {
 }
 
 #[test]
-fn find_input_never_reads_a_number_as_a_title() {
+fn input_lookup_never_reads_a_number_as_a_title() {
     // In `added-inputs-20261208`, with input 23 titled as the token:
     // `title-later-number` and `title-later-number-behind-zero` showed input
     // 24, and `title-unlisted-number`, where no input is numbered 25, none.
@@ -541,7 +586,7 @@ fn find_input_never_reads_a_number_as_a_title() {
 }
 
 #[test]
-fn find_input_reads_what_is_no_number_as_a_title() {
+fn input_lookup_reads_what_is_no_number_as_a_title() {
     // `title-past-largest-number` in `added-inputs-20261208`: one past the
     // largest 32-bit integer is no number, and showed the input titled so.
     assert_eq!(named(&titled("2147483648"), "2147483648"), Some(23));
@@ -590,7 +635,7 @@ fn find_input_reads_what_is_no_number_as_a_title() {
 }
 
 #[test]
-fn find_input_reads_a_guid_in_each_of_five_forms_as_a_key() {
+fn input_lookup_reads_a_guid_in_each_of_five_forms_as_a_key() {
     let state = listing(&[]);
     // The key of input 1 as `output-parameters-20261208` sent it:
     // `output2-input-key-without-hyphens`, `output2-input-key`,
@@ -639,7 +684,7 @@ fn find_input_reads_a_guid_in_each_of_five_forms_as_a_key() {
 }
 
 #[test]
-fn find_input_never_reads_a_guid_as_a_title() {
+fn input_lookup_never_reads_a_guid_as_a_title() {
     // In `added-inputs-20261208`: `title-later-key`, with input 23 titled
     // with the key of input 24, and `title-earlier-key`, with input 24
     // titled with the key of input 23.
@@ -686,7 +731,7 @@ fn find_input_never_reads_a_guid_as_a_title() {
 }
 
 #[test]
-fn find_input_takes_the_first_input_with_the_title_or_the_short_title() {
+fn input_lookup_takes_the_first_input_with_the_title_or_the_short_title() {
     let state = listing(&[]);
     // `output2-input-title` in `output-parameters-20261208`: the title of
     // input 1, which the later virtual input 6 has for its short title.
@@ -748,7 +793,7 @@ fn find_input_takes_the_first_input_with_the_title_or_the_short_title() {
 }
 
 #[test]
-fn find_input_matches_a_key_that_is_no_guid_before_any_title() {
+fn input_lookup_matches_a_key_that_is_no_guid_before_any_title() {
     // vMix writes every key as a GUID, so no capture shows such a key.
     let state = State::parse(
         r#"<vmix><inputs><input key="k1" number="1" title="Same"/><input key="Same" number="2" title="k3"/><input key="k3" number="3" title="Same"/><input key="É" number="4" title="same"/><input key="k5" number="5" title="Other"/><input key="k6" number="6" title="Other"/></inputs></vmix>"#,
@@ -807,14 +852,14 @@ fn an_input_converts_to_its_key_or_else_its_number_or_else_its_title() {
         InputRef::Title("C".into())
     );
     for input in &state.inputs[..3] {
-        assert_eq!(state.find_input(&input.into()), Some(input));
+        assert_eq!(state.input(input), Some(input));
     }
     // An input with nothing to name it converts to a token that selects none.
     assert_eq!(
         InputRef::from(&state.inputs[3]),
         InputRef::Title(String::new())
     );
-    assert_eq!(state.find_input(&(&state.inputs[3]).into()), None);
+    assert_eq!(state.input(&state.inputs[3]), None);
 }
 
 #[test]
@@ -910,7 +955,10 @@ fn the_captured_shape_parses_in_full() {
     assert_eq!(state.inputs.len(), 5);
     assert_eq!((state.program, state.preview), (Some(1), Some(2)));
     assert_eq!(state.tally().as_str(), "12001");
-    assert_eq!(state.overlay(2).and_then(|overlay| overlay.input), Some(5));
+    assert_eq!(
+        state.overlay(2u32).and_then(|overlay| overlay.input),
+        Some(5)
+    );
     assert_eq!(state.inputs[4].fields.len(), 2);
     assert_eq!(state.dynamic, Dynamic::default());
 }
@@ -972,8 +1020,8 @@ fn out_of_range_and_non_finite_numbers_read_as_absent_or_default() {
         [None; 5]
     );
     assert_eq!(audio.muted, Some(false));
-    assert_eq!(state.overlay(1).unwrap().input, None);
-    assert_eq!(state.transition(1).unwrap().duration, None);
+    assert_eq!(state.overlay(1u32).unwrap().input, None);
+    assert_eq!(state.transition(1u32).unwrap().duration, None);
     let master = state.audio.master.unwrap();
     assert_eq!(
         [
@@ -1011,7 +1059,7 @@ fn values_are_read_through_surrounding_whitespace() {
     assert_eq!(audio.muted, Some(true));
     assert_eq!(audio.amplitude, Some(6.25));
     assert_eq!(audio.buses, [MixBus::Master, MixBus::Aux(AudioBus::A)]);
-    assert_eq!(state.overlay(1).unwrap().input, Some(3));
+    assert_eq!(state.overlay(1u32).unwrap().input, Some(3));
 }
 
 #[test]
@@ -1251,7 +1299,7 @@ fn unique_state_rejects_duplicate_input_keys_but_accepts_repeated_titles() {
     assert_eq!(selected(&state, InputRef::Key("Cam-1".into())), Some(1));
     assert_eq!(selected(&state, InputRef::Key("cam-2".into())), Some(2));
 
-    // A key repeats when `find_input` could not tell the two inputs apart
+    // A key repeats when `State::input` could not tell the two inputs apart
     // by it: as written, through surrounding whitespace, or in another
     // ASCII case. The error names the key as its first input spells it.
     for key in ["Cam-1", " Cam-1 ", "cam-1", "CAM-1"] {
@@ -1280,14 +1328,14 @@ fn unique_state_rejects_duplicate_input_keys_but_accepts_repeated_titles() {
         r#"duplicate vMix state input key "cam-1""#
     );
 
-    // Only ASCII letters match in either case, as in `find_input`.
+    // Only ASCII letters match in either case, as in `State::input`.
     let accented =
         make_document(r#"<input number="1" key="É"/><input number="2" key="é"/>"#.to_owned());
     let state = State::parse_unique(&accented).unwrap();
     assert_eq!(selected(&state, InputRef::Key("é".into())), Some(2));
 
     // Two keys that spell one GUID repeat a key, in whichever form and
-    // case each is written: `find_input` reads each as that GUID, and
+    // case each is written: `State::input` reads each as that GUID, and
     // selects the first input by either.
     let guid = "4d08c3c4-dfd4-49db-9cf0-6712760c87f8";
     for spelling in [
@@ -1549,8 +1597,8 @@ fn parses_the_other_mixes() {
             },
         ]
     );
-    assert_eq!(state.mix(3).and_then(|mix| mix.program), Some(4));
-    assert_eq!(state.mix(4), None);
+    assert_eq!(state.mix(3u32).and_then(|mix| mix.program), Some(4));
+    assert_eq!(state.mix(4u32), None);
 }
 
 #[test]
@@ -1730,7 +1778,7 @@ Max
     assert_eq!(input.text, "  text  ");
     assert_eq!(input.fields[0].name, "Headline.Text");
     assert_eq!(input.fields[0].value, " Hello ");
-    let transition = state.transition(1).unwrap();
+    let transition = state.transition(1u32).unwrap();
     assert_eq!(transition.effect, Some(TransitionEffect::Fade));
     assert_eq!(transition.duration, Some(Duration::from_millis(500)));
     let output = &state.outputs[0];
@@ -1759,7 +1807,7 @@ fn markup_inside_a_value_reads_as_the_direct_text() {
         (fields[0].value.as_str(), fields[1].value.as_str()),
         ("xy", "")
     );
-    assert_eq!(state.overlay(1).unwrap().input, Some(1));
+    assert_eq!(state.overlay(1u32).unwrap().input, Some(1));
     assert_eq!(state.dynamic.values[0], "ac");
     assert_eq!(state.dynamic.inputs[0], "");
     assert_eq!(state.version, "29");
@@ -1842,7 +1890,7 @@ fn durations_of(state: &State) -> Vec<Option<Duration>> {
     vec![
         input.position,
         input.duration,
-        state.transition(1).unwrap().duration,
+        state.transition(1u32).unwrap().duration,
     ]
 }
 

@@ -49,7 +49,7 @@
 //!        </XML>"#,
 //! )?;
 //!
-//! let wide = preset.input_by_key("virtual-1").ok_or("missing input")?;
+//! let wide = preset.input("virtual-1").ok_or("missing input")?;
 //! assert_eq!(wide.kind, Some(InputKind::Virtual));
 //! let reference = wide.source_reference().ok_or("no reference")?;
 //! assert_eq!(reference.field, ReferenceField::VirtualInputKey);
@@ -101,10 +101,12 @@ impl Preset {
         Ok(Self::from(raw))
     }
 
-    /// The first input with this nonempty key. Equivalent GUID spellings
-    /// match, and other keys are compared ignoring ASCII case.
+    /// The first input with this key, `None` for an empty key. Two
+    /// spellings of one GUID match, in whichever form and case each is
+    /// written, and other keys are compared ignoring ASCII case. Preset
+    /// inputs have no number, so the key is how to find one.
     #[must_use]
-    pub fn input_by_key(&self, key: &str) -> Option<&PresetInput> {
+    pub fn input(&self, key: &str) -> Option<&PresetInput> {
         let key = InputKey::new(key)?;
         self.inputs.iter().find(|input| key.matches(&input.key))
     }
@@ -112,7 +114,7 @@ impl Preset {
     /// Keys used by more than one input, each with its count, in first-seen
     /// order.
     ///
-    /// Uses the same comparison as [`Self::input_by_key`] and reports each key
+    /// Uses the same comparison as [`Self::input`] and reports each key
     /// as its first input spells it. Inputs without a key are not counted.
     #[must_use]
     pub fn duplicate_keys(&self) -> Vec<(&str, usize)> {
@@ -141,7 +143,7 @@ impl Preset {
     #[must_use]
     pub fn source_of(&self, input: &PresetInput) -> Option<&PresetInput> {
         let reference = input.source_reference()?;
-        self.input_by_key(&reference.key)
+        self.input(&reference.key)
     }
 }
 

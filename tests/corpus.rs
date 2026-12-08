@@ -16,7 +16,7 @@
 //!
 //! The model's values are checked against an independent walk of each
 //! document, [`State::tally`] against the tally lines vMix sent with the
-//! documents in the capture transcripts, and [`State::find_input`] against
+//! documents in the capture transcripts, and [`State::input`] against
 //! what vMix put on output 2 for each `Input` the transcripts sent
 //! `SetOutput2 Value=Input`.
 
@@ -1465,7 +1465,7 @@ fn output2(state: &State) -> TestResult<&Output> {
 }
 
 #[test]
-fn find_input_selects_the_input_vmix_selected() -> TestResult {
+fn state_input_selects_the_input_vmix_selected() -> TestResult {
     let requests = input_requests()?;
     for request in &requests {
         let InputRequest {
@@ -1493,7 +1493,7 @@ fn find_input_selects_the_input_vmix_selected() -> TestResult {
                 _ => return Err(format!("{at}: output 2 became {row:?}").into()),
             }
         };
-        assert_eq!(before.find_input(input), selected, "{at}: {input:?}");
+        assert_eq!(before.input(input.clone()), selected, "{at}: {input:?}");
     }
     assert_eq!(
         requests.len(),

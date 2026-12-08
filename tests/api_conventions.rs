@@ -385,11 +385,13 @@ fn state_and_preset_share_key_identity_and_can_be_built_directly() {
         ("", None),
     ] {
         assert_eq!(
-            state.input_by_key(query).map(|input| input.key.as_str()),
+            state
+                .input(grafton_vmix::InputRef::Key(query.into()))
+                .map(|input| input.key.as_str()),
             expected
         );
         assert_eq!(
-            preset.input_by_key(query).map(|input| input.key.as_str()),
+            preset.input(query).map(|input| input.key.as_str()),
             expected
         );
     }
@@ -407,8 +409,8 @@ fn addressed_inputs_and_replay_selectors_are_sent_as_supplied() {
     use grafton_vmix::{Function, InputRef, State};
 
     let state = State::parse(r#"<vmix><inputs><input number="1" /><input number="2" /></inputs><active>1</active><preview>2</preview></vmix>"#).unwrap();
-    assert_eq!(state.find_input(&InputRef::Preview), state.preview_input());
-    assert_eq!(state.find_input(&InputRef::Program), state.program_input());
+    assert_eq!(state.input(InputRef::Preview), state.preview_input());
+    assert_eq!(state.input(InputRef::Program), state.program_input());
     assert_eq!(
         Function::set_volume(InputRef::Preview, 50).to_string(),
         "SetVolume Input=0&Value=50"
