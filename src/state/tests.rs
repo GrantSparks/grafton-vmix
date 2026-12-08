@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use super::*;
+use crate::StructureError;
 use crate::function::AudioBus;
 
 const SAMPLE: &str = r#"<vmix><version>29.0.0.47</version><edition>Max</edition><preset>C:\Shows\show.vmix</preset><inputs><input key="k1" number="1" type="NDI" title="Cam 1" shortTitle="Cam 1" state="Running" position="0" duration="0" loop="False" muted="False" volume="6.25" balance="0" solo="False" soloPFL="False" audiobusses="MA" meterF1="0.5" meterF2="0.25" gainDb="3" selectedIndex="0">Cam 1</input><input key="k2" number="2" type="Colour" title="Black" shortTitle="Black" state="Paused" position="1500" duration="60000" loop="True">Black</input><input key="k3" number="3" type="GT" title="Lower third" shortTitle="Lower third" state="Running" position="0" duration="0" loop="False">lower.gtzip<text index="0" name="Headline.Text">Hello</text><color index="0" name="Backdrop.Fill.Color">#173E5A</color><text index="1" name="Sub.Text">World</text></input></inputs><outputs><output type="fullscreen" number="1" source="Output" /><output type="output" number="1" source="Output" ndi="True" /></outputs><overlays><overlay number="1" /><overlay number="2">3</overlay></overlays><preview>2</preview><active>1</active><fadeToBlack>False</fadeToBlack><transitions><transition number="1" effect="Fade" duration="500" /><transition number="2" effect="CubeZoom" duration="1000" /></transitions><recording>True</recording><external>False</external><streaming>False</streaming><playList>False</playList><multiCorder>False</multiCorder><fullscreen>False</fullscreen><audio><master volume="31.64063" muted="True" meterF1="0.1" meterF2="0.2" headphonesVolume="100" /></audio><dynamic><input1>k1</input1><input2></input2><input3></input3><input4></input4><value1>x</value1><value2></value2><value3></value3><value4></value4></dynamic></vmix>"#;
@@ -1079,7 +1080,7 @@ fn the_first_of_repeated_elements_wins() {
 }
 
 #[test]
-fn unique_state_rejects_nonadjacent_single_value_elements() {
+fn strict_state_rejects_nonadjacent_single_value_elements() {
     for element in [
         "version",
         "edition",
@@ -1102,20 +1103,17 @@ fn unique_state_rejects_nonadjacent_single_value_elements() {
     ] {
         let xml = format!("<vmix><{element}/><ignored/><{element}/></vmix>");
         assert!(State::parse(&xml).is_ok(), "{element}");
-        let error = State::parse_unique(&xml).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            format!("duplicate vMix state element {element}")
-        );
+        let error = State::parse_strict(&xml).unwrap_err();
+        assert_eq!(error.to_string(), format!("duplicate element {element}"));
     }
 }
 
 #[test]
-fn unique_state_counts_both_playlist_spellings_as_one_field() {
+fn strict_state_counts_both_playlist_spellings_as_one_field() {
     let canonical = "<vmix><playList>True</playList></vmix>";
     let alternate = "<vmix><playlist>True</playlist></vmix>";
-    assert_eq!(State::parse_unique(canonical).unwrap().playlist, Some(true));
-    assert_eq!(State::parse_unique(alternate).unwrap().playlist, Some(true));
+    assert_eq!(State::parse_strict(canonical).unwrap().playlist, Some(true));
+    assert_eq!(State::parse_strict(alternate).unwrap().playlist, Some(true));
 
     for repeated in [
         "<playlist>False</playlist><ignored/><playList>True</playList>",
@@ -1124,14 +1122,14 @@ fn unique_state_counts_both_playlist_spellings_as_one_field() {
         let xml = format!("<vmix>{repeated}</vmix>");
         assert!(State::parse(&xml).is_ok());
         assert_eq!(
-            State::parse_unique(&xml).unwrap_err().to_string(),
-            "duplicate vMix state element playList"
+            State::parse_strict(&xml).unwrap_err().to_string(),
+            "duplicate element playList"
         );
     }
 }
 
 #[test]
-fn unique_state_rejects_repeated_nested_single_value_elements() {
+fn strict_state_rejects_repeated_nested_single_value_elements() {
     for (xml, path) in [
         (
             "<audio><master/><ignored/><master/></audio>",
@@ -1157,29 +1155,26 @@ fn unique_state_rejects_repeated_nested_single_value_elements() {
     ] {
         let document = format!("<vmix>{xml}</vmix>");
         assert!(State::parse(&document).is_ok());
-        let error = State::parse_unique(&document).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            format!("duplicate vMix state element {path}")
-        );
+        let error = State::parse_strict(&document).unwrap_err();
+        assert_eq!(error.to_string(), format!("duplicate element {path}"));
     }
 }
 
 #[test]
-fn child_markup_cannot_join_parts_of_a_program_input_number_in_unique_state() {
+fn child_markup_cannot_join_parts_of_a_program_input_number_in_strict_state() {
     let xml = "<vmix><active>1<x/>2</active><inputs><input number=\"1\"/><input number=\"12\"/></inputs></vmix>";
     let state = State::parse(xml).unwrap();
     assert!(state.input(1).is_some());
     assert!(state.input(12).is_some());
     assert_eq!(state.program, Some(12));
     assert_eq!(
-        State::parse_unique(xml).unwrap_err().to_string(),
-        "vMix state element active contains a child element"
+        State::parse_strict(xml).unwrap_err().to_string(),
+        "element active contains a child element"
     );
 }
 
 #[test]
-fn unique_state_rejects_child_elements_in_modeled_scalar_text() {
+fn strict_state_rejects_child_elements_in_modeled_scalar_text() {
     for (xml, path) in [
         ("<preview><x>1</x></preview>", "preview"),
         ("<preset>file<x/>.vmix</preset>", "preset"),
@@ -1214,25 +1209,25 @@ fn unique_state_rejects_child_elements_in_modeled_scalar_text() {
     ] {
         let document = format!("<vmix>{xml}</vmix>");
         assert!(State::parse(&document).is_ok());
-        let error = State::parse_unique(&document).unwrap_err();
+        let error = State::parse_strict(&document).unwrap_err();
         assert_eq!(
             error.to_string(),
-            format!("vMix state element {path} contains a child element")
+            format!("element {path} contains a child element")
         );
     }
 }
 
 #[test]
-fn unique_state_joins_text_and_cdata_with_only_comments_between() {
+fn strict_state_joins_text_and_cdata_with_only_comments_between() {
     let xml = "<vmix><active>1<![CDATA[2]]><!-- ignored -->3</active><dynamic><value1>in<![CDATA[put]]></value1></dynamic></vmix>";
-    let state = State::parse_unique(xml).unwrap();
+    let state = State::parse_strict(xml).unwrap();
     assert_eq!(state, State::parse(xml).unwrap());
     assert_eq!(state.program, Some(123));
     assert_eq!(state.dynamic.values[0], "input");
 }
 
 #[test]
-fn unique_state_keeps_collections_and_skips_unknown_elements() {
+fn strict_state_keeps_collections_and_skips_unknown_elements() {
     let xml = r#"<vmix>
         <active>1</active>
         <ignored><active>9</active><active>7</active></ignored>
@@ -1244,7 +1239,7 @@ fn unique_state_keeps_collections_and_skips_unknown_elements() {
         <mix number="2"><active>2</active><preview>1</preview></mix>
         <mix number="3"><active>1</active><preview>2</preview></mix>
     </vmix>"#;
-    let state = State::parse_unique(xml).unwrap();
+    let state = State::parse_strict(xml).unwrap();
     assert_eq!(state, State::parse(xml).unwrap());
     assert_eq!(state.program, Some(1));
     assert_eq!(state.inputs.len(), 2);
@@ -1254,11 +1249,11 @@ fn unique_state_keeps_collections_and_skips_unknown_elements() {
     assert_eq!(state.transitions.len(), 2);
     assert_eq!(state.outputs.len(), 2);
     assert_eq!(state.mixes.len(), 2);
-    assert_eq!(State::parse_unique(SAMPLE), State::parse(SAMPLE));
+    assert_eq!(State::parse_strict(SAMPLE), State::parse(SAMPLE));
 }
 
 #[test]
-fn unique_state_rejects_adjacent_and_separated_duplicate_numbers() {
+fn strict_state_rejects_adjacent_and_separated_duplicate_numbers() {
     for (open, element, close) in [
         ("<inputs>", "input", "</inputs>"),
         ("<overlays>", "overlay", "</overlays>"),
@@ -1271,29 +1266,29 @@ fn unique_state_rejects_adjacent_and_separated_duplicate_numbers() {
         let make_document = |entries| format!("<vmix>{open}{entries}{close}</vmix>");
         let distinct_document = make_document(format!("{first}{distinct}"));
         assert_eq!(
-            State::parse_unique(&distinct_document),
+            State::parse_strict(&distinct_document),
             State::parse(&distinct_document)
         );
         for between in ["", &distinct] {
             let document = make_document(format!("{first}{between}{repeated}"));
             assert!(State::parse(&document).is_ok());
             assert_eq!(
-                State::parse_unique(&document).unwrap_err().to_string(),
-                format!("duplicate vMix state {element} number 2")
+                State::parse_strict(&document).unwrap_err().to_string(),
+                format!("duplicate {element} number 2")
             );
         }
     }
 }
 
 #[test]
-fn unique_state_rejects_duplicate_input_keys_but_accepts_repeated_titles() {
+fn strict_state_rejects_duplicate_input_keys_but_accepts_repeated_titles() {
     let rows = [
         r#"<input number="1" key="Cam-1" title="Camera"/>"#,
         r#"<input number="2" key="Cam-2" title="Camera"/>"#,
     ];
     let make_document = |entries| format!("<vmix><inputs>{entries}</inputs></vmix>");
     let document = make_document(rows.concat());
-    let state = State::parse_unique(&document).unwrap();
+    let state = State::parse_strict(&document).unwrap();
     assert_eq!(state, State::parse(&document).unwrap());
     assert_eq!(selected(&state, InputRef::Title("Camera".into())), Some(1));
     assert_eq!(selected(&state, InputRef::Key("Cam-1".into())), Some(1));
@@ -1313,8 +1308,8 @@ fn unique_state_rejects_duplicate_input_keys_but_accepts_repeated_titles() {
                 "{key:?}"
             );
             assert_eq!(
-                State::parse_unique(&document).unwrap_err().to_string(),
-                r#"duplicate vMix state input key "Cam-1""#,
+                State::parse_strict(&document).unwrap_err().to_string(),
+                r#"duplicate input key "Cam-1""#,
                 "{key:?}"
             );
         }
@@ -1324,14 +1319,14 @@ fn unique_state_rejects_duplicate_input_keys_but_accepts_repeated_titles() {
         rows[0].replace(r#"number="1""#, r#"number="2""#)
     ));
     assert_eq!(
-        State::parse_unique(&lower_first).unwrap_err().to_string(),
-        r#"duplicate vMix state input key "cam-1""#
+        State::parse_strict(&lower_first).unwrap_err().to_string(),
+        r#"duplicate input key "cam-1""#
     );
 
     // Only ASCII letters match in either case, as in `State::input`.
     let accented =
         make_document(r#"<input number="1" key="É"/><input number="2" key="é"/>"#.to_owned());
-    let state = State::parse_unique(&accented).unwrap();
+    let state = State::parse_strict(&accented).unwrap();
     assert_eq!(selected(&state, InputRef::Key("é".into())), Some(2));
 
     // Two keys that spell one GUID repeat a key, in whichever form and
@@ -1356,8 +1351,8 @@ fn unique_state_rejects_duplicate_input_keys_but_accepts_repeated_titles() {
             "{spelling:?}"
         );
         assert_eq!(
-            State::parse_unique(&document).unwrap_err().to_string(),
-            format!("duplicate vMix state input key {guid:?}"),
+            State::parse_strict(&document).unwrap_err().to_string(),
+            format!("duplicate input key {guid:?}"),
             "{spelling:?}"
         );
     }
@@ -1365,20 +1360,20 @@ fn unique_state_rejects_duplicate_input_keys_but_accepts_repeated_titles() {
     let distinct = make_document(format!(
         r#"<input number="1" key="{guid}"/><input number="2" key="4d08c3c4-dfd4-49db-9cf0-6712760c87f9"/><input number="3" key="{guid}x"/>"#
     ));
-    let state = State::parse_unique(&distinct).unwrap();
+    let state = State::parse_strict(&distinct).unwrap();
     assert_eq!(selected(&state, InputRef::Key(guid.into())), Some(1));
     assert_eq!(selected(&state, InputRef::Key(format!("{guid}x"))), Some(3));
 }
 
 #[test]
-fn unique_state_checks_output_type_and_number_together() {
+fn strict_state_checks_output_type_and_number_together() {
     let first = r#"<output type="fullscreen" number="1"/>"#;
     let another_type = r#"<output type="output" number="1"/>"#;
     let another_number = r#"<output type="fullscreen" number="2"/>"#;
     let repeated = r#"<output type=" fullscreen " number="01"/>"#;
     let make_document = |entries| format!("<vmix><outputs>{entries}</outputs></vmix>");
     let document = make_document(format!("{first}{another_type}{another_number}"));
-    let state = State::parse_unique(&document).unwrap();
+    let state = State::parse_strict(&document).unwrap();
     assert_eq!(state, State::parse(&document).unwrap());
     assert_eq!(state.outputs.len(), 3);
 
@@ -1386,14 +1381,39 @@ fn unique_state_checks_output_type_and_number_together() {
         let document = make_document(format!("{first}{between}{repeated}"));
         assert!(State::parse(&document).is_ok());
         assert_eq!(
-            State::parse_unique(&document).unwrap_err().to_string(),
-            r#"duplicate vMix state output type "fullscreen" number 1"#
+            State::parse_strict(&document).unwrap_err().to_string(),
+            "duplicate output fullscreen 1"
         );
     }
 }
 
 #[test]
-fn unique_state_does_not_compare_missing_or_unreadable_identifiers() {
+fn strict_state_compares_output_types_as_lookups_read_them() {
+    let make_document = |entries| format!("<vmix><outputs>{entries}</outputs></vmix>");
+    // A recognised type reads the same in any case, so `State::output`
+    // could never find the second of these.
+    let document =
+        make_document(r#"<output type="Output" number="2"/><output type="output" number="2"/>"#);
+    assert_eq!(
+        State::parse_strict(&document),
+        Err(StateError::Structure(StructureError::DuplicateOutput(
+            OutputId {
+                kind: OutputKind::Output,
+                number: 2,
+            }
+        )))
+    );
+    // An unrecognised type is kept as written, so these are two outputs.
+    let document =
+        make_document(r#"<output type="Stream" number="1"/><output type="stream" number="1"/>"#);
+    let state = State::parse_strict(&document).unwrap();
+    for output in &state.outputs {
+        assert_eq!(state.output(output.id().unwrap()), Some(output));
+    }
+}
+
+#[test]
+fn strict_state_does_not_compare_missing_or_unreadable_identifiers() {
     let document = r#"<vmix>
         <inputs><input/><input number="bad" key=" "/><input number="0"/></inputs>
         <overlays><overlay/><overlay number="bad"/><overlay number="0"/></overlays>
@@ -1404,7 +1424,7 @@ fn unique_state_does_not_compare_missing_or_unreadable_identifiers() {
             <output number="1"/><output type=" " number="1"/>
         </outputs>
     </vmix>"#;
-    let state = State::parse_unique(document).unwrap();
+    let state = State::parse_strict(document).unwrap();
     assert_eq!(state, State::parse(document).unwrap());
     assert_eq!(state.inputs.len(), 3);
     assert_eq!(state.outputs.len(), 5);
@@ -2236,14 +2256,14 @@ fn state_errors_expose_the_conflicting_field_or_identifier() {
         ),
         (
             r#"<outputs><output type="output" number="2" /><output type="output" number="2" /></outputs>"#,
-            StructureError::DuplicateOutput {
-                output_type: "output".into(),
+            StructureError::DuplicateOutput(OutputId {
+                kind: OutputKind::Output,
                 number: 2,
-            },
+            }),
         ),
     ] {
         assert_eq!(
-            State::parse_unique(&format!("<vmix>{body}</vmix>")),
+            State::parse_strict(&format!("<vmix>{body}</vmix>")),
             Err(StateError::Structure(error))
         );
     }

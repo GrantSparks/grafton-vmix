@@ -43,7 +43,10 @@ const NO_JSON: &[(&str, &str)] = &[
     ("PresetError", "a preset document failure"),
     ("StartError", "a simulator startup failure"),
     ("StateError", "a state document failure"),
-    ("StructureError", "a state document structural conflict"),
+    (
+        "StructureError",
+        "a structural conflict in a state or preset document",
+    ),
     ("TallyError", "a tally parse failure"),
     ("WaitError", "a simulator wait failure"),
     ("XmlError", "an XML document failure"),
@@ -363,9 +366,9 @@ fn identifiers_share_number_display_and_ordering_conventions() {
 #[test]
 fn state_and_preset_share_key_identity_and_can_be_built_directly() {
     use grafton_vmix::{
-        State,
-        preset::{Preset, PresetInput},
-        state::Input,
+        State, StructureError,
+        preset::{Preset, PresetError, PresetInput},
+        state::{Input, StateError},
     };
     let mut state = State::default();
     let mut preset = Preset::default();
@@ -396,12 +399,26 @@ fn state_and_preset_share_key_identity_and_can_be_built_directly() {
             expected
         );
     }
-    let mut duplicate = PresetInput::default();
-    duplicate.key = "4D08C3C4DFD449DB9CF06712760C87F8".into();
-    preset.inputs.push(duplicate);
+    // Strict parsing refuses, in either document, two keys a lookup cannot
+    // tell apart, naming the key as the first input spells it.
+    let keys = [
+        "4d08c3c4-dfd4-49db-9cf0-6712760c87f8",
+        "4D08C3C4DFD449DB9CF06712760C87F8",
+    ];
+    let duplicate = StructureError::DuplicateInputKey(keys[0].into());
     assert_eq!(
-        preset.duplicate_keys(),
-        [("4d08c3c4-dfd4-49db-9cf0-6712760c87f8", 2)]
+        Preset::parse_strict(&format!(
+            r#"<XML><Input Key="{}"/><Input Key="{}"/></XML>"#,
+            keys[0], keys[1]
+        )),
+        Err(PresetError::Structure(duplicate.clone()))
+    );
+    assert_eq!(
+        State::parse_strict(&format!(
+            r#"<vmix><inputs><input key="{}"/><input key="{}"/></inputs></vmix>"#,
+            keys[0], keys[1]
+        )),
+        Err(StateError::Structure(duplicate))
     );
 }
 

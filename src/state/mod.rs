@@ -210,7 +210,7 @@ impl State {
     /// read.
     /// The playlist accepts both `<playList>` and `<playlist>` and
     /// prefers `<playList>` when both are present. Use
-    /// [`State::parse_unique`] to reject repeated single-value elements,
+    /// [`State::parse_strict`] to reject repeated single-value elements,
     /// child elements inside scalar text fields, and duplicate collection
     /// identifiers.
     ///
@@ -222,7 +222,8 @@ impl State {
         Self::parse_document(document, false)
     }
 
-    /// Parse an `XML` state document with unique fields and identifiers.
+    /// Parse an `XML` state document whose fields and identifiers are
+    /// unique.
     ///
     /// Uniqueness applies to modeled children of `<vmix>` with a single
     /// value, the master and each lettered bus in `<audio>`, individual
@@ -240,7 +241,8 @@ impl State {
     /// them alike, so that it could never select the second of them by its
     /// key: two that spell one GUID, in whichever form and case each is
     /// written, and two that are no GUID and differ only in ASCII case. An
-    /// output is identified by its type and number together.
+    /// output is identified by its [`OutputId`], so two outputs repeat one
+    /// when [`State::output`] could never find the second.
     /// Input titles can repeat. Identifiers use the same normalization as
     /// [`State::parse`], and missing or unreadable identifiers are skipped
     /// by the uniqueness check. Missing values, unreadable values and
@@ -248,16 +250,17 @@ impl State {
     ///
     /// # Errors
     ///
-    /// Fails on the same documents as [`State::parse`] and on documents
-    /// that repeat a modeled single-value element or collection identifier,
-    /// or put child elements inside a modeled text-only field.
-    pub fn parse_unique(document: &str) -> Result<Self, StateError> {
+    /// Fails on the same documents as [`State::parse`], and with
+    /// [`StateError::Structure`] on documents that repeat a modeled
+    /// single-value element or collection identifier, or put child elements
+    /// inside a modeled text-only field.
+    pub fn parse_strict(document: &str) -> Result<Self, StateError> {
         Self::parse_document(document, true)
     }
 
-    fn parse_document(document: &str, unique: bool) -> Result<Self, StateError> {
+    fn parse_document(document: &str, strict: bool) -> Result<Self, StateError> {
         let raw: xml::RawState = crate::xml::parse(document, "vmix")?;
-        if unique && let Some(error) = raw.structure_error() {
+        if strict && let Some(error) = raw.structure_error() {
             return Err(error.into());
         }
         Ok(Self::from(raw))
@@ -1476,47 +1479,16 @@ pub fn amplitude_to_level(amplitude: f64) -> f64 {
 }
 
 /// The vMix state document failed [`State::parse`] or
-/// [`State::parse_unique`].
+/// [`State::parse_strict`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum StateError {
     /// The XML could not be read as a state document.
     #[error("{0}")]
     Xml(#[from] crate::XmlError),
-    /// The document failed the checks in [`State::parse_unique`].
+    /// The document failed the checks in [`State::parse_strict`].
     #[error("{0}")]
-    Structure(#[from] StructureError),
-}
-
-/// A structural conflict in a vMix state document.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
-pub enum StructureError {
-    /// A single-value element was repeated. Holds the element path.
-    #[error("duplicate vMix state element {0}")]
-    DuplicateElement(String),
-    /// A text-only field contains markup. Holds the element path.
-    #[error("vMix state element {0} contains a child element")]
-    ChildElement(String),
-    /// A numbered collection contains a repeated number.
-    #[error("duplicate vMix state {collection} number {number}")]
-    DuplicateNumber {
-        /// The name of the collection.
-        collection: &'static str,
-        /// The number that was repeated.
-        number: u32,
-    },
-    /// Two inputs have the same key.
-    #[error("duplicate vMix state input key {0:?}")]
-    DuplicateInputKey(String),
-    /// Two outputs have the same type and number.
-    #[error("duplicate vMix state output type {output_type:?} number {number}")]
-    DuplicateOutput {
-        /// The repeated output's type.
-        output_type: String,
-        /// The repeated output's number.
-        number: u32,
-    },
+    Structure(#[from] crate::StructureError),
 }
 
 #[cfg(test)]

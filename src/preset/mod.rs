@@ -61,11 +61,11 @@
 
 mod xml;
 
-use std::{collections::HashMap, str::FromStr};
+use std::str::FromStr;
 
 use crate::input_key::InputKey;
 use crate::state::InputKind;
-use crate::xml::{identifier, identifier_text};
+use crate::xml::{StructureError, duplicate_input_key, identifier, identifier_text};
 
 /// The key vMix writes in a reference field that refers to no input.
 pub const NULL_KEY: &str = "00000000-0000-0000-0000-000000000000";
@@ -79,7 +79,8 @@ pub const NULL_KEY: &str = "00000000-0000-0000-0000-000000000000";
 #[non_exhaustive]
 pub struct Preset {
     /// The `<Version>` element's direct text, `None` when it is absent or
-    /// blank. A repeated `<Version>` reads as the first.
+    /// blank. A repeated `<Version>` reads as the first, and fails
+    /// [`Preset::parse_strict`].
     pub version: Option<String>,
     /// Every top-level `<Input>`, in document order.
     pub inputs: Vec<PresetInput>,
@@ -101,6 +102,34 @@ impl Preset {
         Ok(Self::from(raw))
     }
 
+    /// Parse a preset as [`Preset::parse`] does, refusing one that repeats
+    /// `<Version>` or gives two inputs one key.
+    ///
+    /// Two keys are one key when [`Preset::input`] matches them alike, so
+    /// that it could never find the second of them: two that spell one
+    /// GUID, in whichever form and case each is written, and two that are no
+    /// GUID and differ only in ASCII case. Inputs without a key are not
+    /// compared.
+    ///
+    /// # Errors
+    ///
+    /// Fails on the documents [`Preset::parse`] refuses, and with
+    /// [`PresetError::Structure`] holding
+    /// [`StructureError::DuplicateElement`] for a repeated `<Version>`, or
+    /// [`StructureError::DuplicateInputKey`] naming the key as the first of
+    /// its inputs spells it.
+    pub fn parse_strict(xml: &str) -> Result<Self, PresetError> {
+        let raw: xml::RawPreset = crate::xml::parse(xml, "XML")?;
+        if raw.version.repeated {
+            return Err(StructureError::DuplicateElement("Version".to_owned()).into());
+        }
+        let preset = Self::from(raw);
+        match duplicate_input_key(preset.inputs.iter().map(|input| input.key.as_str())) {
+            Some(error) => Err(error.into()),
+            None => Ok(preset),
+        }
+    }
+
     /// The first input with this key, `None` for an empty key. Two
     /// spellings of one GUID match, in whichever form and case each is
     /// written, and other keys are compared ignoring ASCII case. Preset
@@ -109,30 +138,6 @@ impl Preset {
     pub fn input(&self, key: &str) -> Option<&PresetInput> {
         let key = InputKey::new(key)?;
         self.inputs.iter().find(|input| key.matches(&input.key))
-    }
-
-    /// Keys used by more than one input, each with its count, in first-seen
-    /// order.
-    ///
-    /// Uses the same comparison as [`Self::input`] and reports each key
-    /// as its first input spells it. Inputs without a key are not counted.
-    #[must_use]
-    pub fn duplicate_keys(&self) -> Vec<(&str, usize)> {
-        let mut positions = HashMap::new();
-        let mut counts: Vec<(&str, usize)> = Vec::new();
-        for key in self
-            .inputs
-            .iter()
-            .filter_map(|input| InputKey::new(&input.key))
-        {
-            let index = *positions.entry(key).or_insert_with(|| {
-                counts.push((key.as_str(), 0));
-                counts.len() - 1
-            });
-            counts[index].1 += 1;
-        }
-        counts.retain(|&(_, count)| count > 1);
-        counts
     }
 
     /// The input a virtual input takes its picture from, following
@@ -159,7 +164,7 @@ impl FromStr for Preset {
 impl From<xml::RawPreset> for Preset {
     fn from(raw: xml::RawPreset) -> Self {
         Self {
-            version: identifier(raw.version.as_deref()),
+            version: identifier(raw.version.value.as_deref()),
             inputs: raw.inputs.into_iter().map(PresetInput::from).collect(),
         }
     }
@@ -275,14 +280,16 @@ pub enum ReferenceField {
     ShaderSource,
 }
 
-/// The text is not a vMix preset: malformed XML, or a root element other
-/// than `<XML>`.
+/// The text failed [`Preset::parse`] or [`Preset::parse_strict`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum PresetError {
-    /// The XML could not be read as a preset document.
+    /// The text is malformed XML, or its root element is not `<XML>`.
     #[error("{0}")]
     Xml(#[from] crate::XmlError),
+    /// The document failed the checks in [`Preset::parse_strict`].
+    #[error("{0}")]
+    Structure(#[from] StructureError),
 }
 
 /// A reference field's value, with [`NULL_KEY`] read as no reference.

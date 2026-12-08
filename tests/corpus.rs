@@ -954,9 +954,9 @@ fn the_corpus_has_the_expected_documents() -> TestResult {
 fn every_captured_document_parses() -> TestResult {
     for document in documents()? {
         let tolerant = parse(&document)?;
-        let unique = State::parse_unique(&document.text)
+        let strict = State::parse_strict(&document.text)
             .map_err(|error| format!("{}: {error}", document.at))?;
-        assert_eq!(unique, tolerant, "{}", document.at);
+        assert_eq!(strict, tolerant, "{}", document.at);
     }
     Ok(())
 }

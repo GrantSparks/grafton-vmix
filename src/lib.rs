@@ -220,7 +220,7 @@ pub use function::{Function, InputRef};
 pub use state::State;
 pub use tally::{Tally, TallyState};
 pub use vocabulary::Unrecognised;
-pub use xml::XmlError;
+pub use xml::{StructureError, XmlError};
 
 // Compile and run the README's examples as doctests so they track the API.
 #[cfg(all(doctest, feature = "client", feature = "sim"))]

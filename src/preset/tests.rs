@@ -43,7 +43,7 @@ fn reads_every_top_level_input_in_order() {
         .filter(|i| i.kind == Some(InputKind::Virtual))
         .count();
     assert_eq!(virtuals, 2);
-    assert!(preset.duplicate_keys().is_empty());
+    assert_eq!(Preset::parse_strict(SAMPLE), Ok(preset));
 }
 
 #[test]
@@ -206,24 +206,80 @@ fn a_virtual_input_without_references_has_no_source() {
 }
 
 #[test]
-fn duplicate_keys_are_counted_in_first_seen_order() {
-    let preset = Preset::parse(
-        r#"<XML>
+fn strict_parsing_refuses_a_repeated_key_naming_it_as_first_spelled() {
+    let document = r#"<XML>
              <Input Type="4000" Key="b" PTZConnection="192.0.2.1" />
              <Input Type="4000" Key="a" PTZConnection="192.0.2.2" />
-             <Input Type="4000" Key="B" PTZConnection="192.0.2.3" />
              <Input Type="4000" Key="unique" />
-             <Input Type="4000" Key="a" />
-             <Input Type="4000" Key="b" />
-             <Input Type="4000" />
-             <Input Type="4000" />
-           </XML>"#,
-    )
-    .unwrap();
-    assert_eq!(preset.duplicate_keys(), vec![("b", 3), ("a", 2)]);
+             <Input Type="4000" Key="A" />
+             <Input Type="4000" Key=" B " PTZConnection="192.0.2.3" />
+           </XML>"#;
+    let preset = Preset::parse(document).unwrap();
     assert_eq!(
-        preset.input("b").unwrap().ptz_connection.as_deref(),
+        preset.input("B").unwrap().ptz_connection.as_deref(),
         Some("192.0.2.1")
+    );
+    let refused = Preset::parse_strict(document).unwrap_err();
+    assert_eq!(
+        refused,
+        PresetError::Structure(StructureError::DuplicateInputKey("a".into()))
+    );
+    assert_eq!(refused.to_string(), r#"duplicate input key "a""#);
+}
+
+#[test]
+fn strict_parsing_matches_a_guid_in_any_form_and_skips_inputs_without_a_key() {
+    let guid = "4d08c3c4-dfd4-49db-9cf0-6712760c87f8";
+    let distinct = r#"<XML><Input Key="k1"/><Input/><Input Key=" "/><Input/></XML>"#;
+    assert_eq!(
+        Preset::parse_strict(distinct),
+        Ok(Preset::parse(distinct).unwrap())
+    );
+    for other in [
+        "{4D08C3C4-DFD4-49DB-9CF0-6712760C87F8}",
+        "4D08C3C4DFD449DB9CF06712760C87F8",
+        "(4d08c3c4-dfd4-49db-9cf0-6712760c87f8)",
+    ] {
+        assert_eq!(
+            Preset::parse_strict(&format!(
+                r#"<XML><Input Key="{guid}"/><Input Key="{other}"/></XML>"#
+            )),
+            Err(PresetError::Structure(StructureError::DuplicateInputKey(
+                guid.into()
+            ))),
+            "{other}"
+        );
+    }
+}
+
+#[test]
+fn strict_parsing_refuses_a_repeated_version() {
+    for document in [
+        "<XML><Version>9</Version><Version>10</Version></XML>",
+        r#"<XML><Version>9</Version><Input Key="k"/><Version>9</Version></XML>"#,
+    ] {
+        assert_eq!(
+            Preset::parse_strict(document),
+            Err(PresetError::Structure(StructureError::DuplicateElement(
+                "Version".into()
+            ))),
+            "{document}"
+        );
+        assert!(Preset::parse(document).is_ok());
+    }
+    assert_eq!(
+        Preset::parse_strict("<XML><Version>9</Version></XML>")
+            .unwrap()
+            .version
+            .as_deref(),
+        Some("9")
+    );
+    assert_eq!(
+        Preset::parse_strict("<Preset/>"),
+        Err(PresetError::Xml(crate::XmlError::WrongRoot {
+            found: "Preset".into(),
+            expected: "XML"
+        }))
     );
 }
 
@@ -236,7 +292,6 @@ fn an_input_without_a_key_is_kept_but_never_looked_up() {
     assert_eq!(preset.inputs[0].title.as_deref(), Some("No Key"));
     assert_eq!(preset.inputs[1].kind, None);
     assert!(preset.input("").is_none());
-    assert!(preset.duplicate_keys().is_empty());
 }
 
 #[test]

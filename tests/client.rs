@@ -3847,15 +3847,16 @@ async fn a_title_with_a_control_character_parses_back_as_it_was_set() {
 }
 
 #[tokio::test]
-async fn strict_reads_and_waits_report_duplicate_keys() -> Result<(), Error> {
-    use grafton_vmix::state::{StateError, StructureError};
+async fn strict_reads_and_waits_report_a_repeated_key() -> Result<(), Error> {
+    use grafton_vmix::StructureError;
+    use grafton_vmix::state::StateError;
 
     let (sim, client, _events) = connected(builder()).await;
     sim.replace_document(r#"<vmix><inputs><input number="1" key="Cam-1" /><input number="2" key="cam-1" /></inputs></vmix>"#)
         .await.unwrap();
     assert!(client.state().await.is_ok());
     assert!(matches!(
-        client.state_unique().await,
+        client.state_strict().await,
         Err(Error::State(StateError::Structure(StructureError::DuplicateInputKey(key)))) if key == "Cam-1"
     ));
     assert!(matches!(

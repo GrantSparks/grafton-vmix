@@ -13,16 +13,18 @@
 //! Attributes use quick-xml's `@name` convention; element content uses
 //! `$value`.
 
-use std::{collections::HashSet, fmt, hash::Hash};
+use std::fmt;
 
 use serde::de::{IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 
 use crate::function::AudioBus;
-use crate::input_key::InputKey;
-use crate::xml::{DirectText, First, identifier_text, number};
+use crate::xml::{
+    DirectText, First, StructureError, duplicate_input_key, first_duplicate, identifier_text,
+    number,
+};
 
-use super::StructureError;
+use super::{OutputId, OutputKind};
 
 fn first_error<T>(element: &First<T>, path: &str) -> Option<StructureError> {
     if element.repeated {
@@ -146,13 +148,11 @@ impl RawState {
         let outputs = &self.outputs.value.output;
         duplicate_number("input", inputs.iter().map(|input| input.number.as_deref()))
             .or_else(|| {
-                first_duplicate(
+                duplicate_input_key(
                     inputs
                         .iter()
-                        .filter_map(|input| identifier_text(input.key.as_deref()))
-                        .filter_map(InputKey::new),
+                        .filter_map(|input| identifier_text(input.key.as_deref())),
                 )
-                .map(|key| StructureError::DuplicateInputKey(key.as_str().to_owned()))
             })
             .or_else(|| {
                 duplicate_number(
@@ -171,14 +171,12 @@ impl RawState {
             .or_else(|| duplicate_number("mix", self.mix.iter().map(|mix| mix.number.as_deref())))
             .or_else(|| {
                 first_duplicate(outputs.iter().filter_map(|output| {
-                    let output_type = identifier_text(output.output_type.as_deref())?;
-                    let number = number(output.number.as_deref())?;
-                    Some((output_type, number))
+                    Some(OutputId {
+                        kind: OutputKind::from(identifier_text(output.output_type.as_deref())?),
+                        number: number(output.number.as_deref())?,
+                    })
                 }))
-                .map(|(output_type, number)| StructureError::DuplicateOutput {
-                    output_type: output_type.to_owned(),
-                    number,
-                })
+                .map(StructureError::DuplicateOutput)
             })
     }
 }
@@ -189,12 +187,6 @@ fn duplicate_number<'a>(
 ) -> Option<StructureError> {
     first_duplicate(values.filter_map(number::<u32>))
         .map(|number| StructureError::DuplicateNumber { collection, number })
-}
-
-/// The first key that repeats an earlier one, as the earlier one is written.
-fn first_duplicate<T: Eq + Hash>(mut keys: impl Iterator<Item = T>) -> Option<T> {
-    let mut seen = HashSet::new();
-    keys.find_map(|key| seen.replace(key))
 }
 
 #[derive(Default, Deserialize)]

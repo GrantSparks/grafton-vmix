@@ -885,8 +885,8 @@ async fn query(jobs: &mpsc::UnboundedSender<Job>, command: Command) -> Result<St
 }
 
 /// Read and validate state on a specific connection.
-async fn query_unique_state(jobs: &mpsc::UnboundedSender<Job>) -> Result<State, Error> {
-    Ok(State::parse_unique(&query(jobs, Command::Xml).await?)?)
+async fn query_strict_state(jobs: &mpsc::UnboundedSender<Job>) -> Result<State, Error> {
+    Ok(State::parse_strict(&query(jobs, Command::Xml).await?)?)
 }
 
 /// The reply text to a queued command. A reply dropped unanswered means the
@@ -1175,23 +1175,23 @@ impl Client {
         Ok(State::parse(&self.xml().await?)?)
     }
 
-    /// Read and validate the state document with [`State::parse_unique`].
+    /// Read and validate the state document with [`State::parse_strict`].
     ///
     /// # Errors
     ///
     /// As [`Client::xml`], or [`Error::State`] when the reply fails validation.
-    pub async fn state_unique(&self) -> Result<State, Error> {
+    pub async fn state_strict(&self) -> Result<State, Error> {
         let jobs = self.shared().jobs().ok_or(Error::NotConnected)?;
-        query_unique_state(&jobs).await
+        query_strict_state(&jobs).await
     }
 
-    /// Poll [`Client::state_unique`] on the original connection until
+    /// Poll [`Client::state_strict`] on the original connection until
     /// `predicate` accepts a state or `deadline` expires.
     ///
     /// The first read starts immediately on the current connection. Further
     /// reads are spaced by at least `poll_interval`, with intervals under
     /// 1 ms raised to 1 ms. Every read and delay shares the same deadline.
-    /// An `ER` reply or a document rejected by [State::parse_unique] is
+    /// An `ER` reply or a document rejected by [`State::parse_strict`] is
     /// skipped while that connection remains open.
     ///
     /// This is useful after a function whose acknowledgment precedes its
@@ -1251,7 +1251,7 @@ impl Client {
             if Instant::now() >= deadline {
                 break;
             }
-            let read = match time::timeout_at(deadline, query_unique_state(&jobs)).await {
+            let read = match time::timeout_at(deadline, query_strict_state(&jobs)).await {
                 Ok(Ok(state)) => Ok(state),
                 Ok(Err(error @ (Error::Rejected(_) | Error::State(_)))) => Err(error),
                 Ok(Err(error)) => return Err(error),
