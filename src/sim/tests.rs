@@ -1152,11 +1152,11 @@ async fn a_configured_gt_stinger_runs_its_phases_at_the_captured_times() {
 }
 
 #[tokio::test]
-async fn an_exchange_hook_sees_every_row_even_when_the_transcript_is_off() {
+async fn an_exchange_hook_sees_every_row_even_when_no_history_is_kept() {
     let (sender, receiver) = std::sync::mpsc::channel();
     let sim = SimServer::builder()
         .clock(ClockMode::Manual)
-        .record_transcript(false)
+        .history(History::None)
         .on_exchange(move |row| {
             let _ = sender.send(row.clone());
         })
@@ -1169,7 +1169,7 @@ async fn an_exchange_hook_sees_every_row_even_when_the_transcript_is_off() {
         "VERSION OK 29.0.0.47\r\n"
     );
     assert!(sim.transcript().await.is_empty());
-    assert_eq!(sim.commands().await, ["VERSION"]);
+    assert!(sim.commands().await.is_empty());
     let rows: Vec<_> = receiver.try_iter().collect();
     let bytes: Vec<_> = rows.iter().map(|row| row.bytes.as_slice()).collect();
     assert_eq!(
@@ -4198,4 +4198,66 @@ async fn a_subscriber_receives_the_push_of_a_cut_whose_reply_cannot_be_written()
     cut_without_reading_the_reply(&sim).await;
     assert_eq!(line(&mut subscriber).await, "TALLY OK 102\r\n");
     assert_eq!(line(&mut subscriber).await, "TALLY OK 001\r\n");
+}
+
+/// With no history kept the switcher works as it does with the full
+/// history, but its records are empty and the waits that read them give up
+/// after the wait timeout. The exchange hook, `uncharacterised()` and
+/// `connection_from` work as before.
+#[tokio::test]
+async fn with_no_history_the_records_are_empty_and_their_waits_time_out() {
+    assert_eq!(History::default(), History::Full);
+    let timeout = ms(50);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let sim = SimServer::builder()
+        .xml(XML)
+        .clock(ClockMode::Manual)
+        .history(History::None)
+        .wait_timeout(timeout)
+        .on_exchange(move |row| {
+            let _ = sender.send(row.bytes.clone());
+        })
+        .start()
+        .await
+        .expect("simulator");
+    let mut stream = connect(&sim).await;
+    let id = newest(&sim).await;
+    let local = stream.get_ref().local_addr().expect("local address");
+    assert_eq!(request(&mut stream, "FUNCTION CutDirect Input=2").await, OK);
+    assert_eq!(request(&mut stream, "FUNCTION PTZMoveUp").await, OK);
+    sim.advance(ms(20)).await;
+    assert_eq!(program(&sim).await, Some(2));
+
+    assert!(sim.transcript().await.is_empty());
+    assert!(sim.commands().await.is_empty());
+    assert!(sim.functions().await.is_empty());
+    assert!(sim.applied_effects().await.is_empty());
+    let timed_out = Some(WaitError::TimedOut { timeout });
+    let started = Instant::now();
+    assert_eq!(sim.wait_for_command(|_| true).await.err(), timed_out);
+    assert_eq!(sim.wait_for_exchange(|_| true).await.err(), timed_out);
+    assert_eq!(sim.wait_for_effect(|_| true).await.err(), timed_out);
+    let waited = started.elapsed();
+    assert!(
+        waited >= timeout * 3 && waited < DEFAULT_WAIT_TIMEOUT,
+        "{waited:?}"
+    );
+
+    assert_eq!(sim.uncharacterised().await, ["PTZMoveUp"]);
+    let rows: Vec<_> = receiver.try_iter().collect();
+    assert_eq!(
+        rows,
+        [
+            b"VERSION OK 29.0.0.47\r\n".as_slice(),
+            b"FUNCTION CutDirect Input=2\r\n",
+            OK.as_bytes(),
+            b"FUNCTION PTZMoveUp\r\n",
+            OK.as_bytes(),
+        ]
+    );
+    drop(stream);
+    sim.wait_for_connection_closed(id)
+        .await
+        .expect("the client closed");
+    assert_eq!(sim.connection_from(local).await, Some(id));
 }

@@ -693,9 +693,11 @@
 //! caused it, so a test can match them. [`SimServer::commands`] lists the
 //! command lines alone.
 //!
-//! The transcript grows with every byte. A long-running server turns it off
-//! with [`SimServerBuilder::record_transcript`] and can still see each row
-//! as it is recorded with [`SimServerBuilder::on_exchange`].
+//! These records grow with every request. A long-running server keeps none
+//! of them, with [`SimServerBuilder::history`] and [`History::None`], and
+//! can still see each row as it is recorded with
+//! [`SimServerBuilder::on_exchange`]. [`SimServer::uncharacterised`] lists
+//! what no capture characterises whatever the [`History`].
 //!
 //! # Operator console and schedules
 //!
@@ -724,7 +726,8 @@
 //! # Running standalone
 //!
 //! The `grafton-vmix-sim` binary serves the simulator on a real-time clock
-//! for any vMix client, in any language. Install it with
+//! for any vMix client, in any language. It keeps no history
+//! ([`History::None`]), so it does not grow with its traffic. Install it with
 //! `cargo install grafton-vmix --features sim`. Its flags:
 //!
 //! | Flag | Meaning | Default |
@@ -795,8 +798,8 @@ pub use self::{
     observation::ObservationDelay,
     operator::{OperatorAction, Schedule, ScheduleId, ScheduledOperatorAction},
     records::{
-        AppliedEffect, Direction, EffectKind, EffectOrigin, Exchange, GtStingerPhase, Sequence,
-        SimConnectionId,
+        AppliedEffect, Direction, EffectKind, EffectOrigin, Exchange, GtStingerPhase, History,
+        Sequence, SimConnectionId,
     },
     server::{
         DEFAULT_WAIT_TIMEOUT, DocumentError, Hold, SimServer, SimServerBuilder, StartError,

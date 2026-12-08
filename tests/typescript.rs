@@ -205,7 +205,7 @@ fn export_all(cfg: &Config) -> BTreeSet<String> {
     #[cfg(feature = "sim")]
     {
         use grafton_vmix::sim::{
-            AcceptFaults, AppliedEffect, ClockMode, Exchange, Faults, ObservationDelay,
+            AcceptFaults, AppliedEffect, ClockMode, Exchange, Faults, History, ObservationDelay,
             ScheduledOperatorAction, Variants,
         };
         Faults::export_all(cfg).expect("Faults");
@@ -216,6 +216,7 @@ fn export_all(cfg: &Config) -> BTreeSet<String> {
         Variants::export_all(cfg).expect("Variants");
         ClockMode::export_all(cfg).expect("ClockMode");
         ObservationDelay::export_all(cfg).expect("ObservationDelay");
+        History::export_all(cfg).expect("History");
     }
     fs::read_dir(cfg.out_dir())
         .expect("exported files")

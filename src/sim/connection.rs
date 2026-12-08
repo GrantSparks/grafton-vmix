@@ -121,7 +121,7 @@ impl Connection {
     /// connection instead.
     async fn receive(&self, command: &str, line: &[u8], count: usize) -> Option<Sequence> {
         let mut state = self.inner.synchronized().await;
-        state.commands.push(command.to_owned());
+        state.record_command(command);
         let elapsed = self.inner.transcript_time(&state, None);
         let sequence = state.record(self.id, elapsed, Direction::Received, line);
         let closes = state

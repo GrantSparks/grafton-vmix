@@ -37,6 +37,7 @@ All notable changes to this crate are documented here. The format follows
 - The `serde`, `schemars` and `ts-rs` features: one camelCase JSON form for public value types, with a JSON Schema and a TypeScript type that describe it exactly.
 - Without default features, a runtime-free core that builds for `wasm32-unknown-unknown`.
 - Minimum supported Rust version: 1.88.
+- `SimServerBuilder::history` chooses what a simulator keeps. `History::Full`, the default, keeps the transcript, the received commands and the applied effects; `History::None` keeps none of them, so that a long-running server does not grow with its traffic, and the `grafton-vmix-sim` binary keeps none. With `History::None` those records are empty and `wait_for_command`, `wait_for_exchange` and `wait_for_effect` time out, while `on_exchange` still sees every row and `uncharacterised()` still lists what no capture characterises. It replaces `SimServerBuilder::record_transcript`, which kept the commands and effects either way. `SimServer::connection_from` finds every open connection and the last 1,024 to close, so the peers it lists no longer grow with each connection either.
 
 ### Fixed
 

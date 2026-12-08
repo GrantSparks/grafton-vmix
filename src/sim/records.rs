@@ -1,8 +1,58 @@
-//! What the simulator records: the transcript and the effects applied.
+//! What the simulator records: the transcript, the commands and the effects
+//! applied, how much of them it keeps, and the connections of each peer.
 
-use std::{fmt, time::Duration};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    fmt,
+    net::SocketAddr,
+    time::Duration,
+};
 
 use super::{operator::Schedule, switcher::State};
+
+/// How many closed connections [`SimServer::connection_from`] still finds:
+/// the last 1,024 to close.
+///
+/// [`SimServer::connection_from`]: super::SimServer::connection_from
+const CLOSED_CONNECTIONS_KEPT: usize = 1024;
+
+/// How much of what happens a simulator keeps, for its records and the waits
+/// that read them. [`SimServerBuilder::history`] selects it; the default is
+/// [`Full`](Self::Full).
+///
+/// Whatever it keeps, [`SimServerBuilder::on_exchange`] sees every
+/// transcript row as it is recorded, [`SimServer::uncharacterised`] lists
+/// what no capture characterises, and [`SimServer::connection_from`] finds
+/// the connection accepted from a peer.
+///
+/// [`SimServerBuilder::history`]: super::SimServerBuilder::history
+/// [`SimServerBuilder::on_exchange`]: super::SimServerBuilder::on_exchange
+/// [`SimServer::uncharacterised`]: super::SimServer::uncharacterised
+/// [`SimServer::connection_from`]: super::SimServer::connection_from
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "ts-rs", derive(ts_rs::TS))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
+#[non_exhaustive]
+pub enum History {
+    /// Keep every transcript row, received command and applied effect, for
+    /// [`SimServer::transcript`](super::SimServer::transcript),
+    /// [`SimServer::commands`](super::SimServer::commands),
+    /// [`SimServer::functions`](super::SimServer::functions),
+    /// [`SimServer::applied_effects`](super::SimServer::applied_effects) and
+    /// the waits that read them: what a test needs. The default.
+    #[default]
+    Full,
+    /// Keep none of them, so that a long-running server does not grow with
+    /// its traffic. The four records are empty, and
+    /// [`SimServer::wait_for_command`](super::SimServer::wait_for_command),
+    /// [`SimServer::wait_for_exchange`](super::SimServer::wait_for_exchange)
+    /// and [`SimServer::wait_for_effect`](super::SimServer::wait_for_effect)
+    /// wait out their timeout and fail. The `grafton-vmix-sim` binary keeps
+    /// none.
+    None,
+}
 
 /// The identity of one client connection: 1 for the first connection the
 /// simulator accepts, 2 for the next, and so on.
@@ -390,6 +440,44 @@ pub enum GtStingerPhase {
     Stopped,
 }
 
+/// The connection accepted latest from each peer, for
+/// [`SimServer::connection_from`]: every open connection, and the last
+/// [`CLOSED_CONNECTIONS_KEPT`] to close, so that a server accepting
+/// connection after connection does not grow.
+///
+/// [`SimServer::connection_from`]: super::SimServer::connection_from
+#[derive(Default)]
+pub(super) struct Peers {
+    /// The latest connection accepted from each peer.
+    latest: BTreeMap<SocketAddr, SimConnectionId>,
+    /// The closed connections still listed, with their peers, oldest first.
+    closed: VecDeque<(SocketAddr, SimConnectionId)>,
+}
+
+impl Peers {
+    /// Record that `connection` was accepted from `peer`.
+    pub(super) fn accepted(&mut self, peer: SocketAddr, connection: SimConnectionId) {
+        self.latest.insert(peer, connection);
+    }
+
+    /// Record that `connection`, accepted from `peer`, closed, and forget
+    /// the closed connection before the last [`CLOSED_CONNECTIONS_KEPT`].
+    pub(super) fn closed(&mut self, peer: SocketAddr, connection: SimConnectionId) {
+        self.closed.push_back((peer, connection));
+        if self.closed.len() > CLOSED_CONNECTIONS_KEPT
+            && let Some((peer, connection)) = self.closed.pop_front()
+            && self.latest.get(&peer) == Some(&connection)
+        {
+            self.latest.remove(&peer);
+        }
+    }
+
+    /// The latest connection accepted from `peer`, while it is listed.
+    pub(super) fn get(&self, peer: SocketAddr) -> Option<SimConnectionId> {
+        self.latest.get(&peer).copied()
+    }
+}
+
 impl State {
     /// The next number in the sequence transcript rows and effects share.
     pub(super) fn next_sequence(&mut self) -> Sequence {
@@ -399,7 +487,7 @@ impl State {
 
     /// Record `bytes`, which went `direction` over `connection` at
     /// `elapsed`: hand the row to the exchange hook, keep it in the
-    /// transcript when recording, and return its sequence.
+    /// transcript with the full history, and return its sequence.
     pub(super) fn record(
         &mut self,
         connection: SimConnectionId,
@@ -408,7 +496,8 @@ impl State {
         bytes: &[u8],
     ) -> Sequence {
         let sequence = self.next_sequence();
-        if self.record_transcript || self.on_exchange.is_some() {
+        let keep = self.history == History::Full;
+        if keep || self.on_exchange.is_some() {
             let exchange = Exchange {
                 sequence,
                 connection,
@@ -419,11 +508,80 @@ impl State {
             if let Some(hook) = &self.on_exchange {
                 hook(&exchange);
             }
-            if self.record_transcript {
+            if keep {
                 self.transcript.push(exchange);
             }
         }
         self.signals.changed.notify_waiters();
         sequence
+    }
+
+    /// Keep `command`, a line received without its line ending, with the
+    /// full history.
+    pub(super) fn record_command(&mut self, command: &str) {
+        if self.history == History::Full {
+            self.commands.push(command.to_owned());
+        }
+    }
+
+    /// Keep `effect`, which has just applied, with the full history.
+    pub(super) fn record_effect(&mut self, effect: AppliedEffect) {
+        if self.history == History::Full {
+            self.applied.push(effect);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn peer(port: u16) -> SocketAddr {
+        SocketAddr::from(([127, 0, 0, 1], port))
+    }
+
+    /// Accept and close `count` connections after `after`, each from a port
+    /// of its own from `port`, and return the last connection's identity.
+    fn close_in_turn(
+        peers: &mut Peers,
+        after: SimConnectionId,
+        port: u16,
+        count: usize,
+    ) -> SimConnectionId {
+        let mut connection = after;
+        for port in (port..).take(count) {
+            connection = connection.next();
+            peers.accepted(peer(port), connection);
+            peers.closed(peer(port), connection);
+        }
+        connection
+    }
+
+    #[test]
+    fn peers_list_every_open_connection_and_the_last_to_close() {
+        let mut peers = Peers::default();
+        let open = SimConnectionId::FIRST;
+        peers.accepted(peer(1), open);
+        let last = close_in_turn(&mut peers, open, 2, CLOSED_CONNECTIONS_KEPT + 1);
+        assert_eq!(peers.get(peer(1)), Some(open));
+        // The first to close is forgotten, and the next is still listed.
+        assert_eq!(peers.get(peer(2)), None);
+        assert_eq!(peers.get(peer(3)), Some(open.next().next()));
+        let port = u16::try_from(CLOSED_CONNECTIONS_KEPT + 2).expect("a port");
+        assert_eq!(peers.get(peer(port)), Some(last));
+        assert_eq!(peers.latest.len(), CLOSED_CONNECTIONS_KEPT + 1);
+    }
+
+    #[test]
+    fn forgetting_a_closed_connection_keeps_a_later_one_from_its_peer() {
+        let mut peers = Peers::default();
+        let first = SimConnectionId::FIRST;
+        peers.accepted(peer(1), first);
+        peers.closed(peer(1), first);
+        // A later connection from the same address and port replaces it.
+        let second = first.next();
+        peers.accepted(peer(1), second);
+        close_in_turn(&mut peers, second, 2, CLOSED_CONNECTIONS_KEPT);
+        assert_eq!(peers.get(peer(1)), Some(second));
     }
 }
