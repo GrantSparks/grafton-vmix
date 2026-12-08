@@ -132,3 +132,29 @@ fn public_errors_have_consistent_names_and_are_extensible() {
     }
     assert!(errors > 0);
 }
+
+#[cfg(feature = "client")]
+#[test]
+fn deliveries_and_client_errors_agree_on_disposition() {
+    use grafton_vmix::DisconnectReason;
+    use grafton_vmix::gate::{Delivery, Unsent};
+
+    for delivery in [
+        Delivery::Unsent(Unsent::NotConnected),
+        Delivery::Unsent(Unsent::ConnectionEnded),
+        Delivery::Rejected("invalid input".into()),
+        Delivery::Unknown(DisconnectReason::Closed),
+    ] {
+        let disposition = delivery.disposition();
+        assert_eq!(
+            delivery.into_result().unwrap_err().disposition(),
+            Some(disposition)
+        );
+    }
+    assert_eq!(
+        Delivery::Acknowledged("Completed".into())
+            .into_result()
+            .unwrap(),
+        "Completed"
+    );
+}

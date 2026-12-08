@@ -10,12 +10,12 @@ All notable changes to this crate are documented here. The format follows
 
 - `Event::Tally` and `Event::Activator` carry the `ConnectionId` they were read on and their ordinal within the subscription (the value `Client::pushes` reaches when the push is counted), so a receiver that gets `Event::Lagged` can resynchronise from the next push.
 - `Client`: an async connection to the vMix TCP API, owned by a background task, with typed commands, pushed tally and activator events, and optional reconnection (`Backoff`) that keeps subscriptions across connections.
-- Gated send: `Client::function_gated` runs a last-moment check on the connection's I/O task and returns a `gate::Delivery` saying whether the function was never written, acknowledged, rejected, or written with its outcome unknown.
+- Gated send: `Client::function_gated` runs a last-moment check on the connection's I/O task and returns a `gate::Delivery` saying whether the function was never written, acknowledged, rejected, or written with its outcome unknown. A `()` gate admits every send. `Delivery::into_result` and `Error::disposition` use the same outcome vocabulary.
 - `SendGate::poll_prepare` lets a gated function wait at the front of the command queue while the client continues to handle pushes and connection loss.
 - `State`: the `XML` state document as plain Rust types (inputs, audio and buses, titles, overlays, transitions, mixes, and outputs with the input or mix each shows), parsed leniently value by value.
 - State and preset parse errors report the underlying `XmlError`. Strict state parsing reports structural conflicts as `StructureError`.
 - The simulator reports listener and document failures through `sim::StartError`, and wait timeouts through `sim::WaitError`.
-- `Client::wait_for_state` polls until a state predicate matches on the original connection. It shares one deadline across reads and reports the last valid state on timeout.
+- `Client::wait_for_state` polls until a state predicate matches on the original connection. It shares one deadline across reads and reports the last valid state and why the most recent completed read was skipped. It uses the same strict parser as `Client::state_unique`.
 - `Function`: function calls encoded the way vMix expects, with typed constructors for switching, audio, inputs, overlays, titles, outputs, PTZ and replay, and an escape hatch for any other function.
 - `Endpoint`, `Tally` and `Activator`, the `switcher` module (which functions change Program or Preview), and the `preset` parser for saved `.vmix` files.
 - The `sim` feature: `sim::SimServer`, a simulator of behaviour captured from vMix 29.0.0.47, for Rust tests or, as the `grafton-vmix-sim` binary, for clients in any language. Requests no capture characterises are listed by `uncharacterised()`.

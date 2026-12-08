@@ -60,7 +60,6 @@
 //! # }
 //! ```
 
-use std::convert::Infallible;
 use std::fmt;
 use std::future::Future;
 use std::net::SocketAddr;
@@ -77,7 +76,7 @@ use crate::activator::Activator;
 use crate::endpoint::Endpoint;
 use crate::error::Error;
 use crate::function::{Function, validate_atom, validate_payload};
-use crate::gate::{self, Delivery, SendGate, Unsent};
+use crate::gate::{Delivery, SendGate, Unsent};
 use crate::state::State;
 use crate::tally::Tally;
 
@@ -147,27 +146,6 @@ pub struct ConnectionInfo {
     /// The version from vMix's greeting, if one arrived within the greeting
     /// timeout ([`ClientBuilder::greeting_timeout`]).
     pub version: Option<String>,
-}
-
-/// Why [Client::wait_for_state] did not find a matching state.
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum WaitForStateError {
-    /// There was no connection when the wait started.
-    #[error("not connected to vMix")]
-    NotConnected,
-    /// The connection was lost, closed, or replaced during the wait.
-    #[error("vMix connection {connection} ended while waiting for state")]
-    ConnectionEnded {
-        /// The connection on which the wait started.
-        connection: ConnectionId,
-    },
-    /// The deadline expired.
-    #[error("the vMix state predicate was not satisfied before its deadline")]
-    TimedOut {
-        /// The latest valid state read before the deadline, if any.
-        last: Option<Box<State>>,
-    },
 }
 
 /// Something vMix can push once subscribed.
@@ -305,7 +283,7 @@ pub enum Event {
 
 /// Why a connection ended.
 ///
-/// It is also the cause carried by [`Error::ConnectionLost`] and
+/// It is also the cause carried by [`Error::OutcomeUnknown`] and
 /// [`Delivery::Unknown`]: a command with no reply always ends the
 /// connection, so why the connection ended is why there was no reply.
 #[derive(Debug, Clone)]
@@ -858,12 +836,17 @@ async fn query(jobs: &mpsc::UnboundedSender<Job>, command: Command) -> Result<St
     answered(answer).await
 }
 
+/// Read and validate state on a specific connection.
+async fn query_unique_state(jobs: &mpsc::UnboundedSender<Job>) -> Result<State, Error> {
+    Ok(State::parse_unique(&query(jobs, Command::Xml).await?)?)
+}
+
 /// The reply text to a queued command. A reply dropped unanswered means the
 /// I/O task was stopped from outside while it held the command, which may
 /// have been written.
 async fn answered(answer: oneshot::Receiver<Result<String, Error>>) -> Result<String, Error> {
     answer.await.unwrap_or_else(|_| {
-        Err(Error::ConnectionLost(DisconnectReason::failed(
+        Err(Error::OutcomeUnknown(DisconnectReason::failed(
             ConnectionError::TaskStopped,
         )))
     })
@@ -1074,28 +1057,20 @@ impl Client {
     /// Send a function and wait for vMix to acknowledge it. Returns the text
     /// after `FUNCTION OK`.
     ///
-    /// Use [`Client::function_gated`] to learn whether a failed send was
-    /// written.
+    /// [`Error::disposition`] reports whether a failed send was written.
     ///
     /// # Errors
     ///
     /// [`Error::Rejected`] when vMix answers `ER`; otherwise
     /// [`Error::NotConnected`], [`Error::ConnectionEnded`] or
-    /// [`Error::ConnectionLost`].
+    /// [`Error::OutcomeUnknown`].
     pub async fn function(&self, function: Function) -> Result<String, Error> {
-        let always = gate::from_fn(|_| Ok::<(), Infallible>(()));
-        match self.function_gated(function, always).await {
-            Delivery::Acknowledged(text) => Ok(text),
-            Delivery::Rejected(text) => Err(Error::Rejected(text)),
-            Delivery::Unknown(reason) => Err(Error::ConnectionLost(reason)),
-            Delivery::Unsent(Unsent::NotConnected) => Err(Error::NotConnected),
-            Delivery::Unsent(Unsent::ConnectionEnded) => Err(Error::ConnectionEnded),
-            Delivery::Unsent(Unsent::Refused(never)) => match never {},
-        }
+        self.function_gated(function, ()).await.into_result()
     }
 
     /// Send a function under a [`SendGate`] and report exactly what
-    /// happened to it. See the [`gate`] module.
+    /// happened to it. Use `()` to send without an admission check.
+    /// See the [`gate`](crate::gate) module.
     ///
     /// The gate is in the send's charge from this call on, and is settled
     /// exactly once. The returned future is lazy: the send is queued on the
@@ -1151,7 +1126,18 @@ impl Client {
         Ok(State::parse(&self.xml().await?)?)
     }
 
-    /// Read `XML` until `predicate` accepts a state or `deadline` expires.
+    /// Read and validate the state document with [`State::parse_unique`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Client::xml`], or [`Error::State`] when the reply fails validation.
+    pub async fn state_unique(&self) -> Result<State, Error> {
+        let jobs = self.shared().jobs().ok_or(Error::NotConnected)?;
+        query_unique_state(&jobs).await
+    }
+
+    /// Poll [`Client::state_unique`] on the original connection until
+    /// `predicate` accepts a state or `deadline` expires.
     ///
     /// The first read starts immediately on the current connection. Further
     /// reads are spaced by at least `poll_interval`, with intervals under
@@ -1168,10 +1154,10 @@ impl Client {
     /// # Errors
     /// Fails if the client starts disconnected, the original connection
     /// ends, or the deadline expires. A timeout contains the last valid
-    /// state when available.
+    /// state when available and the error if the last completed read was skipped.
     ///
     /// ```no_run
-    /// # async fn example(client: grafton_vmix::Client) -> Result<(), Box<dyn std::error::Error>> {
+    /// # async fn example(client: grafton_vmix::Client) -> Result<(), grafton_vmix::Error> {
     /// use std::time::Duration;
     /// use grafton_vmix::Function;
     /// use tokio::time::Instant;
@@ -1193,32 +1179,33 @@ impl Client {
         deadline: Instant,
         poll_interval: Duration,
         mut predicate: impl FnMut(&State) -> bool,
-    ) -> Result<State, WaitForStateError> {
+    ) -> Result<State, Error> {
         let shared = self.shared();
         let (connection, jobs) = shared
             .session()
             .current
             .as_ref()
             .map(|current| (current.info.id, current.jobs.clone()))
-            .ok_or(WaitForStateError::NotConnected)?;
+            .ok_or(Error::NotConnected)?;
         let ensure_current = || {
             shared
                 .session()
                 .is_current(connection)
                 .then_some(())
-                .ok_or(WaitForStateError::ConnectionEnded { connection })
+                .ok_or(Error::ConnectionEnded)
         };
         let interval = poll_interval.max(Duration::from_millis(1));
         let mut last = None;
+        let mut skipped = None;
         loop {
             ensure_current()?;
             if Instant::now() >= deadline {
                 break;
             }
-            let state = match time::timeout_at(deadline, query(&jobs, Command::Xml)).await {
-                Ok(Ok(document)) => State::parse_unique(&document).ok(),
-                Ok(Err(Error::Rejected(_))) => None,
-                Ok(Err(_)) => return Err(WaitForStateError::ConnectionEnded { connection }),
+            let read = match time::timeout_at(deadline, query_unique_state(&jobs)).await {
+                Ok(Ok(state)) => Ok(state),
+                Ok(Err(error @ (Error::Rejected(_) | Error::State(_)))) => Err(error),
+                Ok(Err(error)) => return Err(error),
                 Err(_) => {
                     ensure_current()?;
                     break;
@@ -1228,24 +1215,29 @@ impl Client {
             if Instant::now() >= deadline {
                 break;
             }
-            if let Some(state) = state {
-                let accepted = predicate(&state);
-                ensure_current()?;
-                if accepted && Instant::now() < deadline {
-                    return Ok(state);
+            match read {
+                Ok(state) => {
+                    let accepted = predicate(&state);
+                    ensure_current()?;
+                    if accepted && Instant::now() < deadline {
+                        return Ok(state);
+                    }
+                    last = Some(state);
+                    skipped = None;
                 }
-                last = Some(state);
+                Err(error) => skipped = Some(error),
             }
             let now = Instant::now();
             let next_poll = now + interval.min(deadline.saturating_duration_since(now));
             tokio::select! {
                 biased;
-                () = jobs.closed() => return Err(WaitForStateError::ConnectionEnded { connection }),
+                () = jobs.closed() => return Err(Error::ConnectionEnded),
                 () = time::sleep_until(next_poll) => {}
             }
         }
-        Err(WaitForStateError::TimedOut {
+        Err(Error::WaitTimedOut {
             last: last.map(Box::new),
+            skipped: skipped.map(Box::new),
         })
     }
 

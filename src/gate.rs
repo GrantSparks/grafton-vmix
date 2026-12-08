@@ -39,8 +39,10 @@
 //!    before the caller sees the result. It runs even if the caller stopped
 //!    waiting, so a gate can account for every send it admitted.
 
+use std::convert::Infallible;
 use std::task::{Context, Poll};
 
+use crate::Error;
 use crate::client::{ConnectionId, DisconnectReason};
 
 /// The caller's last-moment decision over one function send, and the
@@ -105,6 +107,14 @@ pub trait SendGate: Send + 'static {
     }
 }
 
+impl SendGate for () {
+    type Refusal = Infallible;
+
+    fn admit(&mut self, _connection: ConnectionId) -> Result<(), Self::Refusal> {
+        Ok(())
+    }
+}
+
 /// What happened to a gated function send.
 ///
 /// Exhaustive on purpose: these are the only possible outcomes of a send,
@@ -138,6 +148,24 @@ impl<R> Delivery<R> {
             Self::Acknowledged(_) => Disposition::Acknowledged,
             Self::Rejected(_) => Disposition::Rejected,
             Self::Unknown(_) => Disposition::Unknown,
+        }
+    }
+}
+
+impl Delivery<Infallible> {
+    /// Return the acknowledgment text or the matching client error.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unsent, rejected or unknown delivery.
+    pub fn into_result(self) -> Result<String, Error> {
+        match self {
+            Self::Acknowledged(text) => Ok(text),
+            Self::Rejected(text) => Err(Error::Rejected(text)),
+            Self::Unknown(reason) => Err(Error::OutcomeUnknown(reason)),
+            Self::Unsent(Unsent::NotConnected) => Err(Error::NotConnected),
+            Self::Unsent(Unsent::ConnectionEnded) => Err(Error::ConnectionEnded),
+            Self::Unsent(Unsent::Refused(never)) => match never {},
         }
     }
 }

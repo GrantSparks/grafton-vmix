@@ -632,7 +632,7 @@ impl Task {
         let result = match result {
             Ok(Answer::Reply(text)) => Ok(text),
             Ok(Answer::Rejected(text)) => Err(Error::Rejected(text)),
-            Err(reason) => Err(Error::ConnectionLost(reason)),
+            Err(reason) => Err(Error::OutcomeUnknown(reason)),
         };
         (result, flow)
     }

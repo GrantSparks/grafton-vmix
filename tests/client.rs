@@ -19,7 +19,6 @@ use grafton_vmix::sim::{
 };
 use grafton_vmix::{
     ConnectError, ConnectionId, ConnectionInfo, DisconnectReason, Endpoint, Error, Function,
-    WaitForStateError,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -223,8 +222,8 @@ mod support {
     /// Why the connection was lost, from a command's result.
     pub(crate) fn lost<T: std::fmt::Debug>(result: Result<T, Error>) -> DisconnectReason {
         match result {
-            Err(Error::ConnectionLost(reason)) => reason,
-            other => panic!("expected ConnectionLost, got {other:?}"),
+            Err(Error::OutcomeUnknown(reason)) => reason,
+            other => panic!("expected OutcomeUnknown, got {other:?}"),
         }
     }
 
@@ -269,7 +268,7 @@ mod support {
         close_at_next_command(sim, n).await;
         assert!(matches!(
             client.version().await,
-            Err(Error::ConnectionLost(DisconnectReason::Closed))
+            Err(Error::OutcomeUnknown(DisconnectReason::Closed))
         ));
     }
 
@@ -987,7 +986,7 @@ async fn wait_for_state_keeps_the_last_state_when_a_read_runs_out_of_time() {
     let (result, hold) = tokio::join!(waiting, hold_read);
     assert!(matches!(
         result,
-        Err(WaitForStateError::TimedOut { last: Some(last) }) if last.program == Some(1)
+        Err(Error::WaitTimedOut { last: Some(last), skipped: None }) if last.program == Some(1)
     ));
     assert_eq!(sim.commands().await, ["XML", "XML"]);
     hold.release();
@@ -1036,7 +1035,7 @@ async fn wait_for_state_rejects_replacement_during_a_read() {
     let (result, connected) = tokio::join!(waiting, replace);
     assert!(matches!(
         result,
-        Err(WaitForStateError::ConnectionEnded { connection: ended }) if ended == connection
+        Err(Error::OutcomeUnknown(DisconnectReason::Replaced))
     ));
     assert_ne!(connected.id, connection);
     assert!(replacement.commands().await.is_empty());
@@ -1049,7 +1048,10 @@ async fn wait_for_state_does_not_query_without_a_connection_or_time() {
         client
             .wait_for_state(Instant::now(), ms(20), |_| true)
             .await,
-        Err(WaitForStateError::TimedOut { last: None })
+        Err(Error::WaitTimedOut {
+            last: None,
+            skipped: None
+        })
     ));
     assert!(sim.commands().await.is_empty());
     client.disconnect().await;
@@ -1057,7 +1059,7 @@ async fn wait_for_state_does_not_query_without_a_connection_or_time() {
         client
             .wait_for_state(Instant::now() + WAIT, ms(20), |_| true)
             .await,
-        Err(WaitForStateError::NotConnected)
+        Err(Error::NotConnected)
     ));
 }
 
@@ -3559,7 +3561,10 @@ async fn queued_reads_whose_callers_stopped_waiting_are_never_written() {
     let deadline = Instant::now() + ms(60);
     assert!(matches!(
         client.wait_for_state(deadline, ms(5), |_| false).await,
-        Err(WaitForStateError::TimedOut { last: None })
+        Err(Error::WaitTimedOut {
+            last: None,
+            skipped: None
+        })
     ));
     hold.release();
     function.await.unwrap().unwrap();
@@ -3778,4 +3783,77 @@ async fn a_title_with_a_control_character_parses_back_as_it_was_set() {
             "{title:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn strict_reads_and_waits_report_duplicate_keys() -> Result<(), Error> {
+    use grafton_vmix::state::{StateError, StructureError};
+
+    let (sim, client, _events) = connected(builder()).await;
+    sim.replace_document(r#"<vmix><inputs><input number="1" key="Cam-1" /><input number="2" key="cam-1" /></inputs></vmix>"#)
+        .await.unwrap();
+    assert!(client.state().await.is_ok());
+    assert!(matches!(
+        client.state_unique().await,
+        Err(Error::State(StateError::Structure(StructureError::DuplicateInputKey(key)))) if key == "Cam-1"
+    ));
+    assert!(matches!(
+        client.wait_for_state(Instant::now() + ms(100), ms(5), |_| true).await,
+        Err(Error::WaitTimedOut { last: None, skipped: Some(error) })
+            if matches!(*error, Error::State(StateError::Structure(StructureError::DuplicateInputKey(_))))
+    ));
+    sim.replace_document(grafton_vmix::sim::BASELINE_XML)
+        .await
+        .unwrap();
+    client
+        .wait_for_state(Instant::now() + WAIT, ms(5), |_| true)
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn wait_timeout_reports_a_rejected_read_and_clears_it_after_a_valid_read() {
+    for valid_after_rejection in [false, true] {
+        let (sim, client, _events) = connected(builder()).await;
+        let mut faults = Faults::default();
+        faults.raw_replies.push_back(b"XML ER Busy\r\n".to_vec());
+        sim.set_faults(faults).await;
+        let interval = if valid_after_rejection { ms(5) } else { WAIT };
+        let error = client
+            .wait_for_state(Instant::now() + ms(100), interval, |_| false)
+            .await
+            .unwrap_err();
+        if valid_after_rejection {
+            assert!(matches!(
+                error,
+                Error::WaitTimedOut {
+                    last: Some(_),
+                    skipped: None
+                }
+            ));
+        } else {
+            assert!(
+                matches!(error, Error::WaitTimedOut { last: None, skipped: Some(error) } if matches!(error.as_ref(), Error::Rejected(text) if text == "Busy"))
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn wait_reports_connection_ended_when_replaced_between_reads() {
+    let (_original, client, _events) = connected(builder()).await;
+    let replacement = sim().await;
+    let (read, observed) = oneshot::channel();
+    let mut read = Some(read);
+    let waiting = client.wait_for_state(Instant::now() + WAIT, WAIT, |_| {
+        read.take().unwrap().send(()).unwrap();
+        false
+    });
+    let replacing = async {
+        observed.await.unwrap();
+        client.connect(replacement.local_addr()).await.unwrap();
+    };
+    let (result, ()) = tokio::join!(waiting, replacing);
+    assert!(matches!(result, Err(Error::ConnectionEnded)));
+    assert!(replacement.commands().await.is_empty());
 }
