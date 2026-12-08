@@ -365,6 +365,9 @@
 //!   TALLY push only. Changes queued for the clock follow their inputs'
 //!   new numbers, but an operator action scheduled by number is performed
 //!   on the number it names;
+//! - the pushes a subscribed connection missed by falling more than 1,024
+//!   behind, as `<n> pushes a connection lagged behind`: see
+//!   [Pushes](#pushes);
 //! - `CreateVirtualInput` of an input that is not a Colour input, or in a
 //!   document that lists a Blank input: no capture shows whether the new
 //!   input replaces one, as a new Colour input does;
@@ -475,6 +478,15 @@
 //! the document 6 times. The simulator writes each reply whole, so its pushes
 //! fall before or after one; [`Faults::next_raw_replies`] can script the
 //! other order for a client test.
+//!
+//! Each connection receives the pushes through one buffer of the last 1,024,
+//! those it is not subscribed to included. A connection held up for longer
+//! than that many pushes, by a hold, a delay fault or a client that stopped
+//! reading, misses the oldest. While it is subscribed, and so could have
+//! observed them, [`SimServer::uncharacterised`] lists the loss as
+//! `<n> pushes a connection lagged behind`: no capture shows what vMix does
+//! with a client that falls behind. The pushes still buffered reach it in
+//! order, before the reply they precede.
 //!
 //! # Delays
 //!

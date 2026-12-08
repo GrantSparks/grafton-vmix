@@ -3599,6 +3599,12 @@ fn buses(program: u32, preview: u32) -> String {
 /// before its reply.
 async fn pushes(stream: &mut BufReader<TcpStream>) -> Vec<String> {
     send(stream, "XML").await;
+    before_xml_reply(stream).await
+}
+
+/// Read up to the end of the reply to an `XML` already sent, and return the
+/// lines before it.
+async fn before_xml_reply(stream: &mut BufReader<TcpStream>) -> Vec<String> {
     let mut lines = Vec::new();
     loop {
         let next = line(stream).await;
@@ -3989,4 +3995,140 @@ async fn no_take_pushes_an_off_on_pair_for_one_input() {
         }
     }
     assert!(unchanged > 0, "the sweep includes takes that move no bus");
+}
+
+/// What holds up a connection's reply to `XML` while pushes are sent.
+#[derive(Clone, Copy, Debug)]
+enum HeldUp {
+    /// [`SimServer::hold_next_xml_reply`], while another connection sends
+    /// the requests; released once they are answered.
+    Hold,
+    /// A one-second [`Faults::reply_delay`]. It runs on the wall clock, so
+    /// the requests' pushes are injected instead, which takes far less time.
+    ReplyDelay,
+}
+
+/// The lines `PreviewInput` of `input`, 1 or 2, pushes on [`XML`] after a
+/// `PreviewInput` of the other: two `InputPreview` events and a TALLY line.
+fn preview_pushes(input: u32) -> [String; 3] {
+    let other = 3 - input;
+    let tally = if input == 1 { "10" } else { "12" };
+    [
+        format!("ACTS OK InputPreview {other} 0"),
+        format!("ACTS OK InputPreview {input} 1"),
+        format!("TALLY OK {tally}"),
+    ]
+}
+
+/// The lines a connection subscribed to TALLY receives before its reply to
+/// `XML` and after it, while `held_up` holds that reply up through the pushes
+/// of `requests` `PreviewInput` requests alternating between inputs 1 and 2;
+/// and what the simulator then lists as uncharacterised.
+async fn around_a_held_up_reply(
+    held_up: HeldUp,
+    requests: u32,
+) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let sim = manual(XML).await;
+    let mut subscriber = connect(&sim).await;
+    let id = newest(&sim).await;
+    assert_eq!(
+        request(&mut subscriber, "SUBSCRIBE TALLY").await,
+        "SUBSCRIBE OK TALLY Subscribed\r\n"
+    );
+    assert_eq!(line(&mut subscriber).await, "TALLY OK 12\r\n");
+    let delay = Duration::from_secs(1);
+    let hold = match held_up {
+        HeldUp::Hold => Some(sim.hold_next_xml_reply().await),
+        HeldUp::ReplyDelay => {
+            sim.update_connection_faults(id, |faults| faults.reply_delay = delay)
+                .await;
+            None
+        }
+    };
+    let started = Instant::now();
+    send(&mut subscriber, "XML").await;
+    sim.wait_for_command(|command| command == "XML")
+        .await
+        .expect("the XML request");
+
+    let inputs = (0..requests).map(|request| 1 + request % 2);
+    match hold {
+        Some(hold) => {
+            let mut sender = connect(&sim).await;
+            let lines: String = inputs
+                .map(|input| format!("FUNCTION PreviewInput Input={input}\r\n"))
+                .collect();
+            sender
+                .get_mut()
+                .write_all(lines.as_bytes())
+                .await
+                .expect("requests");
+            for _ in 0..requests {
+                assert_eq!(line(&mut sender).await, OK);
+            }
+            hold.release();
+        }
+        None => {
+            for push in inputs.flat_map(preview_pushes) {
+                sim.inject_event(&push).await;
+            }
+            assert!(
+                started.elapsed() < delay,
+                "the pushes are sent while the reply waits"
+            );
+        }
+    }
+
+    let before = before_xml_reply(&mut subscriber).await;
+    sim.update_connection_faults(id, |faults| faults.reply_delay = Duration::ZERO)
+        .await;
+    // A push still to forward arrives before the reply to `VERSION`.
+    send(&mut subscriber, "VERSION").await;
+    let mut after = Vec::new();
+    loop {
+        let next = line(&mut subscriber).await;
+        if next == "VERSION OK 29.0.0.47\r\n" {
+            break;
+        }
+        after.push(next);
+    }
+    (before, after, sim.uncharacterised().await)
+}
+
+/// The 900 lines that 300 requests push fit in the 1,024 the channel
+/// buffers, and every TALLY line precedes the held-up reply. A connection
+/// held up through the 1,200 lines of 400 requests misses the first 176, 58
+/// of them TALLY lines: the loss is recorded, and the 342 TALLY lines still
+/// buffered precede the reply.
+async fn pushes_precede_a_held_up_reply_or_are_recorded_as_lost(held_up: HeldUp) {
+    for (requests, kept, recorded) in [
+        (300, 300, None),
+        (400, 342, Some("176 pushes a connection lagged behind")),
+    ] {
+        let (before, after, uncharacterised) = around_a_held_up_reply(held_up, requests).await;
+        let what = format!("{held_up:?} through {requests} requests");
+        assert_eq!(before.len(), kept, "{what}");
+        assert!(
+            before.iter().all(|line| line.starts_with("TALLY OK ")),
+            "{what}: {before:?}"
+        );
+        // The last request put input 2 on Preview.
+        assert_eq!(
+            before.last().map(String::as_str),
+            Some("TALLY OK 12\r\n"),
+            "{what}"
+        );
+        assert!(after.is_empty(), "{what}: {after:?}");
+        assert_eq!(uncharacterised, Vec::from_iter(recorded), "{what}");
+    }
+}
+
+#[tokio::test]
+async fn pushes_sent_while_an_xml_reply_is_held_precede_it_or_are_recorded_as_lost() {
+    pushes_precede_a_held_up_reply_or_are_recorded_as_lost(HeldUp::Hold).await;
+}
+
+#[tokio::test]
+async fn pushes_sent_during_a_reply_delay_precede_the_reply_or_are_recorded_as_lost() {
+    pushes_precede_a_held_up_reply_or_are_recorded_as_lost(HeldUp::ReplyDelay).await;
 }

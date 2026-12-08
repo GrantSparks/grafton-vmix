@@ -896,7 +896,9 @@ impl SimServer {
     }
 
     /// Withhold the reply to the next `XML` query until the returned [`Hold`]
-    /// is released or dropped. Pushes sent meanwhile precede the reply.
+    /// is released or dropped. Pushes sent meanwhile precede the reply, but
+    /// for those a connection misses by falling more than 1,024 behind: see
+    /// [Pushes](super#pushes).
     pub async fn hold_next_xml_reply(&self) -> Hold {
         let (release, hold) = oneshot::channel();
         self.inner.state.lock().await.xml_hold = Some(hold);
