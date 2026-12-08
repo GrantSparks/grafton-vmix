@@ -125,8 +125,8 @@ pub enum OutputSource {
     /// `0` and `source="Output"` for `-1` (`output2-input-zero`,
     /// `output2-input-minus-one`).
     Input(InputRef),
-    /// One mix, sent as `Value=Mix` with a `Mix` parameter one less than
-    /// the mix's number, since that parameter counts from 0, the main mix.
+    /// One mix from 1 to 60, sent as `Value=Mix` with a `Mix` parameter
+    /// from 0 to 59. Parameter 0 selects the main mix.
     /// The state document reads the output back as the same
     /// [`MixNumber`].
     ///
@@ -566,6 +566,7 @@ mod tests {
             (OutputSource::Replay, "Value=Replay"),
             (OutputSource::Input(3.into()), "Value=Input&Input=3"),
             (OutputSource::Mix(MixNumber::MAIN), "Value=Mix&Mix=0"),
+            (OutputSource::Mix(MixNumber::MAX), "Value=Mix&Mix=59"),
             (
                 OutputSource::Mix(MixNumber::try_from(3).unwrap()),
                 "Value=Mix&Mix=2",

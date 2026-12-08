@@ -21,7 +21,7 @@ use super::{
     command::Function,
     fade,
     records::{EffectOrigin, GtStingerPhase},
-    switcher::{self, Action, AudioEvent, MasterLevel, State, Swap},
+    switcher::{self, Action, AudioEvent, MasterLevel, State, Swap, Target},
     timing::{
         CUT_DELAY, GT_STINGER_ON_AIR, GT_STINGER_PLAYING, GT_STINGER_RUNNING, GT_STINGER_STOP,
         GT_STINGER_SWAP, OVERLAY_OUT_DELAY, SOLO_ALL_OFF_DELAY, STINGER_DURATION,
@@ -812,6 +812,17 @@ fn plan(state: &mut State, function: Function<'_>) -> Outcome {
     };
     let request = &request;
     let name = request.name;
+    let target = match modelled {
+        Modelled::Overlay { channel, .. } => Some(Target::Overlay(channel.number())),
+        Modelled::OverlayAllOff => Some(Target::AnyOverlay),
+        Modelled::SoloAllOff => Some(Target::AnySolo),
+        Modelled::FadeToBlack => Some(Target::FadeToBlack),
+        Modelled::StartStreaming | Modelled::StopStreaming => Some(Target::Streaming),
+        _ => None,
+    };
+    if let Some(gap) = target.and_then(|target| state.queued_change(target, name)) {
+        return Outcome::Uncharacterised(gap);
+    }
     let input = InputParameter::of(state.document(), request);
     let result = match modelled {
         Modelled::PreviewInput => take(state, request, input, Bus::Preview),
@@ -1407,6 +1418,9 @@ fn audio(
         }
         AudioFunction::Solo(switch) => {
             let input = input.required(name)?;
+            if let Some(gap) = state.queued_change(Target::Solo(input), name) {
+                return Err(Outcome::Uncharacterised(gap));
+            }
             let on = match switch.set() {
                 Some(on) => {
                     input_attr(state, input, "solo", name)?;
@@ -1609,7 +1623,7 @@ fn stinger(state: &mut State, request: &Request<'_>, slot: Slot, input: InputPar
 /// vMix sent for an `XML` written in the same write as `OverlayInput1In` or
 /// `OverlayInputAllOff` has the change.
 fn overlay(
-    state: &mut State,
+    state: &State,
     request: &Request<'_>,
     channel: Channel,
     operation: OverlayOperation,
@@ -1620,20 +1634,7 @@ fn overlay(
     if !state.document().has_overlay(channel) {
         return Outcome::Uncharacterised(format!("{name}, naming no overlay channel"));
     }
-    // A request acts on the channel as the queued changes will leave it.
-    let current = state
-        .pending
-        .iter()
-        .rev()
-        .find_map(|effect| match effect.action {
-            Action::Overlay {
-                channel: queued,
-                input,
-                ..
-            } if queued == channel => Some(input),
-            _ => None,
-        })
-        .unwrap_or_else(|| state.document().overlay(channel));
+    let current = state.document().overlay(channel);
     let clear = |delay| {
         Outcome::after(
             delay,
@@ -4536,6 +4537,270 @@ mod tests {
                 on: false
             }]
         );
+    }
+
+    #[test]
+    fn overlay_requests_respect_a_queued_clear() {
+        for (show, clear, later, name) in [
+            (
+                "OverlayInput1In Input=3",
+                "OverlayInput1Out",
+                "OverlayInput1In Input=2",
+                "OverlayInput1In",
+            ),
+            (
+                "OverlayInput1 Input=3",
+                "OverlayInput1 Input=3",
+                "OverlayInput1 Input=3",
+                "OverlayInput1",
+            ),
+            (
+                "OverlayInput1In Input=3",
+                "OverlayInput1Out",
+                "OverlayInputAllOff",
+                "OverlayInputAllOff",
+            ),
+            (
+                "OverlayInput1In Input=3",
+                "OverlayInput1Out",
+                "OverlayInput1Off",
+                "OverlayInput1Off",
+            ),
+            (
+                "OverlayInput1In Input=3",
+                "OverlayInput1Out",
+                "OverlayInput1Out",
+                "OverlayInput1Out",
+            ),
+        ] {
+            let mut state = State::new(served(BASELINE_XML));
+            let mut receiver = state.signals.pushes.subscribe();
+            for command in [show, clear, later] {
+                assert_eq!(
+                    prepared(&mut state, &format!("FUNCTION {command}")),
+                    COMPLETED
+                );
+                state.step_to(Duration::ZERO);
+            }
+            assert_eq!(state.document().overlay(1), Some(3), "{later}");
+            state.step_to(OVERLAY_OUT_DELAY);
+            assert_eq!(state.document().overlay(1), None, "{later}");
+            assert_eq!(
+                state
+                    .applied
+                    .iter()
+                    .map(|effect| (effect.elapsed, &effect.kind))
+                    .collect::<Vec<_>>(),
+                [
+                    (
+                        Duration::ZERO,
+                        &EffectKind::Overlay {
+                            channel: 1,
+                            input: Some(3)
+                        }
+                    ),
+                    (
+                        OVERLAY_OUT_DELAY,
+                        &EffectKind::Overlay {
+                            channel: 1,
+                            input: None
+                        }
+                    ),
+                ],
+                "{later}"
+            );
+            let activators: Vec<_> = sent(&mut receiver)
+                .into_iter()
+                .filter(|line| line.starts_with("ACTS "))
+                .collect();
+            assert_eq!(
+                activators,
+                ["ACTS OK Overlay1 3 1\r\n", "ACTS OK Overlay1 3 0\r\n"],
+                "{later}"
+            );
+            let gaps: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+            assert_eq!(
+                gaps,
+                [format!(
+                    "{name} while a change of an overlay channel is queued"
+                )]
+            );
+        }
+    }
+
+    #[test]
+    fn solo_requests_respect_a_queued_clear() {
+        for (later, name) in [
+            ("SoloAllOff", "SoloAllOff"),
+            ("SoloOn Input=1", "SoloOn"),
+            ("SoloOff Input=1", "SoloOff"),
+            ("Solo Input=1", "Solo"),
+        ] {
+            let mut state = State::new(served(BASELINE_XML));
+            let mut receiver = state.signals.pushes.subscribe();
+            for command in ["SoloOn Input=1", "SoloAllOff", later] {
+                assert_eq!(
+                    prepared(&mut state, &format!("FUNCTION {command}")),
+                    COMPLETED
+                );
+                state.step_to(Duration::ZERO);
+            }
+            assert_eq!(
+                sent(&mut receiver),
+                ["ACTS OK InputSolo 1 1\r\n", "ACTS OK InputSolo 1 0\r\n"],
+                "{later}"
+            );
+            assert_eq!(
+                state.document().input_flag(1, "solo"),
+                Some(true),
+                "{later}"
+            );
+            state.step_to(SOLO_ALL_OFF_DELAY);
+            assert_eq!(
+                state.document().input_flag(1, "solo"),
+                Some(false),
+                "{later}"
+            );
+            assert_eq!(
+                state
+                    .applied
+                    .iter()
+                    .map(|effect| (effect.elapsed, &effect.kind))
+                    .collect::<Vec<_>>(),
+                [
+                    (Duration::ZERO, &EffectKind::Solo { input: 1, on: true }),
+                    (
+                        SOLO_ALL_OFF_DELAY,
+                        &EffectKind::Solo {
+                            input: 1,
+                            on: false
+                        }
+                    ),
+                ],
+                "{later}"
+            );
+            assert!(sent(&mut receiver).is_empty(), "{later}");
+            let gaps: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+            assert_eq!(
+                gaps,
+                [format!(
+                    "{name} while a change of an input's solo is queued"
+                )]
+            );
+        }
+    }
+
+    #[test]
+    fn queued_clears_do_not_block_other_channels_or_inputs() {
+        let mut state = State::new(served(BASELINE_XML));
+        for command in [
+            "OverlayInput1In Input=3",
+            "OverlayInput1Out",
+            "OverlayInput2In Input=2",
+            "SoloOn Input=1",
+            "SoloAllOff",
+            "SoloOn Input=2",
+        ] {
+            assert_eq!(
+                prepared(&mut state, &format!("FUNCTION {command}")),
+                COMPLETED
+            );
+            state.step_to(Duration::ZERO);
+        }
+        state.step_to(OVERLAY_OUT_DELAY);
+        assert_eq!(state.document().overlay(1), None);
+        assert_eq!(state.document().overlay(2), Some(2));
+        assert_eq!(state.document().input_flag(1, "solo"), Some(false));
+        assert_eq!(state.document().input_flag(2, "solo"), Some(true));
+        assert!(state.uncharacterised_requests.is_empty());
+    }
+
+    #[test]
+    fn a_second_fade_to_black_respects_the_queued_toggle() {
+        let mut state = State::new(served(XML));
+        let mut receiver = state.signals.pushes.subscribe();
+        let delay = state.variants.fade_to_black_on.delay();
+        assert_eq!(prepared(&mut state, "FUNCTION FadeToBlack"), COMPLETED);
+        assert_eq!(prepared(&mut state, "FUNCTION FadeToBlack"), COMPLETED);
+        assert_eq!(state.document().flag("fadeToBlack"), Some(false));
+        state.step_to(delay + delay);
+        assert_eq!(state.document().flag("fadeToBlack"), Some(true));
+        let effects: Vec<_> = state
+            .applied
+            .iter()
+            .map(|effect| (effect.elapsed, &effect.kind))
+            .collect();
+        assert_eq!(effects, [(delay, &EffectKind::FadeToBlack { on: true })]);
+        assert_eq!(
+            sent(&mut receiver),
+            [
+                format!("TALLY OK {}\r\n", state.tally()),
+                "ACTS OK FadeToBlack 1\r\n".to_owned()
+            ]
+        );
+        let gaps: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+        assert_eq!(
+            gaps,
+            ["FadeToBlack while a change of Fade to Black is queued"]
+        );
+    }
+
+    #[test]
+    fn streaming_requests_respect_the_queued_stop() {
+        for name in ["StartStreaming", "StopStreaming"] {
+            let mut state = State::new(served(XML));
+            let mut receiver = state.signals.pushes.subscribe();
+            assert_eq!(prepared(&mut state, "FUNCTION StartStreaming"), COMPLETED);
+            assert_eq!(prepared(&mut state, &format!("FUNCTION {name}")), COMPLETED);
+            state.step_to(UNCONFIGURED_STREAMING_DELAY);
+            assert_eq!(state.document().flag("streaming"), Some(false));
+            let effects: Vec<_> = state
+                .applied
+                .iter()
+                .map(|effect| (effect.elapsed, &effect.kind))
+                .collect();
+            assert_eq!(
+                effects,
+                [(UNCONFIGURED_STREAMING_DELAY, &EffectKind::StreamingStopped)]
+            );
+            assert_eq!(sent(&mut receiver), ["ACTS OK Streaming 0\r\n"]);
+            let gaps: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+            assert_eq!(
+                gaps,
+                [format!("{name} while a change of streaming is queued")]
+            );
+        }
+    }
+
+    #[test]
+    fn a_cut_transition_or_stinger_counts_as_a_take_until_it_ends() {
+        let gt_fixture = XML.replace(
+            "</inputs>",
+            &format!(r#"<input key="c" number="3" type="GT" title="{GT_FIXTURE_TITLE}" state="Paused" /></inputs>"#),
+        ).replace("</overlays>", r#"<overlay number="9" /></overlays>"#);
+        for (command, duration, gt) in [
+            ("CutDirect Input=2", CUT_DELAY, false),
+            ("Fade Duration=500", Duration::from_millis(500), false),
+            ("Stinger1 Input=2", STINGER_DURATION, false),
+            ("Stinger1 Input=2", GT_STINGER_STOP, true),
+        ] {
+            let mut state = State::new(served(if gt { &gt_fixture } else { XML }));
+            if gt {
+                state.stinger_gt_inputs.insert(1, 3);
+            }
+            assert!(!state.taking(), "{command}");
+            assert_eq!(
+                prepared(&mut state, &format!("FUNCTION {command}")),
+                COMPLETED
+            );
+            assert!(state.taking(), "{command}");
+            state.step_to(duration - Duration::from_millis(1));
+            assert!(state.taking(), "{command}");
+            state.step_to(duration);
+            assert!(!state.taking(), "{command}");
+            assert_eq!(state.document().program(), Some(2), "{command}");
+            assert!(state.uncharacterised_requests.is_empty(), "{command}");
+        }
     }
 
     #[test]

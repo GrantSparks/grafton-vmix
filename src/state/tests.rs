@@ -130,6 +130,14 @@ fn an_output_reads_the_input_or_the_mix_it_shows() {
         Some(OutputSource::Mix(MixNumber::MAIN))
     );
     assert_eq!(
+        row(r#"source="Mix" mix="59""#),
+        Some(OutputSource::Mix(MixNumber::MAX))
+    );
+    assert_eq!(
+        row(r#"source="Mix" mix="60""#),
+        Some(OutputSource::from("Mix"))
+    );
+    assert_eq!(
         row(r#"source="Input" inputNumber="0""#),
         Some(OutputSource::from("Input"))
     );

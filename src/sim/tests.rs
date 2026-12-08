@@ -10,8 +10,8 @@ use tokio::{
 
 use super::{
     timing::{
-        ADD_INPUT_REPLY_DELAY, GT_STINGER_STOP, REMOVE_INPUT_DELAY, REMOVE_INPUT_SPACING,
-        REMOVE_INPUT_TALLY_DELAY,
+        ADD_INPUT_REPLY_DELAY, GT_STINGER_STOP, OVERLAY_OUT_DELAY, REMOVE_INPUT_DELAY,
+        REMOVE_INPUT_SPACING, REMOVE_INPUT_TALLY_DELAY,
     },
     xml::served,
     *,
@@ -515,6 +515,74 @@ async fn operator_overlay_changes_the_channel_and_pushes_its_event() {
     assert_eq!(
         request(&mut observer, "ACTS Overlay1").await,
         "ACTS ER No Input\r\n"
+    );
+}
+
+#[tokio::test]
+async fn immediate_and_scheduled_operator_overlays_respect_a_queued_clear() {
+    for scheduled in [false, true] {
+        let sim = manual(BASELINE_XML).await;
+        let mut host = connect(&sim).await;
+        for command in [
+            "FUNCTION OverlayInput1In Input=3",
+            "FUNCTION OverlayInput1Out",
+        ] {
+            assert_eq!(request(&mut host, command).await, OK);
+        }
+        let action = OperatorAction::Overlay {
+            channel: 1,
+            input: Some(2),
+        };
+        if scheduled {
+            sim.schedule(ms(100), action).await;
+            sim.advance(ms(100)).await;
+            assert!(sim.scheduled().await.is_empty());
+        } else {
+            sim.operate(action).await;
+        }
+        assert_eq!(served(&sim.xml().await).overlay(1), Some(3));
+        assert_eq!(
+            sim.uncharacterised().await,
+            ["an operator's overlay while a change of an overlay channel is queued"]
+        );
+        sim.advance(OVERLAY_OUT_DELAY).await;
+        assert_eq!(served(&sim.xml().await).overlay(1), None);
+        let effects = sim.applied_effects().await;
+        assert_eq!(effects.len(), 2);
+        assert_eq!(effects[1].elapsed, OVERLAY_OUT_DELAY);
+    }
+}
+
+#[test]
+fn a_queued_overlay_show_respects_a_busy_replacement_document() {
+    let mut state = switcher::State::new(served(XML));
+    let mut pushes = state.signals.pushes.subscribe();
+    let command::Command::Function(function) =
+        command::Command::parse("FUNCTION OverlayInput1In Input=2")
+    else {
+        panic!("an overlay show");
+    };
+    assert_eq!(
+        functions::prepare(&mut state, function, &EffectOrigin::Console),
+        OK
+    );
+    assert_eq!(state.pending.len(), 1);
+    let busy = XML.replace(
+        r#"<overlay number="1" />"#,
+        r#"<overlay number="1">1</overlay>"#,
+    );
+    state.replace_document(served(&busy));
+    state.step_to(Duration::ZERO);
+    assert_eq!(state.document().overlay(1), Some(1));
+    assert!(state.applied.is_empty());
+    assert!(matches!(
+        pushes.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+    let gaps: Vec<_> = state.uncharacterised_requests.iter().cloned().collect();
+    assert_eq!(
+        gaps,
+        ["an overlay change on a channel showing another input"]
     );
 }
 

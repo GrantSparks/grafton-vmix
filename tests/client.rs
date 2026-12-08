@@ -1603,6 +1603,22 @@ async fn the_simulator_and_state_input_read_an_input_alike() {
 }
 
 #[tokio::test]
+async fn every_typed_mix_round_trips_through_an_output() {
+    use grafton_vmix::function::{OutputSlot, OutputSource};
+
+    let (sim, client, _) = connected(builder()).await;
+    let slot = OutputSlot::Output2;
+    for number in MixNumber::MAIN.number()..=MixNumber::MAX.number() {
+        let source = OutputSource::Mix(MixNumber::try_from(number).unwrap());
+        let function = Function::set_output(slot, source.clone());
+        assert_eq!(client.function(function).await.unwrap(), "Completed");
+        let state = client.state().await.unwrap();
+        assert_eq!(state.output(slot).unwrap().source.as_ref(), Some(&source));
+    }
+    assert!(sim.uncharacterised().await.is_empty());
+}
+
+#[tokio::test]
 async fn a_reply_timeout_ends_the_connection() {
     let (sim, client, mut events) = connected(builder().command_timeout(ms(150))).await;
     sim.update_faults(|faults| faults.reply_delay = ms(600))

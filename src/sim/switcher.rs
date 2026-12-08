@@ -154,6 +154,18 @@ struct MadeVirtual {
     named: bool,
 }
 
+/// Takes to Program and state that requests must read before changing it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Target {
+    Program,
+    Overlay(u32),
+    AnyOverlay,
+    Solo(u32),
+    AnySolo,
+    FadeToBlack,
+    Streaming,
+}
+
 /// A change to the switcher, applied when the clock reaches it.
 pub(super) enum Action {
     /// Select `input` on Preview.
@@ -257,6 +269,49 @@ pub(super) enum Action {
 }
 
 impl Action {
+    /// Whether this action can change a guarded target.
+    fn writes(&self, target: Target) -> bool {
+        match self {
+            Self::Cut { .. } | Self::TransitionStarted { .. } | Self::Transition { .. } => {
+                target == Target::Program
+            }
+            Self::Overlay { channel, .. } => {
+                target == Target::Overlay(*channel) || target == Target::AnyOverlay
+            }
+            Self::ClearOverlays => matches!(target, Target::Overlay(_) | Target::AnyOverlay),
+            Self::GtStinger { .. } => {
+                matches!(target, Target::Program | Target::AnyOverlay)
+                    || target == Target::Overlay(GT_STINGER_OVERLAY)
+            }
+            Self::Solo { input, .. } => target == Target::Solo(*input) || target == Target::AnySolo,
+            Self::ToggleBlack => target == Target::FadeToBlack,
+            Self::StreamingStopped => target == Target::Streaming,
+            // TransitionPreview only stages Preview. Removal preserves
+            // selections by renumbering both the document and queued actions.
+            // Opening a preset replaces the document and discards queued work.
+            Self::Preview { .. }
+            | Self::TransitionPreview { .. }
+            | Self::MixInput { .. }
+            | Self::Volume { .. }
+            | Self::Mute { .. }
+            | Self::SoloPfl { .. }
+            | Self::MasterLevel { .. }
+            | Self::MasterMute { .. }
+            | Self::Event(_)
+            | Self::Tally
+            | Self::VolumeFadePublish { .. }
+            | Self::Name { .. }
+            | Self::Text { .. }
+            | Self::StingerGtInput { .. }
+            | Self::Remove { .. }
+            | Self::AddColour
+            | Self::AddVirtual { .. }
+            | Self::SavePreset { .. }
+            | Self::OpenPreset { .. }
+            | Self::Output { .. } => false,
+        }
+    }
+
     /// The input numbers the action holds.
     fn inputs(&self) -> Vec<u32> {
         match self {
@@ -686,21 +741,31 @@ impl State {
         self.cut_generation
     }
 
+    /// Whether any waiting effect changes this target.
+    pub(super) fn queued(&self, target: Target) -> bool {
+        self.pending
+            .iter()
+            .any(|effect| effect.action.writes(target))
+    }
+
+    /// How to record a request that overlaps a queued change.
+    pub(super) fn queued_change(&self, target: Target, name: &str) -> Option<String> {
+        self.queued(target).then(|| {
+            let what = match target {
+                Target::Program => "Program",
+                Target::Overlay(_) | Target::AnyOverlay => "an overlay channel",
+                Target::Solo(_) | Target::AnySolo => "an input's solo",
+                Target::FadeToBlack => "Fade to Black",
+                Target::Streaming => "streaming",
+            };
+            format!("{name} while a change of {what} is queued")
+        })
+    }
+
     /// Whether a take to Program is under way: a transition or a configured
     /// GT stinger is running, or a queued change will move Program.
     pub(super) fn taking(&self) -> bool {
-        self.transitioning.is_some()
-            || self.gt_stinger.is_some()
-            || self.pending.iter().any(|effect| {
-                matches!(
-                    effect.action,
-                    Action::Cut { .. }
-                        | Action::TransitionPreview { .. }
-                        | Action::TransitionStarted { .. }
-                        | Action::Transition { .. }
-                        | Action::GtStinger { .. }
-                )
-            })
+        self.transitioning.is_some() || self.gt_stinger.is_some() || self.queued(Target::Program)
     }
 
     /// The inputs on Program and Preview, which a take to Program swaps:
@@ -952,6 +1017,12 @@ impl State {
                 tally_pushes,
             } => {
                 let previous = self.document.overlay(channel);
+                if let (Some(input), Some(previous)) = (input, previous)
+                    && input != previous
+                {
+                    self.uncharacterised("an overlay change on a channel showing another input");
+                    return None;
+                }
                 if !self.document.put_overlay(channel, input) {
                     return self.unrecorded("an overlay change");
                 }
@@ -1718,6 +1789,156 @@ mod tests {
     /// [`XML`] with the six outputs every captured document lists.
     fn with_outputs() -> String {
         XML.replace("<overlays>", &format!("{}<overlays>", xml::OUTPUTS))
+    }
+
+    #[test]
+    fn each_action_declares_which_guarded_targets_it_writes() {
+        use Target::*;
+
+        let targets = [
+            Program,
+            Overlay(1),
+            Overlay(2),
+            Overlay(9),
+            AnyOverlay,
+            Solo(1),
+            Solo(2),
+            AnySolo,
+            FadeToBlack,
+            Streaming,
+        ];
+        let rows: &[(Action, &[Target])] = &[
+            (Action::Preview { input: 1 }, &[]),
+            (Action::TransitionPreview { input: 1 }, &[]),
+            (
+                Action::Cut {
+                    input: 1,
+                    generation: 0,
+                },
+                &[Program],
+            ),
+            (
+                Action::MixInput {
+                    mix: 2,
+                    bus: Bus::Program,
+                    input: 1,
+                },
+                &[],
+            ),
+            (Action::TransitionStarted { input: 1 }, &[Program]),
+            (
+                Action::Transition {
+                    input: 1,
+                    original: 2,
+                    generation: 0,
+                },
+                &[Program],
+            ),
+            (
+                Action::Overlay {
+                    channel: 1,
+                    input: None,
+                    tally_pushes: 0,
+                },
+                &[Overlay(1), AnyOverlay],
+            ),
+            (
+                Action::Volume {
+                    input: 1,
+                    level: 0.0,
+                    event: AudioEvent::Sent,
+                },
+                &[],
+            ),
+            (
+                Action::Mute {
+                    input: 1,
+                    muted: false,
+                    event: AudioEvent::Sent,
+                },
+                &[],
+            ),
+            (
+                Action::Solo {
+                    input: 1,
+                    on: false,
+                    event: AudioEvent::Preceded,
+                },
+                &[Solo(1), AnySolo],
+            ),
+            (Action::SoloPfl { input: 1 }, &[]),
+            (
+                Action::MasterLevel {
+                    which: MasterLevel::Volume,
+                    level: 0.0,
+                },
+                &[],
+            ),
+            (Action::MasterMute { muted: false }, &[]),
+            (Action::Event(String::new()), &[]),
+            (Action::Tally, &[]),
+            (Action::VolumeFadePublish { input: 1, fade: 0 }, &[]),
+            (Action::ToggleBlack, &[FadeToBlack]),
+            (
+                Action::Name {
+                    input: 1,
+                    name: None,
+                },
+                &[],
+            ),
+            (
+                Action::Text {
+                    input: 1,
+                    name: String::new(),
+                    value: String::new(),
+                },
+                &[],
+            ),
+            (Action::StingerGtInput { slot: 1, input: 1 }, &[]),
+            (
+                Action::GtStinger {
+                    source: 1,
+                    phase: GtStingerPhase::Started,
+                    tally_pushes: 0,
+                },
+                &[Program, Overlay(9), AnyOverlay],
+            ),
+            (Action::Remove { input: 1 }, &[]),
+            (Action::AddColour, &[]),
+            (Action::AddVirtual { source: 1 }, &[]),
+            (
+                Action::SavePreset {
+                    path: String::new(),
+                },
+                &[],
+            ),
+            (
+                Action::OpenPreset {
+                    path: String::new(),
+                },
+                &[],
+            ),
+            (
+                Action::ClearOverlays,
+                &[Overlay(1), Overlay(2), Overlay(9), AnyOverlay],
+            ),
+            (
+                Action::Output {
+                    kind: "output",
+                    number: 2,
+                    shown: Shown::Output,
+                },
+                &[],
+            ),
+            (Action::StreamingStopped, &[Streaming]),
+        ];
+        for (row, (action, expected)) in rows.iter().enumerate() {
+            let written: Vec<_> = targets
+                .into_iter()
+                .filter(|target| action.writes(*target))
+                .collect();
+            assert_eq!(&written, expected, "action table row {row}");
+        }
     }
 
     #[test]
