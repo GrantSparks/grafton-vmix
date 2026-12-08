@@ -1029,8 +1029,13 @@ impl Client {
         ClientBuilder::default()
     }
 
-    /// Connect to `endpoint`, replacing the current connection, and wait
-    /// briefly for vMix's greeting.
+    /// Open a connection to `endpoint`, make it the current connection in
+    /// place of any other, and return its [`ConnectionInfo`]. Without
+    /// [`ClientBuilder::reconnect`] it makes one attempt; with it, it retries
+    /// until it connects. Each attempt is bounded by the
+    /// [connect timeout](ClientBuilder::connect_timeout), and then waits up
+    /// to the [greeting timeout](ClientBuilder::greeting_timeout) for vMix's
+    /// greeting.
     ///
     /// `endpoint` is anything that converts to an [`Endpoint`]: `"host"` or
     /// `"host:port"` (the port defaults to 8099), a `(host, port)` pair, a
@@ -1107,15 +1112,16 @@ impl Client {
         }
     }
 
-    /// How many pushes of `subscription` the client has received in its
-    /// lifetime, across all its connections: `TALLY OK` pushes for
-    /// [`Subscription::Tally`], `ACTS OK` pushes for
-    /// [`Subscription::Activators`]. A single atomic load.
+    /// The number of pushes of `subscription` the client has delivered as
+    /// events in its lifetime, across all its connections, from 0:
+    /// `TALLY OK` pushes for [`Subscription::Tally`], `ACTS OK` pushes for
+    /// [`Subscription::Activators`]. It is also the `ordinal` of the latest
+    /// of them. A single atomic load.
     ///
-    /// The reading is also the ordinal of the latest push counted: an event
-    /// carries the value this reaches when its push is counted, so a receiver
-    /// holding an event with `ordinal == client.pushes(subscription)` has
-    /// seen every push counted so far.
+    /// An event carries the value this reaches when its push is counted, so
+    /// a receiver holding an event with
+    /// `ordinal == client.pushes(subscription)` has seen every push counted
+    /// so far.
     ///
     /// Compare two readings to tell whether a push arrived between them. The
     /// connection's I/O task counts each push as it reads it, before sending
@@ -1362,15 +1368,16 @@ impl Client {
         self.shared().query(Command::Version).await
     }
 
-    /// The current tally.
+    /// The current tally: vMix's reply to `TALLY` or, on a connection
+    /// subscribed to tally, a tally vMix pushed after that reply. It is never
+    /// older than the reply.
     ///
     /// On a connection subscribed to tally, the reply cannot be told apart
     /// from a pushed tally, so `VERSION` is written with the query as a
     /// fence, and every tally line read before the fence's reply, the reply
-    /// included, is delivered as an [`Event::Tally`]. The last of them is
-    /// returned: the reply, or a tally vMix pushed after it, so never a
-    /// tally older than the reply. [`State::tally`] gives a tally from one
-    /// consistent document.
+    /// included, is delivered as an [`Event::Tally`], and the last of them
+    /// is returned. [`State::tally`] gives a tally from one consistent
+    /// document.
     ///
     /// # Errors
     ///
@@ -1382,16 +1389,18 @@ impl Client {
         Ok(Tally::parse(&digits)?)
     }
 
-    /// The current value of one activator, such as `Input` or
-    /// `InputPreview`.
+    /// The current value of the activator `name`, such as `Input` or
+    /// `InputPreview`: vMix's reply to `ACTS name` or, on a connection
+    /// subscribed to activators, a change of that activator vMix pushed
+    /// after that reply.
     ///
     /// On a connection subscribed to activators, the reply cannot be told
     /// apart from a pushed change of this activator, so `VERSION` is written
     /// with the query as a fence, and every activator line read before the
     /// fence's reply, the reply included, is delivered as an
     /// [`Event::Activator`]. The last of them that names this activator is
-    /// returned: the reply, or a change vMix pushed after it, which can be a
-    /// deactivation whose matching activation comes later. Either way it is
+    /// returned, and a change pushed after the reply can be a deactivation
+    /// whose matching activation comes later. Either way it is
     /// also the last event of this activator delivered before the call
     /// returns, so the value and the events agree.
     ///
@@ -1409,12 +1418,14 @@ impl Client {
         Ok(Activator::parse(&fields)?)
     }
 
-    /// Ask vMix to push changes, now and on every later connection.
+    /// Remember `subscription` until [`Client::unsubscribe`], and ask vMix
+    /// for its pushes on the current connection, if any, and on every later
+    /// one. Returns once vMix acknowledges it, or at once while
+    /// disconnected.
     ///
-    /// The subscription is remembered until [`Client::unsubscribe`]. While
-    /// connected it is sent at once; while disconnected it is only
-    /// remembered, and the call succeeds. Either way every new connection
-    /// sends it before any other command.
+    /// While connected the subscription is sent at once; while disconnected
+    /// it is only remembered, and the call succeeds. Either way every new
+    /// connection sends it before any other command.
     ///
     /// # Errors
     ///

@@ -208,9 +208,11 @@ pub enum Disposition {
     OutcomeUnknown,
 }
 
-/// A gate from a closure called as [`SendGate::admit`], which does nothing
-/// when [written](SendGate::written) or [settled](SendGate::settle).
-/// Implement [`SendGate`] for a gate that needs either.
+/// A [`SendGate`] whose [`admit`](SendGate::admit) calls `admit`: `Ok`
+/// writes the function, and `Err` leaves it unsent with the error as the
+/// refusal. It does nothing when [written](SendGate::written) or
+/// [settled](SendGate::settle); implement [`SendGate`] for a gate that
+/// needs either.
 ///
 /// ```
 /// use grafton_vmix::gate;
