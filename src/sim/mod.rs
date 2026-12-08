@@ -31,7 +31,7 @@
 //! comments, and attributes written `name="value"` or `name='value'`, with
 //! nothing but whitespace and comments around the root. Starting with any
 //! other document, or replacing the document with one, fails with
-//! [`std::io::ErrorKind::InvalidData`].
+//! [`DocumentError`].
 //!
 //! # Starting a simulator
 //!
@@ -49,7 +49,7 @@
 //! use tokio::net::TcpStream;
 //!
 //! # #[tokio::main(flavor = "current_thread")]
-//! # async fn main() -> std::io::Result<()> {
+//! # async fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let sim = SimServer::start().await?;
 //! let stream = TcpStream::connect(sim.local_addr()).await?;
 //! let mut stream = BufReader::new(stream);
@@ -568,7 +568,7 @@
 //! [`SimBuilder::epoch`] lets several simulators share one.
 //!
 //! The `wait_for_*` methods wait for a command, an exchange, an effect or a
-//! closed connection. They give up with [`WaitTimedOut`] after
+//! closed connection. They give up with [`WaitError`] after
 //! [`DEFAULT_WAIT_TIMEOUT`], or the limit [`SimBuilder::wait_timeout`] sets.
 //!
 //! ```
@@ -579,7 +579,7 @@
 //! use tokio::net::TcpStream;
 //!
 //! # #[tokio::main(flavor = "current_thread")]
-//! # async fn main() -> std::io::Result<()> {
+//! # async fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let sim = SimServer::builder().clock(ClockMode::Manual).start().await?;
 //! let mut stream = BufReader::new(TcpStream::connect(sim.local_addr()).await?);
 //! let mut line = String::new();
@@ -761,7 +761,9 @@ pub use self::{
         AppliedEffect, ConnectionId, Direction, EffectKind, EffectOrigin, Exchange, GtStingerPhase,
         Sequence,
     },
-    server::{DEFAULT_WAIT_TIMEOUT, Hold, SimBuilder, SimServer, WaitTimedOut},
+    server::{
+        DEFAULT_WAIT_TIMEOUT, DocumentError, Hold, SimBuilder, SimServer, StartError, WaitError,
+    },
     timing::{
         BareCutTiming, FadeToBlackOnTiming, StartedTransitionTallies,
         UnconfiguredStreamingNotification, Variants,

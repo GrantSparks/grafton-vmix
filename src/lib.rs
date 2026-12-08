@@ -148,6 +148,7 @@ pub use error::Error;
 pub use function::{Function, InputRef};
 pub use state::State;
 pub use tally::{Tally, TallyState};
+pub use xml::XmlError;
 
 // Compile and run the README's examples as doctests so they track the API.
 #[cfg(all(doctest, feature = "client", feature = "sim"))]

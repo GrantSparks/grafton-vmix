@@ -97,3 +97,38 @@ fn every_serialized_type_has_a_schema_and_a_typescript_type() {
     assert!(serialized > 0, "the scan found no serialized type");
     assert!(undescribed.is_empty(), "{}", undescribed.join("\n"));
 }
+
+#[test]
+fn public_errors_have_consistent_names_and_are_extensible() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut errors = 0;
+    for file in sources(&src) {
+        let text = fs::read_to_string(&file).unwrap();
+        let lines: Vec<_> = text.lines().collect();
+        for (index, line) in lines.iter().enumerate() {
+            let line = line.trim_start();
+            if let Some(item) = line
+                .strip_prefix("pub enum ")
+                .or_else(|| line.strip_prefix("pub struct "))
+            {
+                let block = attributes(&lines, index);
+                if !block.contains("thiserror::Error") {
+                    continue;
+                }
+                let name = item.split(|c: char| !c.is_alphanumeric()).next().unwrap();
+                assert!(name.ends_with("Error"), "{name}");
+                assert!(block.contains("#[non_exhaustive]"), "{name}");
+                errors += 1;
+            }
+            // DisconnectReason describes a disconnect, including an intentional one.
+            if let Some(item) = line.strip_prefix("impl std::error::Error for ") {
+                let name = item.split_whitespace().next().unwrap();
+                assert!(
+                    name.ends_with("Error") || name == "DisconnectReason",
+                    "{name}"
+                );
+            }
+        }
+    }
+    assert!(errors > 0);
+}

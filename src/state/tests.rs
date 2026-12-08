@@ -244,8 +244,7 @@ fn malformed_xml_fails() {
     assert!(State::parse("not xml at all <").is_err());
     assert!(State::parse("<vmix><inputs></vmix>").is_err());
     let error = State::parse("").unwrap_err();
-    assert_eq!(error.message(), "no root element");
-    assert_eq!(error.to_string(), error.message());
+    assert_eq!(error.to_string(), "no root element");
 }
 
 #[test]
@@ -256,7 +255,7 @@ fn a_root_other_than_vmix_fails() {
         "<VMIX/>",
     ] {
         let error = State::parse(document).unwrap_err();
-        assert!(error.message().contains("not <vmix>"), "{error}");
+        assert!(error.to_string().contains("not <vmix>"), "{error}");
     }
     assert!(State::parse("<?xml version=\"1.0\"?>\r\n<vmix/>").is_ok());
 }
@@ -1026,7 +1025,7 @@ fn unique_state_rejects_nonadjacent_single_value_elements() {
         assert!(State::parse(&xml).is_ok(), "{element}");
         let error = State::parse_unique(&xml).unwrap_err();
         assert_eq!(
-            error.message(),
+            error.to_string(),
             format!("duplicate vMix state element {element}")
         );
     }
@@ -1046,7 +1045,7 @@ fn unique_state_counts_both_playlist_spellings_as_one_field() {
         let xml = format!("<vmix>{repeated}</vmix>");
         assert!(State::parse(&xml).is_ok());
         assert_eq!(
-            State::parse_unique(&xml).unwrap_err().message(),
+            State::parse_unique(&xml).unwrap_err().to_string(),
             "duplicate vMix state element playList"
         );
     }
@@ -1081,7 +1080,7 @@ fn unique_state_rejects_repeated_nested_single_value_elements() {
         assert!(State::parse(&document).is_ok());
         let error = State::parse_unique(&document).unwrap_err();
         assert_eq!(
-            error.message(),
+            error.to_string(),
             format!("duplicate vMix state element {path}")
         );
     }
@@ -1095,7 +1094,7 @@ fn child_markup_cannot_join_parts_of_a_program_input_number_in_unique_state() {
     assert!(state.input(12).is_some());
     assert_eq!(state.program, Some(12));
     assert_eq!(
-        State::parse_unique(xml).unwrap_err().message(),
+        State::parse_unique(xml).unwrap_err().to_string(),
         "vMix state element active contains a child element"
     );
 }
@@ -1138,7 +1137,7 @@ fn unique_state_rejects_child_elements_in_modeled_scalar_text() {
         assert!(State::parse(&document).is_ok());
         let error = State::parse_unique(&document).unwrap_err();
         assert_eq!(
-            error.message(),
+            error.to_string(),
             format!("vMix state element {path} contains a child element")
         );
     }
@@ -1200,7 +1199,7 @@ fn unique_state_rejects_adjacent_and_separated_duplicate_numbers() {
             let document = make_document(format!("{first}{between}{repeated}"));
             assert!(State::parse(&document).is_ok());
             assert_eq!(
-                State::parse_unique(&document).unwrap_err().message(),
+                State::parse_unique(&document).unwrap_err().to_string(),
                 format!("duplicate vMix state {element} number 2")
             );
         }
@@ -1235,7 +1234,7 @@ fn unique_state_rejects_duplicate_input_keys_but_accepts_repeated_titles() {
                 "{key:?}"
             );
             assert_eq!(
-                State::parse_unique(&document).unwrap_err().message(),
+                State::parse_unique(&document).unwrap_err().to_string(),
                 r#"duplicate vMix state input key "Cam-1""#,
                 "{key:?}"
             );
@@ -1246,7 +1245,7 @@ fn unique_state_rejects_duplicate_input_keys_but_accepts_repeated_titles() {
         rows[0].replace(r#"number="1""#, r#"number="2""#)
     ));
     assert_eq!(
-        State::parse_unique(&lower_first).unwrap_err().message(),
+        State::parse_unique(&lower_first).unwrap_err().to_string(),
         r#"duplicate vMix state input key "cam-1""#
     );
 
@@ -1278,7 +1277,7 @@ fn unique_state_rejects_duplicate_input_keys_but_accepts_repeated_titles() {
             "{spelling:?}"
         );
         assert_eq!(
-            State::parse_unique(&document).unwrap_err().message(),
+            State::parse_unique(&document).unwrap_err().to_string(),
             format!("duplicate vMix state input key {guid:?}"),
             "{spelling:?}"
         );
@@ -1308,7 +1307,7 @@ fn unique_state_checks_output_type_and_number_together() {
         let document = make_document(format!("{first}{between}{repeated}"));
         assert!(State::parse(&document).is_ok());
         assert_eq!(
-            State::parse_unique(&document).unwrap_err().message(),
+            State::parse_unique(&document).unwrap_err().to_string(),
             r#"duplicate vMix state output type "fullscreen" number 1"#
         );
     }
@@ -2048,4 +2047,55 @@ fn serde_field_names_are_camel_case() {
     assert_eq!(json["recording"], true);
     let back: State = serde_json::from_value(json).unwrap();
     assert_eq!(back, state);
+}
+
+#[test]
+fn state_errors_expose_the_conflicting_field_or_identifier() {
+    use crate::XmlError;
+
+    assert!(matches!(
+        State::parse("<vmix>"),
+        Err(StateError::Xml(XmlError::Malformed(_)))
+    ));
+    assert_eq!(State::parse(""), Err(StateError::Xml(XmlError::NoRoot)));
+    assert_eq!(
+        State::parse("<XML />"),
+        Err(StateError::Xml(XmlError::WrongRoot {
+            found: "XML".into(),
+            expected: "vmix"
+        }))
+    );
+    for (body, error) in [
+        (
+            "<active>1</active><active>2</active>",
+            StructureError::DuplicateElement("active".into()),
+        ),
+        (
+            "<active><child /></active>",
+            StructureError::ChildElement("active".into()),
+        ),
+        (
+            r#"<inputs><input number="1" /><input number="1" /></inputs>"#,
+            StructureError::DuplicateNumber {
+                collection: "input",
+                number: 1,
+            },
+        ),
+        (
+            r#"<inputs><input key="a" /><input key="A" /></inputs>"#,
+            StructureError::DuplicateInputKey("a".into()),
+        ),
+        (
+            r#"<outputs><output type="output" number="2" /><output type="output" number="2" /></outputs>"#,
+            StructureError::DuplicateOutput {
+                output_type: "output".into(),
+                number: 2,
+            },
+        ),
+    ] {
+        assert_eq!(
+            State::parse_unique(&format!("<vmix>{body}</vmix>")),
+            Err(StateError::Structure(error))
+        );
+    }
 }

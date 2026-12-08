@@ -45,15 +45,16 @@ macro_rules! numbered_family {
         }
 
         impl TryFrom<u32> for $name {
-            type Error = $crate::function::OutOfRange;
+            type Error = $crate::function::OutOfRangeError;
 
             fn try_from(number: u32) -> Result<Self, Self::Error> {
                 Self::ALL
                     .into_iter()
                     .find(|member| member.number() == number)
-                    .ok_or($crate::function::OutOfRange {
+                    .ok_or($crate::function::OutOfRangeError {
                         family: $family,
                         number,
+                        min: Self::ALL.first().map_or(0, |first| first.number()),
                         max: Self::ALL.last().map_or(0, |last| last.number()),
                     })
             }
@@ -70,9 +71,9 @@ mod replay;
 mod switching;
 mod titles;
 
-pub use self::audio::{AudioBus, MixBus, UnknownBus};
+pub use self::audio::{AudioBus, MixBus, UnknownBusError};
 pub use self::inputs::AddInputKind;
-pub use self::outputs::{InvalidStreamIndex, OutputSlot, OutputSource, StreamIndex};
+pub use self::outputs::{OutputSlot, OutputSource, StreamIndex, StreamIndexError};
 pub use self::overlays::OverlayChannel;
 pub use self::switching::{Stinger, TransitionButton};
 
@@ -120,13 +121,13 @@ impl Function {
 mod family_tests {
     use std::fmt::Debug;
 
-    use crate::function::{OutOfRange, UnknownBus};
+    use crate::function::{OutOfRangeError, UnknownBusError};
 
     /// Members are numbered `1..=len` in order, convert both ways, and
     /// reject 0 and the number past the end.
     pub(super) fn numbered<T>(all: &[T], family: &'static str)
     where
-        T: Copy + Debug + PartialEq + Into<u32> + TryFrom<u32, Error = OutOfRange>,
+        T: Copy + Debug + PartialEq + Into<u32> + TryFrom<u32, Error = OutOfRangeError>,
     {
         let max = u32::try_from(all.len()).unwrap();
         for (member, number) in all.iter().copied().zip(1..) {
@@ -136,9 +137,10 @@ mod family_tests {
         for number in [0, max + 1, u32::MAX] {
             assert_eq!(
                 T::try_from(number),
-                Err(OutOfRange {
+                Err(OutOfRangeError {
                     family,
                     number,
+                    min: 1,
                     max
                 })
             );
@@ -153,7 +155,7 @@ mod family_tests {
     /// a letter that is not a bus.
     pub(super) fn lettered<T>(all: &[T], letters: &str)
     where
-        T: Copy + Debug + PartialEq + Into<char> + TryFrom<char, Error = UnknownBus>,
+        T: Copy + Debug + PartialEq + Into<char> + TryFrom<char, Error = UnknownBusError>,
     {
         assert_eq!(all.len(), letters.chars().count());
         for (member, letter) in all.iter().copied().zip(letters.chars()) {
@@ -162,7 +164,7 @@ mod family_tests {
             assert_eq!(T::try_from(letter.to_ascii_lowercase()), Ok(member));
         }
         for other in ['H', 'h', 'Z', '1', ' ', 'é'] {
-            assert_eq!(T::try_from(other), Err(UnknownBus { letter: other }));
+            assert_eq!(T::try_from(other), Err(UnknownBusError { letter: other }));
         }
     }
 

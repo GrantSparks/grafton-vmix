@@ -261,12 +261,18 @@ async fn serve(options: Options) -> Result<(), String> {
             let _ = rows.send(row.clone());
         });
     }
-    let sim = builder.start().await.map_err(|error| match &options.xml {
-        Some(path) if error.kind() == io::ErrorKind::InvalidData => {
-            format!("{}: {error}", path.display())
-        }
-        _ => format!("cannot listen on {}: {error}", options.listen),
-    })?;
+    let sim = builder
+        .start()
+        .await
+        .map_err(|error| match (&error, &options.xml) {
+            (grafton_vmix::sim::StartError::Document(_), Some(path)) => {
+                format!("{}: {error}", path.display())
+            }
+            (grafton_vmix::sim::StartError::Listen(_), _) => {
+                format!("cannot listen on {}: {error}", options.listen)
+            }
+            _ => error.to_string(),
+        })?;
     sim.set_observation_delay(options.observation_delay).await;
     // Write errors, such as a closed pipe, stop nothing: the server goes on.
     let _ = writeln!(io::stdout(), "listening on {}", sim.local_addr());

@@ -8,7 +8,7 @@ use crate::activator::ActivatorError;
 use crate::client::DisconnectReason;
 use crate::endpoint::{Endpoint, EndpointError};
 use crate::function::CommandError;
-use crate::state::ParseError;
+use crate::state::StateError;
 use crate::tally::TallyError;
 
 /// An error from a [`Client`](crate::Client) operation.
@@ -54,10 +54,9 @@ pub enum Error {
     #[error(transparent)]
     Endpoint(#[from] EndpointError),
 
-    /// The reply is not a state document: malformed XML, or a root element
-    /// other than `<vmix>`. The connection stays open.
+    /// The reply failed to parse as a state document. The connection stays open.
     #[error("invalid state document")]
-    Parse(#[from] ParseError),
+    State(#[from] StateError),
 
     /// A tally reply has invalid digits. The connection stays open.
     #[error("invalid tally reply")]

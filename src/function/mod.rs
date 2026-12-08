@@ -25,8 +25,8 @@ use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 mod catalogue;
 
 pub use catalogue::{
-    AddInputKind, AudioBus, InvalidStreamIndex, MixBus, OutputSlot, OutputSource, OverlayChannel,
-    Stinger, StreamIndex, TransitionButton, UnknownBus,
+    AddInputKind, AudioBus, MixBus, OutputSlot, OutputSource, OverlayChannel, Stinger, StreamIndex,
+    StreamIndexError, TransitionButton, UnknownBusError,
 };
 
 /// A vMix function call: a single-token name and an encoded query string.
@@ -249,13 +249,15 @@ pub enum CommandError {
 
 /// A number outside a numbered vMix family, such as overlay channel 9.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("{family} {number} does not exist; the range is 1-{max}")]
+#[error("{family} {number} does not exist; the range is {min}-{max}")]
 #[non_exhaustive]
-pub struct OutOfRange {
+pub struct OutOfRangeError {
     /// The family, such as `"overlay channel"`.
     pub family: &'static str,
     /// The number given.
     pub number: u32,
+    /// The lowest number in the family.
+    pub min: u32,
     /// The highest number in the family.
     pub max: u32,
 }

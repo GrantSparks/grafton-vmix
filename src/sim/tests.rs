@@ -139,7 +139,10 @@ async fn the_builder_stores_a_document_as_vmix_sends_it_and_rejects_others() {
         .start()
         .await
         .expect_err("not a vMix document");
-    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    assert!(matches!(
+        error,
+        super::StartError::Document(super::DocumentError::NotState)
+    ));
 }
 
 #[tokio::test]
@@ -1114,7 +1117,7 @@ async fn waits_give_up_after_the_configured_timeout() {
     let started = Instant::now();
     let error = sim.wait_for_effect(|_| true).await.expect_err("no effect");
     assert!(started.elapsed() >= timeout);
-    assert_eq!(error.timeout(), timeout);
+    assert_eq!(error, super::WaitError::TimedOut { timeout });
     assert_eq!(
         error.to_string(),
         "the simulator did not observe the awaited event within 50ms"
@@ -1567,7 +1570,7 @@ async fn a_replaced_document_is_served_without_an_effect_or_a_push() {
         .replace_document("<html></html>")
         .await
         .expect_err("not a vMix document");
-    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    assert_eq!(error, super::DocumentError::NotState);
     assert_eq!(sim.xml().await, served);
 }
 

@@ -926,7 +926,9 @@ async fn the_builder_binds_the_address_it_is_given() {
         .start()
         .await
         .expect_err("the port is taken");
-    assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
+    assert!(
+        matches!(error, grafton_vmix::sim::StartError::Listen(source) if source.kind() == std::io::ErrorKind::AddrInUse)
+    );
     drop(taken);
     let sim = SimServer::builder()
         .bind(address)

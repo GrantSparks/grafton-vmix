@@ -25,30 +25,15 @@ use serde::{Deserialize, Deserializer};
 use crate::function::AudioBus;
 use crate::xml::{DirectText, First, identifier_text, number};
 
-#[derive(Debug, thiserror::Error)]
-pub(super) enum StructureError<'a> {
-    #[error("duplicate vMix state element {0}")]
-    Duplicate(&'a str),
-    #[error("vMix state element {0} contains a child element")]
-    ChildElement(&'a str),
-    #[error("duplicate vMix state {collection} number {number}")]
-    DuplicateNumber {
-        collection: &'static str,
-        number: u32,
-    },
-    #[error("duplicate vMix state input key {0:?}")]
-    DuplicateInputKey(&'a str),
-    #[error("duplicate vMix state output type {output_type:?} number {number}")]
-    DuplicateOutput { output_type: &'a str, number: u32 },
-}
+use super::StructureError;
 
-fn first_error<'a, T>(element: &First<T>, path: &'a str) -> Option<StructureError<'a>> {
+fn first_error<T>(element: &First<T>, path: &str) -> Option<StructureError> {
     if element.repeated {
-        Some(StructureError::Duplicate(path))
+        Some(StructureError::DuplicateElement(path.to_owned()))
     } else {
         element
             .has_children
-            .then_some(StructureError::ChildElement(path))
+            .then(|| StructureError::ChildElement(path.to_owned()))
     }
 }
 
@@ -97,12 +82,12 @@ pub(super) struct RawState {
 }
 
 impl RawState {
-    pub(super) fn structure_error(&self) -> Option<StructureError<'_>> {
+    pub(super) fn structure_error(&self) -> Option<StructureError> {
         let repeated_playlist = self.playlist.repeated
             || self.playlist_alternate.repeated
             || (self.playlist.value.is_some() && self.playlist_alternate.value.is_some());
         let playlist_error = if repeated_playlist {
-            Some(StructureError::Duplicate("playList"))
+            Some(StructureError::DuplicateElement("playList".to_owned()))
         } else {
             first_error(&self.playlist, "playList")
                 .or_else(|| first_error(&self.playlist_alternate, "playlist"))
@@ -135,7 +120,7 @@ impl RawState {
                 .value
                 .repeated
                 .as_deref()
-                .map(StructureError::Duplicate)
+                .map(|path| StructureError::DuplicateElement(path.to_owned()))
         })
         .or_else(|| self.dynamic.value.structure_error())
         .or_else(|| self.mix.iter().find_map(RawMix::structure_error))
@@ -152,12 +137,12 @@ impl RawState {
                 .overlay
                 .iter()
                 .any(|overlay| overlay.input.has_children)
-                .then_some(StructureError::ChildElement("overlays/overlay"))
+                .then(|| StructureError::ChildElement("overlays/overlay".to_owned()))
         })
         .or_else(|| self.duplicate_collection_key())
     }
 
-    fn duplicate_collection_key(&self) -> Option<StructureError<'_>> {
+    fn duplicate_collection_key(&self) -> Option<StructureError> {
         let inputs = &self.inputs.value.input;
         let overlays = &self.overlays.value.overlay;
         let transitions = &self.transitions.value.transition;
@@ -170,7 +155,7 @@ impl RawState {
                         .filter_map(|input| identifier_text(input.key.as_deref()))
                         .map(InputKey),
                 )
-                .map(|key| StructureError::DuplicateInputKey(key.0))
+                .map(|key| StructureError::DuplicateInputKey(key.0.to_owned()))
             })
             .or_else(|| {
                 duplicate_number(
@@ -194,7 +179,7 @@ impl RawState {
                     Some((output_type, number))
                 }))
                 .map(|(output_type, number)| StructureError::DuplicateOutput {
-                    output_type,
+                    output_type: output_type.to_owned(),
                     number,
                 })
             })
@@ -204,7 +189,7 @@ impl RawState {
 fn duplicate_number<'a>(
     collection: &'static str,
     values: impl Iterator<Item = Option<&'a str>>,
-) -> Option<StructureError<'static>> {
+) -> Option<StructureError> {
     first_duplicate(values.filter_map(number::<u32>))
         .map(|number| StructureError::DuplicateNumber { collection, number })
 }
@@ -315,7 +300,7 @@ impl RawInput {
         .any(|attribute| attribute.is_some())
     }
 
-    fn structure_error(&self) -> Option<StructureError<'static>> {
+    fn structure_error(&self) -> Option<StructureError> {
         self.content.iter().find_map(|content| {
             let (path, field) = match content {
                 RawInputContent::TextField(field) => ("inputs/input/text", field),
@@ -326,7 +311,7 @@ impl RawInput {
             field
                 .value
                 .has_children
-                .then_some(StructureError::ChildElement(path))
+                .then(|| StructureError::ChildElement(path.to_owned()))
         })
     }
 }
@@ -514,7 +499,7 @@ pub(super) struct RawDynamic {
 }
 
 impl RawDynamic {
-    fn structure_error(&self) -> Option<StructureError<'static>> {
+    fn structure_error(&self) -> Option<StructureError> {
         [
             first_error(&self.input1, "dynamic/input1"),
             first_error(&self.input2, "dynamic/input2"),
@@ -542,7 +527,7 @@ pub(super) struct RawMix {
 }
 
 impl RawMix {
-    fn structure_error(&self) -> Option<StructureError<'static>> {
+    fn structure_error(&self) -> Option<StructureError> {
         first_error(&self.active, "mix/active")
             .or_else(|| first_error(&self.preview, "mix/preview"))
     }

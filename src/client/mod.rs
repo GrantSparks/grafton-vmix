@@ -1145,7 +1145,7 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// As [`Client::xml`], or [`Error::Parse`] when the reply is not a state
+    /// As [`Client::xml`], or [`Error::State`] when the reply is not a state
     /// document (see [`State::parse`]).
     pub async fn state(&self) -> Result<State, Error> {
         Ok(State::parse(&self.xml().await?)?)

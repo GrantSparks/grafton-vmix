@@ -188,7 +188,7 @@ impl State {
     ///
     /// Fails when the document is not well-formed XML, or when its root
     /// element is not `<vmix>`.
-    pub fn parse(document: &str) -> Result<Self, ParseError> {
+    pub fn parse(document: &str) -> Result<Self, StateError> {
         Self::parse_document(document, false)
     }
 
@@ -221,15 +221,14 @@ impl State {
     /// Fails on the same documents as [`State::parse`] and on documents
     /// that repeat a modeled single-value element or collection identifier,
     /// or put child elements inside a modeled text-only field.
-    pub fn parse_unique(document: &str) -> Result<Self, ParseError> {
+    pub fn parse_unique(document: &str) -> Result<Self, StateError> {
         Self::parse_document(document, true)
     }
 
-    fn parse_document(document: &str, unique: bool) -> Result<Self, ParseError> {
-        let raw: xml::RawState =
-            crate::xml::parse(document, "vmix").map_err(|error| ParseError(error.to_string()))?;
+    fn parse_document(document: &str, unique: bool) -> Result<Self, StateError> {
+        let raw: xml::RawState = crate::xml::parse(document, "vmix")?;
         if unique && let Some(error) = raw.structure_error() {
-            return Err(ParseError(error.to_string()));
+            return Err(error.into());
         }
         Ok(Self::from(raw))
     }
@@ -535,10 +534,10 @@ impl State {
 }
 
 impl FromStr for State {
-    type Err = ParseError;
+    type Err = StateError;
 
     /// Parse the document as [`State::parse`] does.
-    fn from_str(document: &str) -> Result<Self, ParseError> {
+    fn from_str(document: &str) -> Result<Self, StateError> {
         Self::parse(document)
     }
 }
@@ -1342,16 +1341,45 @@ pub fn gain_to_level(gain: f64) -> f64 {
 /// The vMix state document failed [`State::parse`] or
 /// [`State::parse_unique`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{0}")]
-pub struct ParseError(String);
+#[non_exhaustive]
+pub enum StateError {
+    /// The XML could not be read as a state document.
+    #[error("{0}")]
+    Xml(#[from] crate::XmlError),
+    /// The document failed the checks in [`State::parse_unique`].
+    #[error("{0}")]
+    Structure(#[from] StructureError),
+}
 
-impl ParseError {
-    /// A description of the problem, including the XML reader's message
-    /// when the XML is malformed.
-    #[must_use]
-    pub fn message(&self) -> &str {
-        &self.0
-    }
+/// A structural conflict in a vMix state document.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum StructureError {
+    /// A single-value element was repeated. Holds the element path.
+    #[error("duplicate vMix state element {0}")]
+    DuplicateElement(String),
+    /// A text-only field contains markup. Holds the element path.
+    #[error("vMix state element {0} contains a child element")]
+    ChildElement(String),
+    /// A numbered collection contains a repeated number.
+    #[error("duplicate vMix state {collection} number {number}")]
+    DuplicateNumber {
+        /// The name of the collection.
+        collection: &'static str,
+        /// The number that was repeated.
+        number: u32,
+    },
+    /// Two inputs have the same key.
+    #[error("duplicate vMix state input key {0:?}")]
+    DuplicateInputKey(String),
+    /// Two outputs have the same type and number.
+    #[error("duplicate vMix state output type {output_type:?} number {number}")]
+    DuplicateOutput {
+        /// The repeated output's type.
+        output_type: String,
+        /// The repeated output's number.
+        number: u32,
+    },
 }
 
 #[cfg(test)]

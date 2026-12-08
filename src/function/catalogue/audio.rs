@@ -63,14 +63,14 @@ impl From<AudioBus> for char {
 }
 
 impl TryFrom<char> for AudioBus {
-    type Error = UnknownBus;
+    type Error = UnknownBusError;
 
     /// The bus with this letter, in either ASCII case.
-    fn try_from(letter: char) -> Result<Self, UnknownBus> {
+    fn try_from(letter: char) -> Result<Self, UnknownBusError> {
         Self::ALL
             .into_iter()
             .find(|bus| bus.letter().eq_ignore_ascii_case(&letter))
-            .ok_or(UnknownBus { letter })
+            .ok_or(UnknownBusError { letter })
     }
 }
 
@@ -78,7 +78,7 @@ impl TryFrom<char> for AudioBus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("{letter:?} is not an audio bus letter")]
 #[non_exhaustive]
-pub struct UnknownBus {
+pub struct UnknownBusError {
     /// The letter given.
     pub letter: char,
 }
@@ -141,11 +141,11 @@ impl From<MixBus> for char {
 }
 
 impl TryFrom<char> for MixBus {
-    type Error = UnknownBus;
+    type Error = UnknownBusError;
 
     /// `M` for the master bus, otherwise an auxiliary bus letter, in either
     /// ASCII case.
-    fn try_from(letter: char) -> Result<Self, UnknownBus> {
+    fn try_from(letter: char) -> Result<Self, UnknownBusError> {
         if letter.eq_ignore_ascii_case(&'M') {
             Ok(Self::Master)
         } else {
@@ -637,9 +637,12 @@ mod tests {
     fn audio_buses_are_lettered_a_to_g() {
         family_tests::lettered(&AudioBus::ALL, "ABCDEFG");
         // Master is not an auxiliary bus.
-        assert_eq!(AudioBus::try_from('M'), Err(UnknownBus { letter: 'M' }));
         assert_eq!(
-            UnknownBus { letter: 'h' }.to_string(),
+            AudioBus::try_from('M'),
+            Err(UnknownBusError { letter: 'M' })
+        );
+        assert_eq!(
+            UnknownBusError { letter: 'h' }.to_string(),
             "'h' is not an audio bus letter"
         );
     }

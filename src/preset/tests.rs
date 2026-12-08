@@ -257,23 +257,22 @@ fn a_preset_without_inputs_is_empty() {
 #[test]
 fn a_root_other_than_xml_is_rejected() {
     let error = Preset::parse(r#"<vmix><Input Type="22" Key="v" /></vmix>"#).unwrap_err();
-    assert!(error.message().contains("<vmix>"), "{error}");
-    assert_eq!(error.to_string(), error.message());
+    assert!(error.to_string().contains("<vmix>"), "{error}");
 }
 
 #[test]
 fn malformed_xml_is_rejected() {
     let error = Preset::parse("<XML><Input Key=").unwrap_err();
-    assert!(error.message().contains("malformed"), "{error}");
+    assert!(error.to_string().contains("malformed"), "{error}");
 
     let error = Preset::parse("<XML><Input Key=\"k\"></XML>").unwrap_err();
-    assert!(error.message().contains("malformed"), "{error}");
+    assert!(error.to_string().contains("malformed"), "{error}");
 }
 
 #[test]
 fn empty_text_is_rejected() {
     let error = Preset::parse("   ").unwrap_err();
-    assert_eq!(error.message(), "no root element");
+    assert_eq!(error.to_string(), "no root element");
 }
 
 #[test]
@@ -341,4 +340,22 @@ fn serde_field_names_are_camel_case() {
     );
     assert_eq!(json["version"], "9");
     assert_eq!(serde_json::from_value::<Preset>(json).unwrap(), preset);
+}
+
+#[test]
+fn preset_errors_expose_the_xml_failure() {
+    use crate::XmlError;
+
+    assert!(matches!(
+        Preset::parse("<XML>"),
+        Err(PresetError::Xml(XmlError::Malformed(_)))
+    ));
+    assert_eq!(Preset::parse(""), Err(PresetError::Xml(XmlError::NoRoot)));
+    assert_eq!(
+        Preset::parse("<vmix />"),
+        Err(PresetError::Xml(XmlError::WrongRoot {
+            found: "vmix".into(),
+            expected: "XML"
+        }))
+    );
 }

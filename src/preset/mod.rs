@@ -97,8 +97,7 @@ impl Preset {
     /// Fails when the text is not well-formed XML or its root element is not
     /// `<XML>`.
     pub fn parse(xml: &str) -> Result<Self, PresetError> {
-        let raw: xml::RawPreset =
-            crate::xml::parse(xml, "XML").map_err(|error| PresetError(error.to_string()))?;
+        let raw: xml::RawPreset = crate::xml::parse(xml, "XML")?;
         Ok(Self::from(raw))
     }
 
@@ -271,16 +270,11 @@ pub enum ReferenceField {
 /// The text is not a vMix preset: malformed XML, or a root element other
 /// than `<XML>`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{0}")]
-pub struct PresetError(String);
-
-impl PresetError {
-    /// A description of the problem, including the XML reader's message
-    /// when the XML is malformed.
-    #[must_use]
-    pub fn message(&self) -> &str {
-        &self.0
-    }
+#[non_exhaustive]
+pub enum PresetError {
+    /// The XML could not be read as a preset document.
+    #[error("{0}")]
+    Xml(#[from] crate::XmlError),
 }
 
 /// A reference field's value, with [`NULL_KEY`] read as no reference.

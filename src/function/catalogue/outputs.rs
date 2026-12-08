@@ -40,14 +40,14 @@ impl From<StreamIndex> for u32 {
 }
 
 impl TryFrom<u32> for StreamIndex {
-    type Error = InvalidStreamIndex;
+    type Error = StreamIndexError;
 
     fn try_from(index: u32) -> Result<Self, Self::Error> {
         match index {
             0 => Ok(Self::First),
             1 => Ok(Self::Second),
             2 => Ok(Self::Third),
-            _ => Err(InvalidStreamIndex { index }),
+            _ => Err(StreamIndexError { index }),
         }
     }
 }
@@ -56,7 +56,7 @@ impl TryFrom<u32> for StreamIndex {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("stream index {index} is outside the range 0-2")]
 #[non_exhaustive]
-pub struct InvalidStreamIndex {
+pub struct StreamIndexError {
     /// The zero-based index that was supplied.
     pub index: u32,
 }
@@ -405,7 +405,7 @@ mod tests {
         for index in [3, u32::MAX] {
             assert_eq!(
                 StreamIndex::try_from(index),
-                Err(InvalidStreamIndex { index })
+                Err(StreamIndexError { index })
             );
         }
     }
