@@ -28,6 +28,22 @@ endings and frame lengths. For a simulator behaviour change, include the
 protocol evidence that demonstrates the behaviour. See the
 [conformance guide](docs/simulator.md) for the fixture format.
 
+## Publishing
+
+Set the version in `Cargo.toml`, refresh `Cargo.lock`, and add a matching
+`## X.Y.Z` section to [Release notes](RELEASE_NOTES.md). Run `make package`
+from a clean checkout to check the crate's contents and dry-run the publish.
+
+For the first release, create the `crates-io` GitHub Actions environment and add
+an environment secret named `CRATES_TOKEN`. Use an expiring crates.io token
+scoped to `grafton-vmix` with permission to publish a new crate.
+Allow deployments to that environment from tags matching `v*`.
+
+Once the release commit is on `main` and CI passes, push the matching `vX.Y.Z`
+tag. The [release workflow](.github/workflows/release.yml) reruns CI on the
+tagged commit, builds and tests the crate archive, publishes it to crates.io,
+and creates the GitHub release from the matching notes.
+
 ## License
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for

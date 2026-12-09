@@ -270,7 +270,7 @@ jobs:
           cargo install cargo-semver-checks --version 0.52.0 --locked
           cargo semver-checks --package grafton-vmix
 
-  # The one check branch protection requires. It fails unless every job above
+  # The aggregate check for branch protection. It fails unless every job above
   # ran and succeeded; EXPECTED guards against a job dropped from `needs`.
   ci-success:
     name: CI success

@@ -12,11 +12,13 @@ documentation = "https://docs.rs/grafton-vmix"
 readme = "README.md"
 keywords = ["vmix", "broadcast", "video", "switcher", "tally"]
 categories = ["api-bindings", "multimedia::video", "network-programming"]
-# The package carries the library, its examples and the public release notes.
-# CI checks the package file list.
+# Ship the library, examples and release notes, plus the two corpus
+# snapshots used by simulator unit tests. CI checks the package file list.
 include = [
     "/src/**",
     "/examples/**",
+    "/tests/corpus/29.0.0.47/disposable-catalog-20261123/baseline.xml",
+    "/tests/corpus/29.0.0.47/media-title-stinger-20261123/baseline.xml",
     "/README.md",
     "/RELEASE_NOTES.md",
     "/LICENSE-MIT",
@@ -51,9 +53,9 @@ tokio = { version = "1.38", optional = true, features = ["io-util", "macros", "n
 [dev-dependencies]
 base64 = "0.23"
 flate2 = "1.0.28"
-jsonschema = { version = "0.64", default-features = false }
+jsonschema = { version = "0.65", default-features = false }
 serde_json = "1.0.127"
-syn = { version = "2.0.119", default-features = false, features = ["full", "parsing"] }
+syn = { version = "3.0.10", default-features = false, features = ["full", "parsing"] }
 tokio = { version = "1.38", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
 
 [[bin]]

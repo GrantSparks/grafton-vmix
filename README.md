@@ -8,7 +8,7 @@ An async Rust client, state model and simulator for the [vMix](https://www.vmix.
 
 - **Client.** A connection owned by a background task, with typed commands, pushed tally
   and activator events, automatic reconnection that keeps your subscriptions, and a gated
-  send that tells you exactly whether a function was written.
+  send that distinguishes an unsent function from one whose outcome is unknown.
 - **State.** The `XML` state document as plain Rust types: inputs, audio and buses, titles,
   overlays, transitions, mixes and outputs. Parsing is lenient value by value, so one odd
   attribute never costs you the whole document.
@@ -121,8 +121,8 @@ async fn main() -> Result<(), grafton_vmix::Error> {
 
 Some controllers must check a condition at the last moment before a function goes out, and
 must know afterwards whether vMix could have run it. `function_gated` runs your check on the
-connection's I/O task, with no await point between the decision and the write, and returns a
-`Delivery`: never written, acknowledged, rejected, or written with the outcome unknown.
+connection's I/O task, with no await point between the decision and the start of the write.
+The result is a `Delivery` of unsent, acknowledged, rejected, or outcome unknown.
 A gate that implements `SendGate::written` is also called once the function is on the wire and
 before its reply is read, the moment to release an interlock held since the check.
 

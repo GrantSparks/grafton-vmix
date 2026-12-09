@@ -2904,9 +2904,8 @@ mod tests {
 
     /// Every state document under the corpus directory of vMix 29.0.0.47,
     /// with its path.
-    fn corpus_documents() -> Vec<(std::path::PathBuf, String)> {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/29.0.0.47");
-        let mut sessions: Vec<_> = std::fs::read_dir(&root)
+    fn corpus_documents(root: &std::path::Path) -> Vec<(std::path::PathBuf, String)> {
+        let mut sessions: Vec<_> = std::fs::read_dir(root)
             .expect("the corpus")
             .map(|entry| entry.expect("a corpus entry").path())
             .collect();
@@ -2938,8 +2937,14 @@ mod tests {
 
     #[test]
     fn every_write_to_a_captured_document_keeps_its_index_that_of_its_text() {
-        let mut documents = corpus_documents();
-        assert!(documents.len() > 900, "{} documents", documents.len());
+        let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut documents = corpus_documents(&manifest_dir.join("tests/corpus/29.0.0.47"));
+        assert!(!documents.is_empty(), "the corpus has no XML snapshots");
+        // A checkout also carries the corpus integration tests and full corpus.
+        // The published crate carries the snapshots used by the unit tests.
+        if manifest_dir.join("tests/corpus.rs").is_file() {
+            assert!(documents.len() > 900, "{} documents", documents.len());
+        }
         // Many captured states are the same document.
         let mut seen = std::collections::BTreeSet::new();
         documents.retain(|(_, text)| seen.insert(text.clone()));

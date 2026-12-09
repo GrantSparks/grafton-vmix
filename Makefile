@@ -23,6 +23,10 @@ MSRV := $(shell sed -n 's/^rust-version = "\(.*\)"$$/\1/p' Cargo.toml)
 # two the same.
 NIGHTLY ?= nightly-2026-12-01
 
+# The only corpus files needed by the unit tests shipped with the crate.
+PACKAGE_FIXTURES := tests/corpus/29.0.0.47/disposable-catalog-20261123/baseline.xml \
+	tests/corpus/29.0.0.47/media-title-stinger-20261123/baseline.xml
+
 define newline
 
 
@@ -79,12 +83,13 @@ package: ## Check the packaged file list, then build the package (cargo publish 
 	$(CARGO) package --locked --all-features --list > "$$list"; \
 	cat "$$list"; \
 	status=0; \
-	for required in src/sim/baseline.xml README.md RELEASE_NOTES.md LICENSE-MIT LICENSE-APACHE; do \
+	for required in src/sim/baseline.xml README.md RELEASE_NOTES.md LICENSE-MIT LICENSE-APACHE $(PACKAGE_FIXTURES); do \
 		if ! grep -qxF -- "$$required" "$$list"; then \
 			echo "error: the package is missing $$required" >&2; status=1; \
 		fi; \
 	done; \
-	if grep -nEv '^(src/.+|examples/.+|\.cargo_vcs_info\.json|Cargo\.(lock|toml|toml\.orig)|README\.md|RELEASE_NOTES\.md|LICENSE-(MIT|APACHE))$$' "$$list"; then \
+	if grep -vFx $(foreach fixture,$(PACKAGE_FIXTURES),-e '$(fixture)') "$$list" | \
+		grep -Ev '^(src/.+|examples/.+|\.cargo_vcs_info\.json|Cargo\.(lock|toml|toml\.orig)|README\.md|RELEASE_NOTES\.md|LICENSE-(MIT|APACHE))$$'; then \
 		echo "error: the package contains unexpected files (listed above)" >&2; status=1; \
 	fi; \
 	exit "$$status"

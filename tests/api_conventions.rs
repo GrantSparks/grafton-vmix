@@ -130,7 +130,7 @@ impl Api {
                     self.public_type(item.ident.to_string(), &item.attrs, true);
                 }
                 Item::Impl(item) => {
-                    if let Some((_, path, _)) = &item.trait_
+                    if let Some((path, _)) = &item.trait_
                         && path
                             .segments
                             .last()

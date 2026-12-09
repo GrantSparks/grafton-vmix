@@ -1,5 +1,5 @@
-//! Gated send: decide at the last moment whether a function goes out, and
-//! learn exactly what happened to it.
+//! Gated send decides at the last moment whether a function goes out and
+//! reports the outcome to the caller.
 //!
 //! [`Client::function`](crate::Client::function) is enough for most uses. Use
 //! [`Client::function_gated`](crate::Client::function_gated) when you need
@@ -11,9 +11,9 @@
 //!   I/O task immediately before the function is written, with no await
 //!   point between its decision and the write. A safety interlock checked
 //!   there cannot be overtaken by a later change in your own state.
-//! - **An exact outcome.** [`Delivery`] says whether the function was never
-//!   written, acknowledged, rejected, or written with no reply to say what
-//!   vMix did. Only the last case can leave you unsure whether vMix ran it.
+//! - **A delivery result.** [`Delivery`] reports an unsent, acknowledged,
+//!   rejected, or unknown outcome. An unknown outcome means vMix may have
+//!   received and run the function.
 //!
 //! # Sequence
 //!
