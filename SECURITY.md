@@ -11,17 +11,9 @@ that reproduce the problem.
 
 ## Scope
 
-In scope is the code in this repository:
-
-- the client
-- the parsers for the vMix TCP API replies and the `XML` state document
-- the simulator
-- the capture script, `scripts/vmix-capture.py`
-
-Out of scope is the vMix TCP API itself. It is unauthenticated and unencrypted, so
-anyone who can reach port 8099 can control the switcher. Do not expose that port to
-an untrusted network. Reports that only describe this property of the protocol are
-not vulnerabilities in this crate.
+This policy covers the Rust client, parsers and simulator. Report vulnerabilities
+in vMix itself to its vendor. The vMix TCP API uses unauthenticated, unencrypted
+connections. Keep switcher port 8099 on a trusted network.
 
 ## Supported versions
 

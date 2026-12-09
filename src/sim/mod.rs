@@ -6,9 +6,9 @@
 //! The simulator reproduces what captured vMix 29.0.0.47 sessions show: the
 //! banner, the reply to every command and modelled FUNCTION, the order and
 //! timing of subscribed `TALLY` and `ACTS` pushes, and the exact XML state
-//! document after each change. The captures live in the repository's
-//! `tests/corpus/29.0.0.47/` directory, one directory per session, and the
-//! conformance tests replay each against the simulator byte for byte.
+//! document after each change. The repository's
+//! [conformance guide](https://github.com/GrantSparks/grafton-vmix/blob/main/docs/simulator.md)
+//! describes the capture fixtures and what the replay tests check.
 //!
 //! It models only what a capture shows. A request no capture characterises,
 //! such as an unknown function or a modelled function with parameters or
@@ -817,8 +817,8 @@ pub use self::{
     },
 };
 
-/// The XML state document captured from a read-only vMix 29.0.0.47 session,
-/// served by [`SimServer::start`].
+/// The XML state document from a read-only vMix 29.0.0.47 session, with a
+/// placeholder preset path. [`SimServer::start`] serves it by default.
 ///
 /// It lists five NDI inputs and sixteen PTZ virtual inputs, with four
 /// configured transition buttons and empty overlays.

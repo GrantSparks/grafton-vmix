@@ -4,14 +4,14 @@ use super::*;
 use crate::StructureError;
 use crate::function::AudioBus;
 
-const SAMPLE: &str = r#"<vmix><version>29.0.0.47</version><edition>Max</edition><preset>C:\Shows\show.vmix</preset><inputs><input key="k1" number="1" type="NDI" title="Cam 1" shortTitle="Cam 1" state="Running" position="0" duration="0" loop="False" muted="False" volume="6.25" balance="0" solo="False" soloPFL="False" audiobusses="MA" meterF1="0.5" meterF2="0.25" gainDb="3" selectedIndex="0">Cam 1</input><input key="k2" number="2" type="Colour" title="Black" shortTitle="Black" state="Paused" position="1500" duration="60000" loop="True">Black</input><input key="k3" number="3" type="GT" title="Lower third" shortTitle="Lower third" state="Running" position="0" duration="0" loop="False">lower.gtzip<text index="0" name="Headline.Text">Hello</text><color index="0" name="Backdrop.Fill.Color">#173E5A</color><text index="1" name="Sub.Text">World</text></input></inputs><outputs><output type="fullscreen" number="1" source="Output" /><output type="output" number="1" source="Output" ndi="True" /></outputs><overlays><overlay number="1" /><overlay number="2">3</overlay></overlays><preview>2</preview><active>1</active><fadeToBlack>False</fadeToBlack><transitions><transition number="1" effect="Fade" duration="500" /><transition number="2" effect="CubeZoom" duration="1000" /></transitions><recording>True</recording><external>False</external><streaming>False</streaming><playList>False</playList><multiCorder>False</multiCorder><fullscreen>False</fullscreen><audio><master volume="31.64063" muted="True" meterF1="0.1" meterF2="0.2" headphonesVolume="100" /></audio><dynamic><input1>k1</input1><input2></input2><input3></input3><input4></input4><value1>x</value1><value2></value2><value3></value3><value4></value4></dynamic></vmix>"#;
+const SAMPLE: &str = r#"<vmix><version>29.0.0.47</version><edition>Max</edition><preset>fixtures\shows\show.vmix</preset><inputs><input key="k1" number="1" type="NDI" title="Cam 1" shortTitle="Cam 1" state="Running" position="0" duration="0" loop="False" muted="False" volume="6.25" balance="0" solo="False" soloPFL="False" audiobusses="MA" meterF1="0.5" meterF2="0.25" gainDb="3" selectedIndex="0">Cam 1</input><input key="k2" number="2" type="Colour" title="Black" shortTitle="Black" state="Paused" position="1500" duration="60000" loop="True">Black</input><input key="k3" number="3" type="GT" title="Lower third" shortTitle="Lower third" state="Running" position="0" duration="0" loop="False">lower.gtzip<text index="0" name="Headline.Text">Hello</text><color index="0" name="Backdrop.Fill.Color">#173E5A</color><text index="1" name="Sub.Text">World</text></input></inputs><outputs><output type="fullscreen" number="1" source="Output" /><output type="output" number="1" source="Output" ndi="True" /></outputs><overlays><overlay number="1" /><overlay number="2">3</overlay></overlays><preview>2</preview><active>1</active><fadeToBlack>False</fadeToBlack><transitions><transition number="1" effect="Fade" duration="500" /><transition number="2" effect="CubeZoom" duration="1000" /></transitions><recording>True</recording><external>False</external><streaming>False</streaming><playList>False</playList><multiCorder>False</multiCorder><fullscreen>False</fullscreen><audio><master volume="31.64063" muted="True" meterF1="0.1" meterF2="0.2" headphonesVolume="100" /></audio><dynamic><input1>k1</input1><input2></input2><input3></input3><input4></input4><value1>x</value1><value2></value2><value3></value3><value4></value4></dynamic></vmix>"#;
 
 #[test]
 fn parses_the_top_level_document() {
     let state = State::parse(SAMPLE).unwrap();
     assert_eq!(state.version, "29.0.0.47");
     assert_eq!(state.edition, "Max");
-    assert_eq!(state.preset.as_deref(), Some(r"C:\Shows\show.vmix"));
+    assert_eq!(state.preset.as_deref(), Some(r"fixtures\shows\show.vmix"));
     assert_eq!(state.program, Some(1));
     assert_eq!(state.preview, Some(2));
     assert_eq!(state.recording, Some(true));
@@ -1004,7 +1004,7 @@ fn level_conversion_clamps_the_amplitude() {
 /// A trimmed document shaped like a vMix 29.0.0.47 capture: the same element
 /// order, attribute order and trailing CRLF, with generic titles and keys.
 const CAPTURED_SHAPE: &str = concat!(
-    r#"<vmix><version>29.0.0.47</version><edition>Max</edition><preset>C:\Shows\show.vmix</preset><inputs>"#,
+    r#"<vmix><version>29.0.0.47</version><edition>Max</edition><preset>fixtures\shows\show.vmix</preset><inputs>"#,
     r#"<input key="00000000-0000-4000-8000-000000000001" number="1" type="NDI" title="Camera 1" shortTitle="Camera 1" state="Running" position="0" duration="0" loop="False" muted="False" volume="100" balance="0" solo="False" soloPFL="False" audiobusses="M" meterF1="0.0001592154" meterF2="0.0001657033" gainDb="0" selectedIndex="0">Camera 1</input>"#,
     r#"<input key="00000000-0000-4000-8000-000000000002" number="2" type="NDI" title="Camera 2" shortTitle="Camera 2" state="Running" position="0" duration="0" loop="False" muted="True" volume="100" balance="0" solo="False" soloPFL="False" audiobusses="M" meterF1="0" meterF2="0" gainDb="0" selectedIndex="0">Camera 2</input>"#,
     r#"<input key="00000000-0000-4000-8000-000000000003" number="3" type="Virtual" title="PTZ - Camera 1" shortTitle="Camera 1" state="Paused" position="0" duration="0" loop="False">PTZ - Camera 1</input>"#,
@@ -1633,7 +1633,7 @@ fn unreadable_bus_values_read_as_none() {
 #[test]
 fn parses_image_title_fields() {
     let state = State::parse(
-        r#"<vmix><inputs><input key="k" number="1" type="GT"><text index="0" name="Name.Text">Ann</text><image index="0" name="Logo.Source"> C:\logo.png </image><image index="1" name="Photo.Source"></image></input></inputs></vmix>"#,
+        r#"<vmix><inputs><input key="k" number="1" type="GT"><text index="0" name="Name.Text">Ann</text><image index="0" name="Logo.Source"> assets\logo.png </image><image index="1" name="Photo.Source"></image></input></inputs></vmix>"#,
     )
     .unwrap();
     let fields: Vec<_> = state.inputs[0]
@@ -1652,7 +1652,12 @@ fn parses_image_title_fields() {
         fields,
         [
             (TitleFieldKind::Text, 0, "Name.Text", "Ann"),
-            (TitleFieldKind::Image, 0, "Logo.Source", r" C:\logo.png "),
+            (
+                TitleFieldKind::Image,
+                0,
+                "Logo.Source",
+                r" assets\logo.png "
+            ),
             (TitleFieldKind::Image, 1, "Photo.Source", ""),
         ]
     );

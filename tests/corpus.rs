@@ -1051,7 +1051,7 @@ fn uncaptured_document() -> Document {
         })
         .collect();
     let text = format!(
-        r#"<vmix><version>29.0.0.47</version><inputs><input key="k1" number="1" type="GT" title="Title" shortTitle="Title" state="Running" position="0" duration="0" loop="False">title.gtzip<text index="0" name="Name.Text">Ann</text><image index="0" name="Logo.Source">C:\logo.png</image><image index="1" name="Photo.Source"></image></input></inputs><active>1</active><preview>1</preview><audio><master volume="100" muted="False" meterF1="0" meterF2="0" headphonesVolume="100" />{buses}</audio><mix number="2"><active>1</active><preview>0</preview></mix><mix number="3"><active>0</active><preview>1</preview></mix></vmix>"#
+        r#"<vmix><version>29.0.0.47</version><inputs><input key="k1" number="1" type="GT" title="Title" shortTitle="Title" state="Running" position="0" duration="0" loop="False">title.gtzip<text index="0" name="Name.Text">Ann</text><image index="0" name="Logo.Source">assets\logo.png</image><image index="1" name="Photo.Source"></image></input></inputs><active>1</active><preview>1</preview><audio><master volume="100" muted="False" meterF1="0" meterF2="0" headphonesVolume="100" />{buses}</audio><mix number="2"><active>1</active><preview>0</preview></mix><mix number="3"><active>0</active><preview>1</preview></mix></vmix>"#
     );
     Document {
         at: "uncaptured document".to_owned(),

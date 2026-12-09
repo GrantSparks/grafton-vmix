@@ -206,8 +206,8 @@ mod tests {
             "FUNCTION AddInput Value=Colour%7C%23FF0000\r\n",
         );
         assert_wire(
-            Function::add_input(AddInputKind::Title, "D:\\Titles\\Lower Third.gtzip"),
-            "FUNCTION AddInput Value=Title%7CD%3A%5CTitles%5CLower%20Third%2Egtzip\r\n",
+            Function::add_input(AddInputKind::Title, "assets\\titles\\Lower Third.gtzip"),
+            "FUNCTION AddInput Value=Title%7Cassets%5Ctitles%5CLower%20Third%2Egtzip\r\n",
         );
         let kinds = [
             (AddInputKind::Video, "Video"),

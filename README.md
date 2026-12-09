@@ -18,23 +18,27 @@ An async Rust client, state model and simulator for the [vMix](https://www.vmix.
   controller in CI without a switcher. It runs inside your Rust tests or as a standalone
   server for clients in any language.
 
-The behaviour this crate relies on is backed by captures from vMix 29.0.0.47, kept in the
-repository as test evidence.
+The first public release is [1.0.0](https://github.com/GrantSparks/grafton-vmix/blob/main/RELEASE_NOTES.md#100).
+The repository includes protocol captures from vMix 29.0.0.47 and conformance tests
+that replay them.
 
 ## Install
 
 ```toml
 [dependencies]
 grafton-vmix = "1"
+tokio = { version = "1", features = ["macros", "rt"] }
 ```
+
+The async examples use Tokio's single-threaded runtime.
 
 | Feature    | Default | Enables |
 |------------|---------|---------|
 | `client`   | yes     | `Client` and gated send (tokio) |
 | `sim`      | no      | `sim::SimServer` and the `grafton-vmix-sim` binary (tokio); independent of `client` |
 | `serde`    | no      | `Serialize`/`Deserialize` on public value types |
-| `schemars` | no      | JSON Schemas of those types (`schemars::JsonSchema`) |
-| `ts-rs`    | no      | TypeScript types of those types (`ts_rs::TS`) |
+| `schemars` | no      | JSON Schema definitions via `schemars::JsonSchema` (enables `serde`) |
+| `ts-rs`    | no      | TypeScript definitions via `ts_rs::TS` (enables `serde`) |
 
 With `default-features = false` the crate is a runtime-free core (state model, functions,
 tally and activator types, switcher semantics, preset parser) that also builds for
@@ -52,7 +56,7 @@ details, including the ts-rs setting for `u64` values.
 ```rust,no_run
 use grafton_vmix::{Client, Function, InputRef};
 
-#[tokio::main]
+#[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), grafton_vmix::Error> {
     let client = Client::new();
     // A host, "host:port", "[ipv6]:port", a (host, port) pair or a SocketAddr;
@@ -86,14 +90,14 @@ starting late or restarting.
 use grafton_vmix::client::{Backoff, Event, Subscription};
 use grafton_vmix::Client;
 
-#[tokio::main]
+#[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), grafton_vmix::Error> {
     let client = Client::builder().reconnect(Backoff::default()).build();
     let mut events = client.events();
     client.subscribe(Subscription::Tally).await?;
     client.connect("192.0.2.10").await?;
 
-    let mut previous = None;
+    let mut previous: Option<grafton_vmix::Tally> = None;
     while let Some(event) = events.recv().await {
         match event {
             Event::Tally { tally, .. } => {
@@ -163,8 +167,14 @@ assert_eq!(state.tally().as_str(), "12");
 
 ## Test without a switcher
 
-Enable the `sim` feature in your dev-dependencies and run your controller against
-`SimServer`. It answers the API the way the captured vMix did, applies switching effects
+Enable `sim` in your dev-dependencies and run your controller against `SimServer`.
+
+```toml
+[dev-dependencies]
+grafton-vmix = { version = "1", features = ["sim"] }
+```
+
+The server answers the API the way the captured vMix did, applies switching effects
 with their measured delays, pushes tally and activators, and records what happened for you
 to assert on. A request no capture characterises is acknowledged as vMix acknowledges an
 unknown function, changes nothing, and is listed by `uncharacterised()`, so a test cannot
@@ -174,7 +184,7 @@ silently rely on guessed behaviour.
 use grafton_vmix::sim::SimServer;
 use grafton_vmix::{Client, Function};
 
-#[tokio::main]
+#[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sim = SimServer::start().await?;
     let client = Client::new();
@@ -200,25 +210,23 @@ every supported command and function, the capture behind each, and the measured 
 The simulator also runs on its own, for controllers written in any language:
 
 ```sh
-cargo install grafton-vmix --features sim
+cargo install grafton-vmix --locked --no-default-features --features sim
 grafton-vmix-sim                     # listens on 127.0.0.1:8099
-grafton-vmix-sim --listen 127.0.0.1:9000 --xml my-production.xml --quiet
+grafton-vmix-sim --listen 127.0.0.1:9000 --xml fixture.xml --quiet
 ```
 
 Its first line on standard output is `listening on ADDRESS`, followed by one line per
 exchange unless `--quiet`. Each uncharacterised request is reported once on standard error.
 `grafton-vmix-sim --help` lists the flags.
 
-How the simulator is built from captures, and how to capture new evidence, is in
-[docs/simulator.md](https://github.com/GrantSparks/grafton-vmix/blob/main/docs/simulator.md).
+The [conformance guide](https://github.com/GrantSparks/grafton-vmix/blob/main/docs/simulator.md)
+explains the fixtures and how to run the simulator checks.
 
 ## Compatibility
 
-- vMix: behaviour is captured from vMix 29.0.0.47. Other recent versions speak the same TCP
-  API.
-- Rust: MSRV 1.88, the oldest compiler that builds and tests every feature. Raising it is
-  a minor release.
-- Platforms: Linux, macOS and Windows are tested in CI.
+- **vMix.** The conformance tests are based on vMix 29.0.0.47.
+- **Rust.** The minimum supported Rust version is 1.88. A minor release may raise it.
+- **Platforms.** CI tests Linux, macOS and Windows.
 
 ## Security
 

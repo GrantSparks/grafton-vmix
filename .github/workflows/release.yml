@@ -2,17 +2,17 @@ name: Release
 
 # Publishes grafton-vmix to crates.io when a `vX.Y.Z` tag is pushed.
 #
-# To release: on main, set `version` in Cargo.toml, move the Unreleased entries
-# in CHANGELOG.md under a new `## [X.Y.Z]` heading with its link reference,
-# commit, then tag that commit `vX.Y.Z` and push the tag.
+# To release, set the version in Cargo.toml, update Cargo.lock, and add a
+# `## X.Y.Z` section to RELEASE_NOTES.md. Merge to main, then tag the release
+# commit `vX.Y.Z` and push the tag.
 #
 # The tag job checks that the tag matches the version, is on main and has a
-# changelog section. CI then runs on the tagged commit, the verify job builds the
+# release notes. CI then runs on the tagged commit, the verify job builds the
 # package, and the publish job uploads those exact bytes. Only the publish job, in
 # the `crates-io` environment, reads the CRATES_TOKEN secret: a crates.io token
-# restricted to this crate with the publish-new and publish-update scopes. The
-# release job then creates the GitHub release, with that changelog section as
-# its notes.
+# restricted to this crate name with the publish-new scope for the first release
+# or the publish-update scope for subsequent releases. The release job then
+# publishes the same notes on GitHub.
 #
 # Once the crate exists on crates.io, trusted publishing can replace the token:
 # register this repository as the crate's trusted publisher, give the publish job
@@ -50,7 +50,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: The tag names the crate version, on main, with a changelog entry
+      - name: Check the version, branch and release notes
         id: check
         env:
           TAG: ${{ github.ref_name }}
@@ -65,8 +65,13 @@ jobs:
             echo "::error::the tagged commit is not on main"
             exit 1
           fi
-          if ! grep -qF "## [$version]" CHANGELOG.md; then
-            echo "::error::CHANGELOG.md has no section for $version"
+          if ! awk -v heading="## $version" '
+            $0 == heading { found = 1; next }
+            found && /^## / { exit }
+            found && /[^[:space:]]/ { content = 1 }
+            END { exit !content }
+          ' RELEASE_NOTES.md; then
+            echo "::error::RELEASE_NOTES.md needs a nonempty section for $version"
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -101,7 +106,7 @@ jobs:
         id: package
         run: |
           set -euo pipefail
-          cargo package --locked
+          cargo package --locked --all-features
           crate="target/package/grafton-vmix-${VERSION}.crate"
           {
             echo "sha256=$(sha256sum "$crate" | cut -d' ' -f1)"
@@ -151,7 +156,7 @@ jobs:
             echo "RUSTUP_TOOLCHAIN=$RUSTUP_TOOLCHAIN"
             echo "CARGO_TARGET_DIR=$CARGO_TARGET_DIR"
           } >> "$GITHUB_ENV"
-          cargo package --locked --no-verify --manifest-path "$GITHUB_WORKSPACE/Cargo.toml"
+          cargo package --locked --all-features --no-verify --manifest-path "$GITHUB_WORKSPACE/Cargo.toml"
           actual=$(sha256sum "$CARGO_TARGET_DIR/package/grafton-vmix-${VERSION}.crate" | cut -d' ' -f1)
           if [ "$actual" != "$VERIFIED_SHA256" ]; then
             echo "::error::this package is $actual, the verified package is $VERIFIED_SHA256"
@@ -161,7 +166,7 @@ jobs:
         working-directory: ${{ runner.temp }}
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_TOKEN }}
-        run: cargo publish --locked --no-verify --manifest-path "$GITHUB_WORKSPACE/Cargo.toml"
+        run: cargo publish --locked --all-features --no-verify --manifest-path "$GITHUB_WORKSPACE/Cargo.toml"
 
   # Runs only after the crate is published. The one job that may write to the
   # repository, and it compiles nothing.
@@ -179,17 +184,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Extract the changelog section
+      - name: Extract release notes
         run: |
           set -euo pipefail
           notes="$RUNNER_TEMP/notes.md"
-          awk -v heading="## [$VERSION]" '
-            index($0, heading) == 1 { found = 1; next }
-            found && /^## \[/ { exit }
+          awk -v heading="## $VERSION" '
+            $0 == heading { found = 1; next }
+            found && /^## / { exit }
             found { print }
-          ' CHANGELOG.md > "$notes"
+          ' RELEASE_NOTES.md > "$notes"
           if ! grep -q '[^[:space:]]' "$notes"; then
-            echo "::error::the CHANGELOG.md section for $VERSION is empty"
+            echo "::error::the release notes for $VERSION are empty"
             exit 1
           fi
           echo "NOTES_FILE=$notes" >> "$GITHUB_ENV"

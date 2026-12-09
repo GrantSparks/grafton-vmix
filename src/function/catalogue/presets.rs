@@ -7,7 +7,7 @@ impl Function {
     /// path on the machine running vMix. The state document's `<preset>`
     /// then names that file.
     ///
-    /// Wire: `FUNCTION SavePreset Value=C%3A%5CShows%5Cshow%2Evmix`
+    /// Wire: `FUNCTION SavePreset Value=fixtures%5Cshows%5Cshow%2Evmix`
     ///
     /// # Evidence
     ///
@@ -23,7 +23,7 @@ impl Function {
     /// `OpenPreset`: open the preset file at `path`, a path on the machine
     /// running vMix. The state document's `<preset>` then names that file.
     ///
-    /// Wire: `FUNCTION OpenPreset Value=C%3A%5CShows%5Cshow%2Evmix`
+    /// Wire: `FUNCTION OpenPreset Value=fixtures%5Cshows%5Cshow%2Evmix`
     ///
     /// # Evidence
     ///
@@ -44,17 +44,17 @@ mod tests {
 
     /// The path the `project-20261123` capture saved first and reopened.
     const CAPTURED: &str =
-        r"C:\Users\User\Desktop\disposable-capture-51512a44-d65c-43f1-b90a-1c6af90c31bd-a.vmix";
+        r"fixtures\vmix\1.0\xml\disposable-capture-51512a44-d65c-43f1-b90a-1c6af90c31bd-a.vmix";
 
     #[test]
     fn save_preset_line() {
         assert_wire(
-            Function::save_preset(r"C:\Shows\show.vmix"),
-            "FUNCTION SavePreset Value=C%3A%5CShows%5Cshow%2Evmix\r\n",
+            Function::save_preset(r"fixtures\shows\show.vmix"),
+            "FUNCTION SavePreset Value=fixtures%5Cshows%5Cshow%2Evmix\r\n",
         );
         assert_eq!(
             Function::save_preset(CAPTURED),
-            "SavePreset Value=C%3A%5CUsers%5CUser%5CDesktop%5Cdisposable-capture-51512a44-d65c-43f1-b90a-1c6af90c31bd-a.vmix"
+            "SavePreset Value=fixtures%5Cvmix%5C1%2E0%5Cxml%5Cdisposable-capture-51512a44-d65c-43f1-b90a-1c6af90c31bd-a.vmix"
                 .parse()
                 .unwrap()
         );
@@ -63,12 +63,12 @@ mod tests {
     #[test]
     fn open_preset_line() {
         assert_wire(
-            Function::open_preset(r"C:\Shows\show.vmix"),
-            "FUNCTION OpenPreset Value=C%3A%5CShows%5Cshow%2Evmix\r\n",
+            Function::open_preset(r"fixtures\shows\show.vmix"),
+            "FUNCTION OpenPreset Value=fixtures%5Cshows%5Cshow%2Evmix\r\n",
         );
         assert_eq!(
             Function::open_preset(CAPTURED),
-            "OpenPreset Value=C%3A%5CUsers%5CUser%5CDesktop%5Cdisposable-capture-51512a44-d65c-43f1-b90a-1c6af90c31bd-a.vmix"
+            "OpenPreset Value=fixtures%5Cvmix%5C1%2E0%5Cxml%5Cdisposable-capture-51512a44-d65c-43f1-b90a-1c6af90c31bd-a.vmix"
                 .parse()
                 .unwrap()
         );

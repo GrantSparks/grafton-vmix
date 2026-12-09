@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "mode": "driveProject",
   "paths": {
-    "a": "C:\\Users\\User\\Desktop\\disposable-capture-73520bb3-f5a7-4fe0-be6a-d769d0cdedb4-a.vmix",
-    "b": "C:\\Users\\User\\Desktop\\disposable-capture-73520bb3-f5a7-4fe0-be6a-d769d0cdedb4-b.vmix"
+    "a": "fixtures\\vmix\\1.0\\xml\\disposable-capture-73520bb3-f5a7-4fe0-be6a-d769d0cdedb4-a.vmix",
+    "b": "fixtures\\vmix\\1.0\\xml\\disposable-capture-73520bb3-f5a7-4fe0-be6a-d769d0cdedb4-b.vmix"
   },
   "completed": true,
   "restored": true

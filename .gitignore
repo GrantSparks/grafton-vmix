@@ -5,8 +5,6 @@
 rustc-ice-*.txt
 **/mutants.out*/
 
-# Local captures written by `make capture-*` before review
+# Local captures and worktrees
 /captures/
-
-# Python bytecode from the capture tool's self-test
-__pycache__/
+/.claude/

@@ -49,7 +49,7 @@ impl Function {
     /// file, or clear it with an empty filename. To pick a field, use
     /// [`Function::set_image_field`].
     ///
-    /// Wire: `FUNCTION SetImage Input=3&Value=C%3A%5Clogo%2Epng`
+    /// Wire: `FUNCTION SetImage Input=3&Value=assets%5Clogo%2Epng`
     #[must_use]
     pub fn set_image(input: impl Into<InputRef>, filename: &str) -> Self {
         selected("SetImage", input.into(), None, filename)
@@ -59,8 +59,8 @@ impl Function {
     /// with an empty filename. The field is selected by name (`SelectedName`,
     /// such as `Logo.Source`) or by index (`SelectedIndex`).
     ///
-    /// Wire: `FUNCTION SetImage Input=3&SelectedName=Logo%2ESource&Value=C%3A%5Clogo%2Epng`
-    /// or `FUNCTION SetImage Input=3&SelectedIndex=0&Value=C%3A%5Clogo%2Epng`
+    /// Wire: `FUNCTION SetImage Input=3&SelectedName=Logo%2ESource&Value=assets%5Clogo%2Epng`
+    /// or `FUNCTION SetImage Input=3&SelectedIndex=0&Value=assets%5Clogo%2Epng`
     #[must_use]
     pub fn set_image_field(
         input: impl Into<InputRef>,
@@ -153,8 +153,8 @@ mod tests {
     #[test]
     fn set_image_line() {
         assert_wire(
-            Function::set_image(3, "C:\\logo.png"),
-            "FUNCTION SetImage Input=3&Value=C%3A%5Clogo%2Epng\r\n",
+            Function::set_image(3, "assets\\logo.png"),
+            "FUNCTION SetImage Input=3&Value=assets%5Clogo%2Epng\r\n",
         );
         assert_wire(
             Function::set_image(3, ""),
@@ -165,8 +165,8 @@ mod tests {
     #[test]
     fn set_image_field_line() {
         assert_wire(
-            Function::set_image_field(3, "Logo.Source", "C:\\logo.png"),
-            "FUNCTION SetImage Input=3&SelectedName=Logo%2ESource&Value=C%3A%5Clogo%2Epng\r\n",
+            Function::set_image_field(3, "Logo.Source", "assets\\logo.png"),
+            "FUNCTION SetImage Input=3&SelectedName=Logo%2ESource&Value=assets%5Clogo%2Epng\r\n",
         );
         assert_wire(
             Function::set_image_field(3, 0_u32, ""),

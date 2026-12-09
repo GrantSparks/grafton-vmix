@@ -8,17 +8,17 @@ rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 description = "Async client, state model and captured-behaviour simulator for the vMix TCP API"
 repository = "https://github.com/GrantSparks/grafton-vmix"
+documentation = "https://docs.rs/grafton-vmix"
 readme = "README.md"
 keywords = ["vmix", "broadcast", "video", "switcher", "tally"]
 categories = ["api-bindings", "multimedia::video", "network-programming"]
-# The package carries the library, its examples and the documents a user reads
-# offline. The captured corpus, the capture tool and the repository machinery
-# stay in the repository; CI checks the package file list.
+# The package carries the library, its examples and the public release notes.
+# CI checks the package file list.
 include = [
     "/src/**",
     "/examples/**",
     "/README.md",
-    "/CHANGELOG.md",
+    "/RELEASE_NOTES.md",
     "/LICENSE-MIT",
     "/LICENSE-APACHE",
 ]
@@ -27,8 +27,7 @@ include = [
 default = ["client"]
 # Async TCP client: connection, events, reconnection and gated send.
 client = ["dep:tokio"]
-# Captured-behaviour simulator. Independent of `client` by design: it is the
-# client's test oracle and shares no code with it (tests/sim_independence.rs).
+# Captured-behaviour simulator that can be used independently of the client.
 sim = ["dep:tokio"]
 # `Serialize`/`Deserialize` on public value types.
 serde = []

@@ -348,7 +348,7 @@ impl Function {
     /// path on the vMix machine that may contain a date format such as
     /// `{0:dd MMM yyyy}`.
     ///
-    /// Wire: `FUNCTION Snapshot Value=C%3A%5Cshot%2Ejpg`
+    /// Wire: `FUNCTION Snapshot Value=captures%5Cshot%2Ejpg`
     #[must_use]
     pub fn snapshot_to(filename: &str) -> Self {
         Self::snapshot().param("Value", filename)
@@ -367,7 +367,7 @@ impl Function {
     /// `SnapshotInput` with `Value`: save an image of one input to
     /// `filename`, a path on the vMix machine.
     ///
-    /// Wire: `FUNCTION SnapshotInput Input=3&Value=C%3A%5Cshot%2Ejpg`
+    /// Wire: `FUNCTION SnapshotInput Input=3&Value=captures%5Cshot%2Ejpg`
     #[must_use]
     pub fn snapshot_input_to(input: impl Into<InputRef>, filename: &str) -> Self {
         Self::snapshot_input(input).param("Value", filename)
@@ -516,8 +516,8 @@ mod tests {
     #[test]
     fn snapshot_line() {
         assert_wire(
-            Function::snapshot_to("C:\\shot.jpg"),
-            "FUNCTION Snapshot Value=C%3A%5Cshot%2Ejpg\r\n",
+            Function::snapshot_to("captures\\shot.jpg"),
+            "FUNCTION Snapshot Value=captures%5Cshot%2Ejpg\r\n",
         );
         assert_wire(Function::snapshot(), "FUNCTION Snapshot\r\n");
     }
@@ -525,8 +525,8 @@ mod tests {
     #[test]
     fn snapshot_input_line() {
         assert_wire(
-            Function::snapshot_input_to(3, "C:\\shot.jpg"),
-            "FUNCTION SnapshotInput Input=3&Value=C%3A%5Cshot%2Ejpg\r\n",
+            Function::snapshot_input_to(3, "captures\\shot.jpg"),
+            "FUNCTION SnapshotInput Input=3&Value=captures%5Cshot%2Ejpg\r\n",
         );
         assert_wire(
             Function::snapshot_input(3),

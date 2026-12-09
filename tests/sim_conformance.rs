@@ -2066,40 +2066,6 @@ async fn captured_disposable_catalog_documents_match() {
 }
 
 #[tokio::test]
-#[ignore = "drives a disposable vMix: requires VMIX_HOST and VMIX_CONFORMANCE_DRIVE=1"]
-async fn live_driving_conformance() {
-    assert_eq!(
-        std::env::var("VMIX_CONFORMANCE_DRIVE").as_deref(),
-        Ok("1"),
-        "Driving requires VMIX_CONFORMANCE_DRIVE=1 on a disposable vMix that is not in production use"
-    );
-    let host = std::env::var("VMIX_HOST").expect("VMIX_HOST required");
-    let port = std::env::var("VMIX_PORT").unwrap_or_else(|_| "8099".into());
-    let output = unique_live_output();
-    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/vmix-capture.py");
-    for (flag, name) in [("--drive", "functions"), ("--drive-events", "events")] {
-        let destination = output.join(name);
-        let status = std::process::Command::new("python3")
-            .arg(&script)
-            .args(["--host", &host, "--port", &port, "--output"])
-            .arg(&destination)
-            .arg(flag)
-            .status()
-            .expect("launch restoration-verified capture");
-        assert!(
-            status.success(),
-            "live capture or restoration failed, inspect {}",
-            destination.display()
-        );
-        if flag == "--drive" {
-            assert_driving_directory(&destination).await;
-        } else {
-            assert_events_directory(&destination).await;
-        }
-    }
-}
-
-#[tokio::test]
 async fn captured_addressing_and_bus_precedence_match() {
     let directory = corpus_root().join("edges-20261123");
     let manifest: serde_json::Value = serde_json::from_slice(
@@ -3105,71 +3071,6 @@ async fn captured_twenty_four_concurrent_connections_replay_byte_for_byte() {
     );
 }
 
-fn unique_live_output() -> std::path::PathBuf {
-    std::env::temp_dir().join(format!(
-        "vmix-conformance-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos()
-    ))
-}
-
-#[tokio::test]
-#[ignore = "drives a disposable vMix: requires VMIX_HOST, VMIX_CONFORMANCE_DRIVE=1 and VMIX_FIXTURE_DRIVE_CONFIG"]
-async fn live_fixture_conformance() {
-    assert_eq!(
-        std::env::var("VMIX_CONFORMANCE_DRIVE").as_deref(),
-        Ok("1"),
-        "Driving requires VMIX_CONFORMANCE_DRIVE=1 on a disposable vMix that is not in production use"
-    );
-    let configuration_path = std::path::PathBuf::from(
-        std::env::var_os("VMIX_FIXTURE_DRIVE_CONFIG").expect("VMIX_FIXTURE_DRIVE_CONFIG required"),
-    );
-    let configuration: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(&configuration_path).expect("fixture configuration file"),
-    )
-    .expect("fixture configuration JSON");
-    assert_eq!(
-        configuration["scenarios"],
-        serde_json::json!(["title", "stinger"]),
-        "Fixture conformance supports the captured title then stinger scenarios"
-    );
-    let host = std::env::var("VMIX_HOST").expect("VMIX_HOST required");
-    let port = std::env::var("VMIX_PORT").unwrap_or_else(|_| "8099".into());
-    let output = unique_live_output();
-    println!(
-        "Fixture capture evidence will remain at {}",
-        output.display()
-    );
-    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/vmix-capture.py");
-    let status = std::process::Command::new("python3")
-        .arg(script)
-        .args(["--host", &host, "--port", &port, "--output"])
-        .arg(&output)
-        .arg("--drive-fixture-config")
-        .arg(&configuration_path)
-        .status()
-        .expect("launch restoration-verified fixture capture");
-    assert!(
-        status.success(),
-        "Fixture capture or restoration failed, inspect {}",
-        output.display()
-    );
-    let manifest: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(output.join("manifest.json")).expect("fresh fixture manifest"),
-    )
-    .expect("fresh fixture JSON");
-    assert_eq!(manifest["completed"], true, "fixture capture completion");
-    assert_eq!(manifest["restored"], true, "fixture capture restoration");
-    assert_eq!(
-        manifest["configuration"], configuration,
-        "captured fixture configuration"
-    );
-    replay_timeline_directory(&output, "media-live-fixture", true).await;
-}
-
 fn xml_element(xml: &str, name: &str) -> String {
     xml.split(&format!("<{name}>"))
         .nth(1)
@@ -3661,47 +3562,6 @@ async fn assert_output_directory(directory: &std::path::Path, label: &str) {
 #[tokio::test]
 async fn captured_output_edges_match() {
     assert_output_directory(&corpus_root().join("outputs-20261123"), "outputs-20261123").await;
-}
-
-#[tokio::test]
-#[ignore = "drives a disposable vMix: requires VMIX_HOST and VMIX_CONFORMANCE_DRIVE=1"]
-async fn live_output_conformance() {
-    assert_eq!(
-        std::env::var("VMIX_CONFORMANCE_DRIVE").as_deref(),
-        Ok("1"),
-        "Driving requires VMIX_CONFORMANCE_DRIVE=1 on a disposable vMix that is not in production use"
-    );
-    let streaming = std::env::var("VMIX_STREAMING_UNCONFIGURED").unwrap_or_else(|_| "0".into());
-    assert!(
-        matches!(streaming.as_str(), "0" | "1"),
-        "VMIX_STREAMING_UNCONFIGURED must be 0 or 1"
-    );
-    let host = std::env::var("VMIX_HOST").expect("VMIX_HOST required");
-    let port = std::env::var("VMIX_PORT").unwrap_or_else(|_| "8099".into());
-    let output = unique_live_output();
-    println!(
-        "Output capture evidence will remain at {}",
-        output.display()
-    );
-    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/vmix-capture.py");
-    let mut capture = std::process::Command::new("python3");
-    capture
-        .arg(script)
-        .args(["--host", &host, "--port", &port, "--output"])
-        .arg(&output)
-        .arg("--drive-output-edges");
-    if streaming == "1" {
-        capture.arg("--streaming-unconfigured");
-    }
-    let status = capture
-        .status()
-        .expect("launch restoration-verified output capture");
-    assert!(
-        status.success(),
-        "Output capture or restoration failed, inspect {}",
-        output.display()
-    );
-    assert_output_directory(&output, "live-output-edges").await;
 }
 
 #[tokio::test]

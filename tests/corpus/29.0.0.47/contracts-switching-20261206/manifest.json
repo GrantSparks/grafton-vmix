@@ -7,7 +7,7 @@
   "configDigest": "4ff81db9115e9cb75dcc588ac6d73b26ac1e3c1e40ef969f2b762af5bc786a60",
   "configuration": {
     "schemaVersion": 1,
-    "expectedPreset": "C:\\Users\\User\\Desktop\\disposable-capture-gaps.vmix",
+    "expectedPreset": "fixtures\\vmix\\1.0\\xml\\disposable-capture-gaps.vmix",
     "expectedVersion": "29.0.0.47",
     "scenarios": [
       "switching"

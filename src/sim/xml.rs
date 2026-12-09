@@ -2996,7 +2996,7 @@ mod tests {
             check(&xml, applied, "Fade to Black".to_owned());
             let applied = xml.set_master_attr("volume", "6.25");
             check(&xml, applied, "the master volume".to_owned());
-            let applied = xml.put_preset("C:\\a & b.vmix");
+            let applied = xml.put_preset("fixtures\\a & b.vmix");
             check(&xml, applied, "a preset".to_owned());
             let next = xml.number_after_last().expect("a number after the last");
             let applied = xml.place_input(next, "k", "Colour", &Titles::same("Colour"));

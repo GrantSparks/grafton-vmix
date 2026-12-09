@@ -1,11 +1,7 @@
-# Developer entry points for grafton-vmix. Capture and live conformance
-# targets reach a real vMix and never assume a host: set VMIX_HOST explicitly.
-# See docs/simulator.md before driving a switcher.
+# Contributor and CI checks for grafton-vmix.
 
 CARGO ?= cargo
-PYTHON ?= python3
 VMIX_PORT ?= 8099
-CAPTURE := $(PYTHON) scripts/vmix-capture.py
 
 # The supported feature sets. This list governs the clippy, doc, test-features
 # and msrv targets. The wasm, docs-rs, test-sim and package targets name their
@@ -32,22 +28,12 @@ define newline
 
 endef
 
-# Explicit driving mode for `make capture`: one of the script's drive flags.
-VMIX_CAPTURE_MODE ?=
-DRIVE_MODES := --drive --drive-events --drive-catalog --drive-cut-interrupt --drive-output-edges --edge-queries --drive-gaps --drive-volume-fades --drive-fenced-queries --drive-output-sources --drive-bus-inputs --drive-added-inputs --drive-xml-pushes
-# Opt-in for live driving conformance; must be exactly 1.
-VMIX_CONFORMANCE_DRIVE ?= 0
-
 .DEFAULT_GOAL := help
-.PHONY: help ci lint fmt-check clippy doc test test-features test-sim msrv wasm docs-rs deny package capture-readonly capture capture-contracts conform-readonly conform conform-fixture conform-outputs conform-contracts require-host require-output
+.PHONY: help ci lint fmt-check clippy doc test test-features test-sim msrv wasm docs-rs deny package conform-readonly conform-contracts
 
 help: ## List targets
 	@echo "grafton-vmix targets:"
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / { printf "  %-18s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
-	@echo
-	@echo "Live targets require VMIX_HOST (no default); captures also require a new"
-	@echo "VMIX_CAPTURE_OUTPUT directory. Driving targets change switcher state: use a"
-	@echo "disposable vMix only (docs/simulator.md)."
 
 ci: lint test test-features msrv wasm ## Run the CI jobs lint, test, features, msrv and wasm (needs the MSRV toolchain and the wasm32 target from rustup)
 
@@ -68,11 +54,10 @@ test: ## Run every test with all features
 test-features: ## Run the tests of every feature set but `all` (`test` covers it)
 	$(foreach set,$(filter-out all,$(FEATURE_SETS)),$(CARGO) test --locked --no-fail-fast $(flags_$(set))$(newline))
 
-test-sim: ## Run the simulator unit, conformance, independence, binary and doc tests, and the capture tool self-test
+test-sim: ## Run the simulator unit, conformance, independence, binary and doc tests
 	$(CARGO) test --locked --no-default-features --features sim --lib --bins
 	$(CARGO) test --locked --no-default-features --features sim --test sim_conformance --test sim_operator_timeline --test sim_independence --test sim_cli
 	$(CARGO) test --locked --no-default-features --features sim --doc
-	$(PYTHON) scripts/vmix-capture.py --self-test
 
 msrv: ## Build every feature set and run every test on the MSRV from Cargo.toml (install it with rustup first)
 	$(foreach set,$(FEATURE_SETS),$(CARGO) +$(MSRV) check --locked --all-targets $(flags_$(set))$(newline))
@@ -91,55 +76,23 @@ deny: ## Check advisories, bans, licences and sources (needs cargo-deny)
 package: ## Check the packaged file list, then build the package (cargo publish --dry-run)
 	@set -eu; \
 	list=$$(mktemp); trap 'rm -f "$$list"' EXIT; \
-	$(CARGO) package --locked --list > "$$list"; \
+	$(CARGO) package --locked --all-features --list > "$$list"; \
 	cat "$$list"; \
 	status=0; \
-	for required in src/sim/baseline.xml README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE; do \
+	for required in src/sim/baseline.xml README.md RELEASE_NOTES.md LICENSE-MIT LICENSE-APACHE; do \
 		if ! grep -qxF -- "$$required" "$$list"; then \
 			echo "error: the package is missing $$required" >&2; status=1; \
 		fi; \
 	done; \
-	if grep -nE '^(tests|scripts|docs|\.github)/' "$$list"; then \
-		echo "error: the package contains repository-only files (listed above)" >&2; status=1; \
+	if grep -nEv '^(src/.+|examples/.+|\.cargo_vcs_info\.json|Cargo\.(lock|toml|toml\.orig)|README\.md|RELEASE_NOTES\.md|LICENSE-(MIT|APACHE))$$' "$$list"; then \
+		echo "error: the package contains unexpected files (listed above)" >&2; status=1; \
 	fi; \
 	exit "$$status"
-	$(CARGO) publish --locked --dry-run
+	$(CARGO) publish --locked --all-features --dry-run
 
-require-host:
-	@test -n "$(VMIX_HOST)" || { echo "Set VMIX_HOST to the vMix to use; there is no default" >&2; exit 1; }
-
-require-output:
-	@test -n "$(VMIX_CAPTURE_OUTPUT)" || { echo "Set VMIX_CAPTURE_OUTPUT to a new capture directory" >&2; exit 1; }
-	@test ! -e "$(VMIX_CAPTURE_OUTPUT)" || { echo "VMIX_CAPTURE_OUTPUT $(VMIX_CAPTURE_OUTPUT) already exists; choose a new directory" >&2; exit 1; }
-
-capture-readonly: require-host require-output ## Capture read-only evidence (VMIX_HOST, VMIX_CAPTURE_OUTPUT)
-	$(CAPTURE) --host "$(VMIX_HOST)" --port "$(VMIX_PORT)" --output "$(VMIX_CAPTURE_OUTPUT)"
-
-capture: require-host require-output ## Drive a disposable vMix (VMIX_HOST, VMIX_CAPTURE_OUTPUT, VMIX_CAPTURE_MODE)
-	@test -n "$(filter $(DRIVE_MODES),$(VMIX_CAPTURE_MODE))" -a "$(words $(VMIX_CAPTURE_MODE))" = 1 || { echo "Set VMIX_CAPTURE_MODE to one explicit drive flag: $(DRIVE_MODES)" >&2; exit 1; }
-	$(CAPTURE) --host "$(VMIX_HOST)" --port "$(VMIX_PORT)" --output "$(VMIX_CAPTURE_OUTPUT)" $(VMIX_CAPTURE_MODE)
-
-# VMIX_PTZ_HELPER reaches the script through the environment, unexpanded by
-# make, so a helper command keeps its own quoting.
-capture-contracts: require-host require-output ## Capture the contract cases on a disposable vMix (VMIX_HOST, VMIX_CAPTURE_OUTPUT, VMIX_CONTRACTS_CONFIG, optional VMIX_PTZ_HELPER)
-	@test -n "$(VMIX_CONTRACTS_CONFIG)" -a -f "$(VMIX_CONTRACTS_CONFIG)" || { echo "Set VMIX_CONTRACTS_CONFIG to the contract fixture configuration JSON file" >&2; exit 1; }
-	$(CAPTURE) --host "$(VMIX_HOST)" --port "$(VMIX_PORT)" --output "$(VMIX_CAPTURE_OUTPUT)" --drive-contracts-config "$(VMIX_CONTRACTS_CONFIG)" $${VMIX_PTZ_HELPER:+--ptz-helper "$$VMIX_PTZ_HELPER"}
-
-conform-readonly: require-host ## Compare a live vMix with the simulator, read-only (VMIX_HOST)
+conform-readonly: ## Compare a live vMix with the simulator, read-only (VMIX_HOST)
+	@test -n "$(VMIX_HOST)" || { echo "Set VMIX_HOST to the vMix to use" >&2; exit 1; }
 	VMIX_HOST="$(VMIX_HOST)" VMIX_PORT="$(VMIX_PORT)" $(CARGO) test --locked --no-default-features --features sim --test sim_conformance live_readonly_conformance -- --ignored --exact --nocapture
-
-conform: require-host ## Drive, restore and replay on a disposable vMix (VMIX_HOST, VMIX_CONFORMANCE_DRIVE=1)
-	@test "$(VMIX_CONFORMANCE_DRIVE)" = 1 || { echo "Live driving conformance requires VMIX_CONFORMANCE_DRIVE=1 on a disposable vMix" >&2; exit 1; }
-	VMIX_HOST="$(VMIX_HOST)" VMIX_PORT="$(VMIX_PORT)" VMIX_CONFORMANCE_DRIVE=1 $(CARGO) test --locked --no-default-features --features sim --test sim_conformance live_driving_conformance -- --ignored --exact --nocapture
-
-conform-fixture: require-host ## Drive the title and stinger fixture scenarios on a disposable vMix (VMIX_HOST, VMIX_CONFORMANCE_DRIVE=1, VMIX_FIXTURE_DRIVE_CONFIG)
-	@test "$(VMIX_CONFORMANCE_DRIVE)" = 1 || { echo "Live driving conformance requires VMIX_CONFORMANCE_DRIVE=1 on a disposable vMix" >&2; exit 1; }
-	@test -n "$(VMIX_FIXTURE_DRIVE_CONFIG)" || { echo "Set VMIX_FIXTURE_DRIVE_CONFIG to the fixture configuration JSON file" >&2; exit 1; }
-	VMIX_HOST="$(VMIX_HOST)" VMIX_PORT="$(VMIX_PORT)" VMIX_CONFORMANCE_DRIVE=1 VMIX_FIXTURE_DRIVE_CONFIG="$(VMIX_FIXTURE_DRIVE_CONFIG)" $(CARGO) test --locked --no-default-features --features sim --test sim_conformance live_fixture_conformance -- --ignored --exact --nocapture
-
-conform-outputs: require-host ## Drive the output edges on a disposable vMix (VMIX_HOST, VMIX_CONFORMANCE_DRIVE=1, optional VMIX_STREAMING_UNCONFIGURED=1)
-	@test "$(VMIX_CONFORMANCE_DRIVE)" = 1 || { echo "Live driving conformance requires VMIX_CONFORMANCE_DRIVE=1 on a disposable vMix" >&2; exit 1; }
-	VMIX_HOST="$(VMIX_HOST)" VMIX_PORT="$(VMIX_PORT)" VMIX_CONFORMANCE_DRIVE=1 VMIX_STREAMING_UNCONFIGURED="$(or $(VMIX_STREAMING_UNCONFIGURED),0)" $(CARGO) test --locked --no-default-features --features sim --test sim_conformance live_output_conformance -- --ignored --exact --nocapture
 
 conform-contracts: ## Replay a saved contract capture offline (VMIX_CAPTURE_INPUT)
 	@test -n "$(VMIX_CAPTURE_INPUT)" -a -d "$(VMIX_CAPTURE_INPUT)" || { echo "Set VMIX_CAPTURE_INPUT to an existing capture directory" >&2; exit 1; }
