@@ -1,12 +1,11 @@
 [package]
 name = "grafton-vmix"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
-# The oldest compiler that builds and tests every feature. The code uses let
-# chains (1.88); quick-xml 0.42 needs 1.86. CI runs the full test suite on it.
-rust-version = "1.88"
+# CI tests every feature on this compiler. uuid 1.29 requires Rust 1.89.
+rust-version = "1.89"
 license = "MIT OR Apache-2.0"
-description = "Async client, state model and captured-behaviour simulator for the vMix TCP API"
+description = "Async client, state model, MCP server and captured-behaviour simulator for the vMix TCP API"
 repository = "https://github.com/GrantSparks/grafton-vmix"
 documentation = "https://docs.rs/grafton-vmix"
 readme = "README.md"
@@ -29,6 +28,10 @@ include = [
 default = ["client"]
 # Async TCP client: connection, events, reconnection and gated send.
 client = ["dep:tokio"]
+# Embeddable rmcp handler, routers and standalone stdio server.
+mcp = ["client", "schemars", "dep:rmcp", "dep:serde_json", "dep:uuid"]
+# Optional network transport. Embedding or using stdio needs no HTTP stack.
+mcp-http = ["mcp", "dep:axum", "rmcp/transport-streamable-http-server", "tokio/signal"]
 # Captured-behaviour simulator that can be used independently of the client.
 sim = ["dep:tokio"]
 # `Serialize`/`Deserialize` on public value types.
@@ -39,28 +42,37 @@ schemars = ["serde", "dep:schemars"]
 ts-rs = ["serde", "dep:ts-rs"]
 
 [dependencies]
+axum = { version = "0.8.9", optional = true, default-features = false, features = ["http1", "tokio"] }
 percent-encoding = "2.3.1"
 quick-xml = { version = "0.42", features = ["serialize", "overlapped-lists"] }
+rmcp = { version = "3.13", optional = true, default-features = false, features = ["server", "transport-io"] }
 schemars = { version = "1.2", optional = true }
-serde = { version = "1.0.194", features = ["derive", "rc"] }
+# Match the minimum serde_core required by rmcp's jiff dependency.
+serde = { version = "1.0.221", features = ["derive", "rc"] }
+serde_json = { version = "1.0.127", optional = true }
 thiserror = "2.0"
 # The types whose serde form ts-rs cannot read (a `try_from`/`into` or a
 # `with` conversion) state their TypeScript type, and tests/typescript.rs
 # checks each, so the warnings for those serde attributes are noise.
 ts-rs = { version = "12.0.1", optional = true, features = ["no-serde-warnings"] }
-tokio = { version = "1.38", optional = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio = { version = "1.44", optional = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+uuid = { version = "1.29.3", features = ["v4"], optional = true }
 
 [dev-dependencies]
 base64 = "0.23"
 flate2 = "1.0.28"
-jsonschema = { version = "0.65", default-features = false }
+jsonschema = { version = "0.66", default-features = false }
 serde_json = "1.0.127"
 syn = { version = "3.0.10", default-features = false, features = ["full", "parsing"] }
-tokio = { version = "1.38", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1.44", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "sync", "time"] }
 
 [[bin]]
 name = "grafton-vmix-sim"
 required-features = ["sim"]
+
+[[bin]]
+name = "grafton-vmix-mcp"
+required-features = ["mcp"]
 
 [[example]]
 name = "state"
@@ -74,9 +86,21 @@ required-features = ["client"]
 name = "simulator"
 required-features = ["client", "sim"]
 
+[[example]]
+name = "mcp"
+required-features = ["mcp", "sim"]
+
+[[example]]
+name = "mcp_http"
+required-features = ["mcp-http", "sim"]
+
 [[test]]
 name = "client"
 required-features = ["client", "sim"]
+
+[[test]]
+name = "mcp"
+required-features = ["mcp"]
 
 [[test]]
 name = "sim_conformance"

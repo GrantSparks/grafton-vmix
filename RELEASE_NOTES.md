@@ -1,5 +1,19 @@
 # Release notes
 
+## 1.1.0
+
+- The optional `mcp` feature adds `mcp::VmixServer` for embedding in rmcp projects
+  and a standalone `grafton-vmix-mcp` stdio server. Use `mcp-http` for Streamable
+  HTTP and a shared endpoint for multiple MCP clients. Enable `sim` for
+  `--simulate`, which starts and connects to a private simulator.
+- Each server can control one or more named switchers. The [MCP guide](https://github.com/GrantSparks/grafton-vmix/blob/main/docs/mcp.md)
+  covers typed controls, arbitrary shortcuts, live resources and subscriptions,
+  prompts, completion, the optional workflow skill, read-only access, operator
+  confirmation and send guards.
+- The minimum supported Rust version increases from 1.88 to 1.89 for all
+  feature sets. The default feature remains `client`. The lockfile uses the latest
+  compatible dependencies, including Tokio 1.54.2 and rmcp 3.13.0.
+
 ## 1.0.0
 
 The first public release of `grafton-vmix` provides an async Rust client, a state model,

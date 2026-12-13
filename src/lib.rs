@@ -23,6 +23,8 @@
 //! - [`Tally`] and [`Activator`]: tally digits and activator events.
 //! - [`switcher`]: which functions change Program or Preview.
 //! - [`preset`]: a parser for saved `.vmix` preset files.
+//! - [`mcp`]: an rmcp server, composable tool and prompt routers, and
+//!   the standalone `grafton-vmix-mcp` server over stdio or Streamable HTTP.
 //! - [`sim`]: a simulator built from captured vMix behaviour, for testing
 //!   clients without a switcher, in Rust tests or as the standalone
 //!   `grafton-vmix-sim` server.
@@ -32,6 +34,8 @@
 //! | Feature  | Default | Enables |
 //! |----------|---------|---------|
 //! | `client` | yes     | [`Client`] and [`gate`] (needs tokio) |
+//! | `mcp`    | no      | [`mcp`] and the `grafton-vmix-mcp` binary (implies `client` and `schemars`) |
+//! | `mcp-http` | no   | Streamable HTTP transport and `--listen` for the binary (implies `mcp`) |
 //! | `sim`    | no      | [`sim`] and the `grafton-vmix-sim` binary (needs tokio; independent of `client`) |
 //! | `serde`  | no      | `Serialize`/`Deserialize` on public value types |
 //! | `schemars` | no    | `schemars::JsonSchema` on the same types (implies `serde`) |
@@ -171,6 +175,11 @@
            [gate]: https://docs.rs/grafton-vmix/latest/grafton_vmix/gate/index.html"
 )]
 #![cfg_attr(feature = "sim", doc = "\n\n[`sim`]: crate::sim")]
+#![cfg_attr(feature = "mcp", doc = "\n\n[`mcp`]: crate::mcp")]
+#![cfg_attr(
+    not(feature = "mcp"),
+    doc = "\n\n[`mcp`]: https://docs.rs/grafton-vmix/latest/grafton_vmix/mcp/index.html"
+)]
 #![cfg_attr(
     not(feature = "sim"),
     doc = "\n\n[`sim`]: https://docs.rs/grafton-vmix/latest/grafton_vmix/sim/index.html"
@@ -223,6 +232,8 @@ pub mod function;
 #[cfg(feature = "client")]
 pub mod gate;
 mod input_key;
+#[cfg(feature = "mcp")]
+pub mod mcp;
 #[cfg(feature = "serde")]
 mod millis;
 pub mod preset;

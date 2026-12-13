@@ -27,12 +27,17 @@ use std::time::Duration;
 
 use serde::{Deserialize, Deserializer, Serializer};
 
+/// Convert to whole milliseconds, saturating at `u64::MAX`.
+pub(crate) fn whole(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
 /// Serialize `duration` as whole milliseconds, saturating at `u64::MAX`.
 pub(crate) fn serialize<S: Serializer>(
     duration: &Duration,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
-    serializer.serialize_u64(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
+    serializer.serialize_u64(whole(*duration))
 }
 
 /// Deserialize whole milliseconds.

@@ -9,6 +9,7 @@ use syn::{Attribute, Item, Meta, Token, Type, Visibility, punctuated::Punctuated
 /// The public types that are not values with a JSON representation.
 const NO_JSON: &[(&str, &str)] = &[
     ("Client", "owns a live client connection"),
+    ("VmixServer", "serves MCP requests using a live client"),
     (
         "ClientBuilder",
         "configures a client and its runtime resources",
@@ -30,6 +31,7 @@ const NO_JSON: &[(&str, &str)] = &[
     ("Take", "builds a Function, which has a JSON form"),
     ("EffectTake", "builds a Function, which has a JSON form"),
     ("ActivatorError", "an activator parse failure"),
+    ("SwitcherError", "an MCP switcher configuration failure"),
     ("FunctionError", "a function text validation failure"),
     ("ArgumentError", "a client argument validation failure"),
     ("DocumentError", "a simulator document refusal"),
@@ -443,4 +445,11 @@ fn addressed_inputs_and_replay_selectors_are_sent_as_supplied() {
         Function::replay_copy_selected_event(25).to_string(),
         "ReplayCopySelectedEvent Value=25"
     );
+}
+
+#[cfg(feature = "client")]
+#[test]
+fn client_auto_traits_are_preserved_across_feature_sets() {
+    fn check<T: Send + Sync + std::panic::UnwindSafe + std::panic::RefUnwindSafe>() {}
+    check::<grafton_vmix::Client>();
 }

@@ -6,13 +6,15 @@ VMIX_PORT ?= 8099
 # The supported feature sets. This list governs the clippy, doc, test-features
 # and msrv targets. The wasm, docs-rs, test-sim and package targets name their
 # own flags, so a new feature set also needs a look at those.
-FEATURE_SETS := none serde schemars ts-rs default sim all
+FEATURE_SETS := none serde schemars ts-rs default sim mcp mcp-http all
 flags_none := --no-default-features
 flags_serde := --no-default-features --features serde
 flags_schemars := --no-default-features --features schemars
 flags_ts-rs := --no-default-features --features ts-rs
 flags_default :=
 flags_sim := --no-default-features --features sim
+flags_mcp := --no-default-features --features mcp
+flags_mcp-http := --no-default-features --features mcp-http
 flags_all := --all-features
 
 # The minimum supported Rust version, read from Cargo.toml.
@@ -83,7 +85,9 @@ package: ## Check the packaged file list, then build the package (cargo publish 
 	$(CARGO) package --locked --all-features --list > "$$list"; \
 	cat "$$list"; \
 	status=0; \
-	for required in src/sim/baseline.xml README.md RELEASE_NOTES.md LICENSE-MIT LICENSE-APACHE $(PACKAGE_FIXTURES); do \
+	for required in src/sim/baseline.xml src/mcp/mod.rs src/mcp/workflow.md \
+		src/bin/grafton-vmix-mcp.rs examples/mcp.rs examples/mcp_http.rs \
+		README.md RELEASE_NOTES.md LICENSE-MIT LICENSE-APACHE $(PACKAGE_FIXTURES); do \
 		if ! grep -qxF -- "$$required" "$$list"; then \
 			echo "error: the package is missing $$required" >&2; status=1; \
 		fi; \

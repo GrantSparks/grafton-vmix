@@ -691,6 +691,21 @@ mod sim {
     }
 }
 
+#[cfg(feature = "mcp")]
+#[test]
+fn mcp_access_matches_its_schema() {
+    use grafton_vmix::mcp::Access;
+
+    for (mode, spelling) in [
+        (Access::ReadOnly, "readOnly"),
+        (Access::Typed, "typed"),
+        (Access::Full, "full"),
+    ] {
+        check(&mode);
+        assert_eq!(serde_json::to_value(mode).unwrap(), spelling);
+    }
+}
+
 #[cfg(feature = "client")]
 #[test]
 fn client_values_match_their_schemas() {

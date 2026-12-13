@@ -193,6 +193,8 @@ fn export_all(cfg: &Config) -> BTreeSet<String> {
     MixNumber::export_all(cfg).expect("MixNumber");
     TransitionButton::export_all(cfg).expect("TransitionButton");
     TitleFieldRef::export_all(cfg).expect("TitleFieldRef");
+    #[cfg(feature = "mcp")]
+    grafton_vmix::mcp::Access::export_all(cfg).expect("Access");
     #[cfg(feature = "client")]
     {
         use grafton_vmix::{Backoff, ConnectionInfo, Event, Subscription, gate::Disposition};
@@ -263,6 +265,8 @@ fn every_type_exports_and_no_u64_escapes_the_setting() {
             "{expected} was not exported: {files:?}"
         );
     }
+    #[cfg(feature = "mcp")]
+    assert!(files.contains("Access.ts"));
     #[cfg(feature = "client")]
     for expected in [
         "ConnectionInfo.ts",
@@ -304,6 +308,16 @@ fn every_type_exports_and_no_u64_escapes_the_setting() {
         );
     }
     fs::remove_dir_all(&dir).expect("remove the export directory");
+}
+
+#[cfg(feature = "mcp")]
+#[test]
+fn mcp_access_uses_the_json_spelling() {
+    use grafton_vmix::mcp::Access;
+    assert_eq!(
+        Access::inline(&Config::new()),
+        r#""readOnly" | "typed" | "full""#
+    );
 }
 
 #[cfg(feature = "client")]
