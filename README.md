@@ -9,6 +9,8 @@ An async Rust client, state model and simulator for the [vMix](https://www.vmix.
 - **Client.** A connection owned by a background task, with typed commands, pushed tally
   and activator events, automatic reconnection that keeps your subscriptions, and a gated
   send that distinguishes an unsent function from one whose outcome is unknown.
+- **MCP.** [Serve one or more switchers](#control-vmix-over-mcp) over stdio or Streamable
+  HTTP, or add vMix tools, resources and prompts to an existing rmcp server.
 - **State.** The `XML` state document as plain Rust types: inputs, audio and buses, titles,
   overlays, transitions, mixes and outputs. Parsing is lenient value by value, so one odd
   attribute never costs you the whole document.
@@ -18,9 +20,17 @@ An async Rust client, state model and simulator for the [vMix](https://www.vmix.
   controller in CI without a switcher. It runs inside your Rust tests or as a standalone
   server for clients in any language.
 
-The first public release is [1.0.0](https://github.com/GrantSparks/grafton-vmix/blob/main/RELEASE_NOTES.md#100).
+See the [release notes](https://github.com/GrantSparks/grafton-vmix/blob/main/RELEASE_NOTES.md) for changes in 1.1.0.
 The repository includes protocol captures from vMix 29.0.0.47 and conformance tests
 that replay them.
+
+To try MCP from a checkout, run two simulated switchers and point your MCP client
+at `http://127.0.0.1:9000/mcp`. Ask it to check what's on air on both switchers and
+stage camera 2 on `backup`.
+
+```sh
+cargo run --locked --example mcp_http --features mcp-http,sim
+```
 
 ## Install
 
@@ -35,6 +45,8 @@ The async examples use Tokio's single-threaded runtime.
 | Feature    | Default | Enables |
 |------------|---------|---------|
 | `client`   | yes     | `Client` and gated send (tokio) |
+| `mcp`      | no      | `mcp::VmixServer`, rmcp routers and the `grafton-vmix-mcp` binary (enables `client` and `schemars`) |
+| `mcp-http` | no      | Streamable HTTP, including `--listen` on the standalone server (enables `mcp`) |
 | `sim`      | no      | `sim::SimServer` and the `grafton-vmix-sim` binary (tokio); independent of `client` |
 | `serde`    | no      | `Serialize`/`Deserialize` on public value types |
 | `schemars` | no      | JSON Schema definitions via `schemars::JsonSchema` (enables `serde`) |
@@ -77,6 +89,38 @@ async fn main() -> Result<(), grafton_vmix::Error> {
 
 A function that vMix rejects returns `Error::Rejected` and the connection stays open. A
 timeout, a closed socket or a reply the protocol does not allow ends the connection.
+
+## Control vMix over MCP
+
+The optional `mcp` feature provides `mcp::VmixServer` and a standalone stdio server.
+Install it from the checkout and start with read-only access to a local vMix.
+
+```sh
+cargo install --path . --locked --features mcp --bin grafton-vmix-mcp
+```
+
+```json
+{
+  "mcpServers": {
+    "vmix": {
+      "command": "grafton-vmix-mcp",
+      "args": ["--endpoint", "127.0.0.1:8099", "--read-only"]
+    }
+  }
+}
+```
+
+To use the built-in simulator, install with `--features mcp,sim` and set
+`"args": ["--simulate"]`. Each stdio launch starts with a fresh simulated production.
+
+Use `vmix_status` to check Program and Preview, `vmix_inputs` to find a shot and
+`vmix_tally` to check which sources are on air. Removing `--read-only` enables live
+control, including recording, streaming and arbitrary vMix functions.
+
+The [MCP guide](https://github.com/GrantSparks/grafton-vmix/blob/main/docs/mcp.md)
+covers shared HTTP connections, named switchers, live defaults, verification,
+subscriptions, confirmation and embedding. The [stdio example](https://github.com/GrantSparks/grafton-vmix/blob/main/examples/mcp.rs)
+adds vMix to a studio's own rmcp router.
 
 ## Tally and activators
 
@@ -225,13 +269,16 @@ explains the fixtures and how to run the simulator checks.
 ## Compatibility
 
 - **vMix.** The conformance tests are based on vMix 29.0.0.47.
-- **Rust.** The minimum supported Rust version is 1.88. A minor release may raise it.
+- **Rust.** The minimum supported Rust version is 1.89. A minor release may raise it.
 - **Platforms.** CI tests Linux, macOS and Windows.
 
 ## Security
 
 The vMix TCP API has no authentication and no encryption. Anyone who can reach port 8099
 can control the switcher. Keep it on a trusted network; do not expose it to the internet.
+
+Use trusted MCP clients. Even read-only access can disclose private titles, paths and
+network addresses. The standalone HTTP server listens on loopback without authentication.
 
 To report a vulnerability in this crate, see the
 [security policy](https://github.com/GrantSparks/grafton-vmix/blob/main/SECURITY.md).

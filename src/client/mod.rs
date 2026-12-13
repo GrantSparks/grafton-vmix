@@ -88,6 +88,10 @@ pub use crate::error::{ArgumentError, ConnectError, ConnectionError};
 
 mod connection;
 mod protocol;
+#[cfg(feature = "mcp")]
+mod watch;
+#[cfg(feature = "mcp")]
+pub(crate) use watch::Watch;
 
 /// Default bound on writing a command and on waiting for its reply.
 pub const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -287,8 +291,8 @@ impl Default for Backoff {
 /// error is an object with the name of its
 /// [`ErrorKind`](std::io::ErrorKind) variant in camelCase and its message,
 /// such as `{ "kind": "connectionRefused", "message": "Connection refused" }`.
-/// Every kind stable at Rust 1.88, the minimum supported version, reads
-/// back as itself; any other name reads as `ErrorKind::Other`.
+/// Every kind stable at the minimum supported Rust version reads back as
+/// itself. Other names read as `ErrorKind::Other`.
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -582,6 +586,8 @@ struct Session {
     endpoint: Option<Endpoint>,
     /// Remembered subscriptions, in the order they were first made.
     subscriptions: Vec<Remembered>,
+    #[cfg(feature = "mcp")]
+    watches: watch::Watches,
     /// Subscribe calls so far, which stamp the remembered subscriptions.
     stamps: u64,
     /// The latest connection established, current or not.
@@ -664,6 +670,46 @@ impl Session {
             }),
         }
         stamp
+    }
+
+    /// Update the application's interest under the same lock used by
+    /// temporary listeners, reconnects and the TCP job queue.
+    fn subscription(&mut self, subscription: Subscription, enable: bool) -> Option<Reply> {
+        #[cfg(feature = "mcp")]
+        if self.watches.set_application(subscription, enable) && !enable {
+            return None;
+        }
+        if enable {
+            self.subscribe(subscription)
+        } else {
+            self.unsubscribe(subscription)
+        }
+    }
+
+    fn subscribe(&mut self, subscription: Subscription) -> Option<Reply> {
+        let stamp = self.remember(subscription);
+        let current = self.current.as_ref()?;
+        let (reply, answer) = oneshot::channel();
+        let job = Job::Subscribe {
+            subscription,
+            stamp,
+            reply: Some(reply),
+        };
+        queue(&current.jobs, job);
+        Some(answer)
+    }
+
+    fn unsubscribe(&mut self, subscription: Subscription) -> Option<Reply> {
+        self.subscriptions
+            .retain(|remembered| remembered.subscription != subscription);
+        let current = self.current.as_ref()?;
+        let (reply, answer) = oneshot::channel();
+        let job = Job::Unsubscribe {
+            subscription,
+            reply,
+        };
+        queue(&current.jobs, job);
+        Some(answer)
     }
 }
 
@@ -879,45 +925,6 @@ impl Shared {
         query(&jobs, command).await
     }
 
-    /// Remember `subscription` and queue its `SUBSCRIBE` on the current
-    /// connection, if any, in one step.
-    fn subscribe(
-        &self,
-        subscription: Subscription,
-    ) -> Option<oneshot::Receiver<Result<String, Error>>> {
-        let mut session = self.session();
-        let stamp = session.remember(subscription);
-        let current = session.current.as_ref()?;
-        let (reply, answer) = oneshot::channel();
-        let job = Job::Subscribe {
-            subscription,
-            stamp,
-            reply: Some(reply),
-        };
-        queue(&current.jobs, job);
-        Some(answer)
-    }
-
-    /// Forget `subscription` and queue its `UNSUBSCRIBE` on the current
-    /// connection, if any, in one step.
-    fn unsubscribe(
-        &self,
-        subscription: Subscription,
-    ) -> Option<oneshot::Receiver<Result<String, Error>>> {
-        let mut session = self.session();
-        session
-            .subscriptions
-            .retain(|remembered| remembered.subscription != subscription);
-        let current = session.current.as_ref()?;
-        let (reply, answer) = oneshot::channel();
-        let job = Job::Unsubscribe {
-            subscription,
-            reply,
-        };
-        queue(&current.jobs, job);
-        Some(answer)
-    }
-
     /// vMix refused a `SUBSCRIBE` that connection `id` sent with `stamp`:
     /// forget the subscription, unless it has been sent again since, by a
     /// later subscribe call or on a newer connection.
@@ -961,11 +968,20 @@ async fn query_strict_state(jobs: &mpsc::UnboundedSender<Job>) -> Result<State, 
     Ok(State::parse_strict(&query(jobs, Command::Xml).await?)?)
 }
 
+type Reply = oneshot::Receiver<Result<String, Error>>;
+
+async fn subscription_result(answer: Option<Reply>) -> Result<(), Error> {
+    match answer {
+        Some(reply) => answered(reply).await.map(drop),
+        None => Ok(()),
+    }
+}
+
 /// The reply text to a queued command. The I/O task answers every command
 /// it takes, and a task stopped from outside answers those still queued as
 /// never sent. So a reply dropped unanswered means the task was stopped
 /// while it held the command, which may have been written.
-async fn answered(answer: oneshot::Receiver<Result<String, Error>>) -> Result<String, Error> {
+async fn answered(answer: Reply) -> Result<String, Error> {
     answer.await.unwrap_or_else(|_| {
         Err(Error::OutcomeUnknown(DisconnectReason::failed(
             ConnectionError::TaskStopped,
@@ -1465,25 +1481,22 @@ impl Client {
     /// forgotten the same way. On a connection error the subscription stays
     /// remembered and the next connection sends it.
     pub async fn subscribe(&self, subscription: Subscription) -> Result<(), Error> {
-        match self.shared().subscribe(subscription) {
-            Some(answer) => answered(answer).await.map(drop),
-            None => Ok(()),
-        }
+        let answer = self.shared().session().subscription(subscription, true);
+        subscription_result(answer).await
     }
 
     /// Forget a subscription and, while connected, ask vMix to stop its
     /// pushes. While disconnected it is only forgotten, and the call
-    /// succeeds.
+    /// succeeds. With the `mcp` feature, active resource listeners sharing
+    /// this client keep the feed alive until the last listener leaves.
     ///
     /// # Errors
     ///
     /// Fails on a connection error or an `ER` reply; the subscription is
     /// forgotten either way.
     pub async fn unsubscribe(&self, subscription: Subscription) -> Result<(), Error> {
-        match self.shared().unsubscribe(subscription) {
-            Some(answer) => answered(answer).await.map(drop),
-            None => Ok(()),
-        }
+        let answer = self.shared().session().subscription(subscription, false);
+        subscription_result(answer).await
     }
 
     fn shared(&self) -> &Arc<Shared> {

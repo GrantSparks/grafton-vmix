@@ -269,15 +269,15 @@ pub enum ConnectionError {
 /// The kind is the name of its [`ErrorKind`](io::ErrorKind) variant in
 /// camelCase, for every kind, and the message is the error's `Display`
 /// text. Reading builds `io::Error::new(kind, message)`. Every kind stable at
-/// the minimum supported Rust version, 1.88, reads back as itself; any other
-/// name reads as `ErrorKind::Other`.
+/// the minimum supported Rust version reads back as itself. Other names
+/// read as `ErrorKind::Other`.
 #[cfg(feature = "serde")]
 mod io_json {
     use std::io::{self, ErrorKind};
 
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    /// The kinds a name reads as: every kind stable at Rust 1.88.
+    /// Every kind stable at the minimum supported Rust version.
     const KINDS: [ErrorKind; 39] = [
         ErrorKind::NotFound,
         ErrorKind::PermissionDenied,
@@ -411,7 +411,7 @@ mod io_json {
 
         #[test]
         fn an_unknown_name_reads_as_other() {
-            // `filesystemLoop` names a kind not stable at Rust 1.88.
+            // `filesystemLoop` names an unstable kind on the minimum compiler.
             for name in ["filesystemLoop", "uncategorized", "ConnectionRefused", ""] {
                 let error = read(json!({ "kind": name, "message": "loop" }));
                 assert_eq!(error.kind(), ErrorKind::Other, "{name}");

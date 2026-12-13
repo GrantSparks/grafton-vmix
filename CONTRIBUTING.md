@@ -20,6 +20,12 @@ Follow the public API [conventions](src/lib.rs) when adding or changing types.
 Add tests for behaviour you change and describe any user-visible effects in the
 pull request. Published versions are documented in [Release notes](RELEASE_NOTES.md).
 
+The [MCP interface](docs/mcp.md#compatibility) is public too. Keep tool and
+prompt names, argument and result schemas, resource URIs, CLI options and
+the public rmcp types compatible within a major version. Check the wire
+tests under `tests/mcp/` as well as Rust API compatibility. Update the guide
+and the examples in discovery together.
+
 ## Captured evidence
 
 `tests/corpus/` and `src/sim/baseline.xml` contain captures of vMix traffic

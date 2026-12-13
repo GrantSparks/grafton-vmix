@@ -6,7 +6,8 @@
 //!   from this crate: no path to the rest of the crate, no macro defined
 //!   outside `src/sim`, and no other dependency;
 //! - the simulator's binary uses only those and `grafton_vmix::sim`;
-//! - nothing else in `src` uses the simulator.
+//! - nothing else in the library uses the simulator. The MCP executable
+//!   can start one with `--simulate` and connect through the public TCP API.
 //!
 //! The scan reads whole files, code, comments and doc links alike, so a
 //! `use` that spans lines or a doc link cannot slip past it.
@@ -238,7 +239,10 @@ fn nothing_else_in_the_library_uses_the_simulator() {
     let simulator = root().join("src/sim");
     let mut found = Vec::new();
     for file in sources(&root().join("src")) {
-        if file.starts_with(&simulator) || file.ends_with(BINARY) {
+        if file.starts_with(&simulator)
+            || file.ends_with(BINARY)
+            || file.ends_with("src/bin/grafton-vmix-mcp.rs")
+        {
             continue;
         }
         // A path into the simulator, however it was imported. A doc link to
