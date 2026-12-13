@@ -219,20 +219,27 @@ fn local_http_serves_clients_at_one_url_and_checks_host_and_origin() {
             }}
         })
         .to_string();
-        write!(
-            stream, "POST /mcp HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\n\
+        let request = format!(
+            "POST /mcp HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\n\
             MCP-Method: tools/call\r\nMCP-Name: vmix_switchers\r\nMCP-Protocol-Version: 2026-07-28\r\n\
             Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\
-            Connection: close\r\nContent-Length: {}\r\n\r\n{frame}",frame.len()
-        ).unwrap();
-        let mut response = String::new();
-        stream.read_to_string(&mut response).unwrap();
-        response
+            Connection: close\r\nContent-Length: {}\r\n\r\n{frame}",
+            frame.len()
+        );
+        stream.write_all(request.as_bytes()).unwrap();
+        // rmcp can reject a header before consuming the body. On macOS
+        // that can reset the socket after the client receives the status.
+        let mut response = BufReader::new(stream);
+        let mut status = String::new();
+        response.read_line(&mut status).unwrap();
+        (status, response)
     };
     let origin = format!("http://{address}");
     for _ in 0..2 {
-        let response = post(address, &origin);
-        assert!(response.starts_with("HTTP/1.1 200 "), "{response}");
+        let (status, mut reader) = post(address, &origin);
+        assert!(status.starts_with("HTTP/1.1 200 "), "{status}");
+        let mut response = String::new();
+        reader.read_to_string(&mut response).unwrap();
         let body = response.split_once("\r\n\r\n").unwrap().1;
         let reply: Value = serde_json::from_str(body).unwrap();
         assert_eq!(
@@ -240,11 +247,12 @@ fn local_http_serves_clients_at_one_url_and_checks_host_and_origin() {
             "main"
         );
     }
-    for response in [
-        post("example.invalid", &origin),
-        post(address, "https://example.invalid"),
+    for (host, origin) in [
+        ("example.invalid", origin.as_str()),
+        (address, "https://example.invalid"),
     ] {
-        assert!(response.starts_with("HTTP/1.1 4"), "{response}");
+        let (status, _) = post(host, origin);
+        assert!(status.starts_with("HTTP/1.1 403 "), "{status}");
     }
 }
 
