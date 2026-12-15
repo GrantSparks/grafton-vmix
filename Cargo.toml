@@ -45,7 +45,7 @@ ts-rs = ["serde", "dep:ts-rs"]
 axum = { version = "0.8.9", optional = true, default-features = false, features = ["http1", "tokio"] }
 percent-encoding = "2.3.1"
 quick-xml = { version = "0.42", features = ["serialize", "overlapped-lists"] }
-rmcp = { version = "3.13", optional = true, default-features = false, features = ["server", "transport-io"] }
+rmcp = { version = "3.15", optional = true, default-features = false, features = ["server", "skill-digest", "transport-io"] }
 schemars = { version = "1.2", optional = true }
 # Match the minimum serde_core required by rmcp's jiff dependency.
 serde = { version = "1.0.221", features = ["derive", "rc"] }
