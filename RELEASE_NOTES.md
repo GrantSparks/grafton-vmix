@@ -1,5 +1,15 @@
 # Release notes
 
+## 1.1.1
+
+- Fixes builds with `mcp` or `mcp-http` when Cargo selects rmcp 3.15.
+  These features now enable rmcp's `skill-digest` feature for command
+  confirmations and the built-in workflow skill.
+- If your application pins rmcp to a version below 3.15, change the version
+  requirement to `"3.15"` or remove the direct dependency and import
+  `grafton_vmix::mcp::rmcp`. The default client, MCP interface and minimum
+  Rust version (1.89) are unchanged.
+
 ## 1.1.0
 
 - The optional `mcp` feature adds `mcp::VmixServer` for embedding in rmcp projects

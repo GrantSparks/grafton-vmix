@@ -1,4 +1,4 @@
-//! Async client, state model and captured-behaviour simulator for the
+//! Async client, state model, MCP server and captured-behaviour simulator for the
 //! [vMix](https://www.vmix.com) TCP API.
 //!
 //! vMix listens for API clients on TCP port 8099. Commands are single

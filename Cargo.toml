@@ -1,6 +1,6 @@
 [package]
 name = "grafton-vmix"
-version = "1.1.0"
+version = "1.1.1"
 edition = "2024"
 # CI tests every feature on this compiler. uuid 1.29 requires Rust 1.89.
 rust-version = "1.89"
