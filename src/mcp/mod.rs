@@ -28,6 +28,10 @@
 //!
 //! # Add to an existing rmcp server
 //!
+//! Use the [`rmcp`] re-export to share the server's handler and router types.
+//! If you depend on rmcp directly, allow version 3.15 or a later compatible
+//! 3.x release. Both `mcp` and `mcp-http` enable rmcp's `skill-digest` feature.
+//!
 //! [Mount the full interface](VmixServer::mount_on) on a handler, or use
 //! [`VmixServer::mount_on_router`] on an existing router.
 //!

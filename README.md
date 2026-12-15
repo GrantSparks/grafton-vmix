@@ -4,7 +4,7 @@
 [![docs.rs](https://docs.rs/grafton-vmix/badge.svg)](https://docs.rs/grafton-vmix)
 [![CI](https://github.com/GrantSparks/grafton-vmix/actions/workflows/ci.yml/badge.svg)](https://github.com/GrantSparks/grafton-vmix/actions/workflows/ci.yml)
 
-An async Rust client, state model and simulator for the [vMix](https://www.vmix.com) TCP API.
+An async Rust client, state model, MCP server and simulator for the [vMix](https://www.vmix.com) TCP API.
 
 - **Client.** A connection owned by a background task, with typed commands, pushed tally
   and activator events, automatic reconnection that keeps your subscriptions, and a gated
@@ -20,7 +20,8 @@ An async Rust client, state model and simulator for the [vMix](https://www.vmix.
   controller in CI without a switcher. It runs inside your Rust tests or as a standalone
   server for clients in any language.
 
-See the [release notes](https://github.com/GrantSparks/grafton-vmix/blob/main/RELEASE_NOTES.md) for changes in 1.1.0.
+See the [1.1.1 release notes](https://github.com/GrantSparks/grafton-vmix/blob/main/RELEASE_NOTES.md#111)
+for the MCP build fix with rmcp 3.15.
 The repository includes protocol captures from vMix 29.0.0.47 and conformance tests
 that replay them.
 
@@ -93,10 +94,10 @@ timeout, a closed socket or a reply the protocol does not allow ends the connect
 ## Control vMix over MCP
 
 The optional `mcp` feature provides `mcp::VmixServer` and a standalone stdio server.
-Install it from the checkout and start with read-only access to a local vMix.
+Install the server from crates.io and start with read-only access to a local vMix.
 
 ```sh
-cargo install --path . --locked --features mcp --bin grafton-vmix-mcp
+cargo install grafton-vmix --locked --features mcp --bin grafton-vmix-mcp
 ```
 
 ```json
@@ -112,6 +113,10 @@ cargo install --path . --locked --features mcp --bin grafton-vmix-mcp
 
 To use the built-in simulator, install with `--features mcp,sim` and set
 `"args": ["--simulate"]`. Each stdio launch starts with a fresh simulated production.
+
+To [embed the server in Rust](https://github.com/GrantSparks/grafton-vmix/blob/main/docs/mcp.md#embed-in-an-rmcp-server),
+use `grafton-vmix = { version = "1.1.1", features = ["mcp"] }`. If you also depend
+on rmcp directly, allow version 3.15 or a later compatible 3.x release.
 
 Use `vmix_status` to check Program and Preview, `vmix_inputs` to find a shot and
 `vmix_tally` to check which sources are on air. Removing `--read-only` enables live

@@ -18,7 +18,7 @@ stops it on exit. The switcher is named `simulator`. Connect your MCP client
 to `http://127.0.0.1:9000/mcp` and ask it to check what's on Program.
 
 ```sh
-cargo install --locked --path . --features mcp-http,sim --bin grafton-vmix-mcp
+cargo install grafton-vmix --locked --features mcp-http,sim --bin grafton-vmix-mcp
 grafton-vmix-mcp --simulate --listen 127.0.0.1:9000
 ```
 
@@ -26,7 +26,8 @@ For stdio, configure the installed `grafton-vmix-mcp` with just
 `"args":["--simulate"]`. Each launch starts with a fresh production. Use the
 HTTP form to share the simulated production with other clients.
 
-For two switchers, stop the first server and run the [Streamable HTTP example](../examples/mcp_http.rs).
+For two switchers, stop the first server and run the [Streamable HTTP example](../examples/mcp_http.rs)
+from the repository root.
 
 ```sh
 cargo run --locked --example mcp_http --features mcp-http,sim
@@ -73,11 +74,15 @@ before using it on air.
 
 ## Run the standalone server
 
-Install from this checkout. Use `--features mcp` for a smaller stdio-only build.
+Install from crates.io with both stdio and HTTP support. Use `--features mcp`
+for a smaller stdio-only build.
 
 ```sh
-cargo install --locked --path . --features mcp-http --bin grafton-vmix-mcp
+cargo install grafton-vmix --locked --features mcp-http --bin grafton-vmix-mcp
 ```
+
+To install from a local checkout, replace `cargo install grafton-vmix` with
+`cargo install --path .` at the repository root.
 
 For one MCP client that can start a process, use stdio. The server reserves
 stdout for MCP and stops on EOF. A typical client configuration is
@@ -430,10 +435,22 @@ The guide is built into the crate and needs no filesystem access.
 
 ## Embed in an rmcp server
 
-Enable `mcp` on the library. Use `grafton_vmix::mcp::rmcp` or a compatible
-rmcp 3.x dependency. Add `mcp-http` for the HTTP helpers. A server takes
-ownership of cheap `Client` clones. Connecting them and choosing their
-timeouts and reconnect policy stay with your application.
+Enable `mcp` on the library. For the HTTP helpers, use `mcp-http`, which
+also enables `mcp`.
+
+```toml
+[dependencies]
+grafton-vmix = { version = "1.1.1", features = ["mcp"] }
+```
+
+Import the SDK through `grafton_vmix::mcp::rmcp` to share the server's
+handler and router types. If you depend on rmcp directly, allow 3.15 or
+a later compatible 3.x release. Version 1.1.1 enables rmcp's `skill-digest`
+feature automatically. If your lockfile still selects grafton-vmix 1.1.0,
+run `cargo update -p grafton-vmix` after relaxing any older exact pins.
+
+A server takes ownership of cheap `Client` clones. Connecting them and
+choosing their timeouts and reconnect policy stay with your application.
 
 If your application enables rmcp's `local` feature, use `mcp` and run
 the handler inside a Tokio `LocalSet`. This allows hosts with thread-local
