@@ -254,7 +254,8 @@ jobs:
           RUSTFLAGS: ""
         run: |
           set -euo pipefail
-          status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+          index="$RUNNER_TEMP/grafton-vmix.index"
+          status=$(curl --silent --show-error --output "$index" --write-out '%{http_code}' \
             https://index.crates.io/gr/af/grafton-vmix)
           case "$status" in
             200) ;;
@@ -268,7 +269,26 @@ jobs:
               ;;
           esac
           cargo install cargo-semver-checks --version 0.52.0 --locked
-          cargo semver-checks --package grafton-vmix
+
+          # cargo-semver-checks resolves the baseline's dependencies afresh.
+          # 1.1.0 needs the digest helpers that rmcp 3.15 made optional.
+          # Use its shipped rmcp version only while 1.1.0 is the latest release.
+          baseline=()
+          latest=$(jq -sr '
+            map(select(.yanked == false and (.vers | contains("-") | not)))
+            | max_by(.vers | split(".") | map(tonumber)).vers
+          ' "$index")
+          if [[ "$latest" == 1.1.0 ]]; then
+            release="$RUNNER_TEMP/grafton-vmix-1.1.0"
+            curl --fail --silent --show-error --location --output "$release.crate" \
+              https://static.crates.io/crates/grafton-vmix/grafton-vmix-1.1.0.crate
+            checksum=$(jq -r 'select(.vers == "1.1.0") | .cksum' "$index")
+            echo "$checksum  $release.crate" | sha256sum --check --quiet
+            tar -xzf "$release.crate" -C "$RUNNER_TEMP"
+            sed -i '/^\[dependencies\.rmcp\]$/,+1s/^version = "3\.13"$/version = "=3.13.0"/' "$release/Cargo.toml"
+            baseline=(--baseline-root "$release")
+          fi
+          cargo semver-checks --package grafton-vmix "${baseline[@]}"
 
   # The aggregate check for branch protection. It fails unless every job above
   # ran and succeeded; EXPECTED guards against a job dropped from `needs`.
